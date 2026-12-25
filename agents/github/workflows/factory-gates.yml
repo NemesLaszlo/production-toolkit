@@ -1,0 +1,28 @@
+name: Factory gates
+
+# The gates once more on the pull request, because somebody can push to its branch. Make "Factory gates" a required check.
+# For the pull requests of people it is skipped, and GitHub counts that as passed.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: Factory gates
+    if: startsWith(github.head_ref, 'factory/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the first parent is the branch that it goes into
+      - name: Gates, as they are on the main branch
+        env:
+          BRANCH: ${{ github.head_ref }} # factory/build-12
+        run: |
+          git show 'HEAD^1:factory/gates.sh' > "$RUNNER_TEMP/gates.sh"
+          work=${BRANCH#factory/}
+          ISSUE_NUMBER=${work##*-} bash "$RUNNER_TEMP/gates.sh" "${work%-*}" 'HEAD^1'

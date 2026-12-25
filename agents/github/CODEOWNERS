@@ -1,0 +1,14 @@
+# Who has to approve a change. Switch on "Require review from Code Owners" in the ruleset of the main branch, and never put the
+# app of the factory on the list of those who may bypass it. The last line that fits counts.
+
+*                     @my-org/developers
+
+# What measures the agent
+/docs/specs/          @my-org/product
+/tests/e2e/           @my-org/leads
+
+# What steers it
+/docs/kb/             @my-org/leads
+/AGENTS.md            @my-org/leads
+/factory/             @my-org/platform
+/.github/             @my-org/platform
