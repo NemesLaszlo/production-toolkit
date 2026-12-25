@@ -255,7 +255,7 @@ sudo systemctl start my-app-backup                 # a run right now
 ```bash
 systemctl status my-app-backup                     # status=0/SUCCESS
 # On the other computer. This reads the file without running what is in it:
-while IFS= read -r line; do case $line in [A-Z]*) export "$line" ;; esac; done < restic.env
+while IFS= read -r line || [ -n "$line" ]; do case $line in [A-Z]*) export "$line" ;; esac; done < restic.env
 restic snapshots
 restic restore latest --target ./restored
 ```

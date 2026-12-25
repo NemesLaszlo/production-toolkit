@@ -25,7 +25,8 @@ Otherwise the previous version is put back and started, and the exit code is 1.
 
 From a pipeline, [`pipeline/deploy.sh`](../pipeline/deploy.sh) and [`deploy.ps1`](../pipeline/deploy.ps1) do both steps, and
 accept nothing but a version. The [Linux](production/linux.md#10-update-from-a-pipeline) and
-[Windows](production/windows.md#10-update-from-a-pipeline) guides show how to connect them.
+[Windows](production/windows.md#10-update-from-a-pipeline) guides show how to connect them. For several servers,
+[`rollout.sh`](../pipeline/rollout.sh) calls one after the other: [Several servers](production/several-servers.md).
 
 ## What a rollback cannot do
 

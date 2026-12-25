@@ -63,8 +63,8 @@ not available, name opus for the run and record that the second opinion was lost
 | `windows/` | `install.ps1`, `uninstall.ps1`, `service.ps1`, `lib.ps1`, and `run.ps1`, which looks after an installed service |
 | `helm/` | The chart for Kubernetes, in folders by topic, and example values |
 | `kubernetes/` | What a cluster needs around the chart: namespace, Gateway, monitoring, secrets |
-| `pipeline/` | Deploy scripts for a server that accept nothing but a version |
-| `reverse-proxy/` | Configurations for nginx, Apache and IIS |
+| `pipeline/` | Deploy scripts for a server that accept nothing but a version, and `rollout.sh` for several servers |
+| `reverse-proxy/` | Configurations for nginx, Apache and IIS, and HAProxy for several servers |
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
 | `docs/` | Guides linked from `README.md`, `production/` with the step by step guides, `hardening.md` with every security setting, and the diagrams (`.drawio` with its `.png`) |
@@ -76,6 +76,7 @@ docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*
 bash tests/linux/run-in-docker.sh debian:13         # also ubuntu:26.04, ubuntu:24.04, rockylinux/rockylinux:10 and :9
 bash tests/helm.sh
 bash tests/reverse-proxy.sh
+bash tests/rollout.sh
 ```
 
 ```powershell

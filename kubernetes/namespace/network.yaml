@@ -26,6 +26,6 @@ spec:
         - { protocol: TCP, port: 53 }
     # Pods of the same namespace. Whether they accept the connection is up to their own policy, and without one they do not.
     # Policies add up, so "restrictEgress" of the chart cannot close this again. To be stricter, remove these two lines and
-    # list every neighbour in networkPolicy.egress.
+    # list every neighbour in networkPolicy.egress. It only counts with networkPolicy.enabled and restrictEgress.
     - to:
         - podSelector: {}

@@ -10,7 +10,8 @@
 | One container | `TYPE=docker` |
 | Containers that belong together | `TYPE=compose` |
 | Something that runs at night | any program or container, with `SCHEDULE` |
-| Several servers, updates without a gap | the [Helm chart](kubernetes.md) on Kubernetes |
+| Several servers, updates without a gap | any of these on each server, [behind a load balancer](production/several-servers.md) |
+| Many applications on many servers, and a team for them | the [Helm chart](kubernetes.md) on Kubernetes |
 
 Stay with the simplest one that works. Kubernetes on a single server adds a system that needs care of its own, and
 nothing gets more reliable: when the server is down, everything is down.
@@ -26,7 +27,7 @@ that people can rely on.
 - **Podman.** [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) builds systemd units from
   a similar file and is part of Podman.
 - **ASP.NET Core on Windows with IIS already there.** IIS starts, restarts and updates it.
-- **Many servers.** Ansible, or whatever manages them already, should write the units.
+- **Dozens of servers.** Ansible, or whatever manages them already, should write the units.
 - **A Windows program that must appear in the Services console**, but was not written as a service.
   [WinSW](https://github.com/winsw/winsw) wraps it. The toolkit uses a scheduled task instead, so that no additional
   program has to be downloaded, trusted and updated.

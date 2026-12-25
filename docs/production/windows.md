@@ -88,7 +88,7 @@ if ((Get-FileHash "$name.zip").Hash -eq ((Select-String -Path SHA256SUMS -Patter
     Expand-Archive "$name.zip" $env:TEMP -Force
     Move-Item "$env:TEMP\$name" 'C:\Program Files\ServiceToolkit'
     Get-ChildItem 'C:\Program Files\ServiceToolkit' -Recurse | Unblock-File
-} else { Write-Warning 'The download is damaged. Nothing was unpacked.' }
+} else { throw 'The download is damaged. Nothing was unpacked.' }
 ```
 
 The checksum finds a damaged download. To see also who built it, run this on a computer with the GitHub CLI:

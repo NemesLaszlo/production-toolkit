@@ -67,7 +67,8 @@ main() {
     if [ -n "$account" ]; then
         [ ! -d "/var/lib/$name" ] || echo "  sudo rm -r /var/lib/$name"
         # Not when another service still runs with this account.
-        [ "$(getent passwd "$account" | cut -d: -f5)" != "$ACCOUNT_COMMENT" ] || grep -qsx "User=$account" "$UNIT_DIR"/*.service ||
+        [ "$(getent passwd "$account" | cut -d: -f5)" != "$ACCOUNT_COMMENT" ] ||
+            grep -qsx "User=$account" "$UNIT_DIR"/*.service || grep -qx "$account" <<< "$(systemctl show --property=User --value '*.service')" ||
             echo "  sudo userdel $account"
     fi
     [ -z "${volumes// /}" ] || echo "  sudo docker volume rm ${volumes% }"

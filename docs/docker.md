@@ -85,7 +85,7 @@ them as a service, these points matter:
   application with `exec`. When the application starts child processes, add `DOCKER_OPTION=--init`.
 - **It has a `HEALTHCHECK`.** The installer waits for "healthy".
 - **It runs as a user**, not as root, and owns its data folder. For `TYPE=docker`, the installer prints a note
-  when the image starts as root with all its rights. More settings that keep
+  when the image starts as root with all its rights, on Windows as `ContainerAdministrator`. More settings that keep
   a container small, and why: [Hardening](hardening.md#containers).
 - **It writes to stdout**, not to files in the container.
 - **Its tags do not move.** See [Versions](operations.md#versions).

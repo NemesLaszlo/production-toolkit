@@ -114,6 +114,7 @@ Start-Sleep 1000
     }
 
     It 'is updated by a pipeline that can only choose the version' {
+        $command = $sshd = $null
         try {
             $folder = New-App 'sdt-deploy' 'ENV=VERSION=releases/1.0.0' '"version $env:VERSION"; if ($env:VERSION -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
             Copy-Item "$repo\pipeline\deploy.ps1" $folder

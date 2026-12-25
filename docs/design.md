@@ -2,7 +2,7 @@
 
 Why the toolkit is built the way it is, for everybody who wants to change it or build something similar.
 
-![One server: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. Several servers: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](diagrams/overview.png)
+![One server, or several behind a load balancer: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](diagrams/overview.png)
 
 ## Decisions
 
@@ -112,4 +112,5 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | `tests/windows/Services.Tests.ps1` | Windows, administrator | The same as for Linux, plus native services, accounts with a password, and an update over SSH |
 | `tests/windows/Iis.Tests.ps1` | Windows Server, administrator | [IIS](reverse-proxy.md#tests) |
 | `tests/helm.sh`, `tests/helm-install.sh` | Helm, a kind cluster | [The chart](kubernetes.md#tests) |
-| `tests/reverse-proxy.sh` | Docker | [nginx and Apache](reverse-proxy.md#tests) |
+| `tests/reverse-proxy.sh` | Docker | [nginx and Apache](reverse-proxy.md#tests), and HAProxy in front of two servers that stop one after the other |
+| `tests/rollout.sh` | | The order of `pipeline/rollout.sh`, and what it does after a failure |

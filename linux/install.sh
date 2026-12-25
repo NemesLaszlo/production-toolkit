@@ -23,14 +23,18 @@ UNIT_DIR=/etc/systemd/system
 
 # Whoever can change these files decides what the service runs, for Docker with the rights of root.
 check_folder_safety() {
-    local path parent unsafe=() foreign=()
+    local path parent secrets="$ENV_FILE" unsafe=() foreign=()
     local -A parents=()
     local paths=("$CONFIG_DIR" "$CONFIG_FILE")
     [ -z "$ENV_FILE" ] || paths+=("$ENV_FILE")
     [ "$TYPE" != program ] || paths+=("$PROGRAM")
     [ "$TYPE" != compose ] || paths+=("$COMPOSE_FILE")
     # Compose reads this file by itself when no other one is named.
-    [ "$TYPE" != compose ] || [ -n "$ENV_FILE" ] || [ ! -e "$(dirname "$COMPOSE_FILE")/.env" ] || paths+=("$(dirname "$COMPOSE_FILE")/.env")
+    if [ "$TYPE" == compose ] && [ -z "$ENV_FILE" ]; then
+        secrets="$(dirname "$COMPOSE_FILE")/.env"
+        [ -e "$secrets" ] || [ -L "$secrets" ] || secrets=""
+    fi
+    [ -z "$secrets" ] || [ "$secrets" == "$ENV_FILE" ] || paths+=("$secrets")
     for path in "${paths[@]}"; do
         # -L: a link always looks writable, its target counts
         [ -z "$(find -L "$path" -maxdepth 0 -perm /022)" ] || unsafe+=("$path")
@@ -57,8 +61,8 @@ check_folder_safety() {
         printf '  %s\n' "${foreign[@]}"
         echo "  That is fine for an administrator. Otherwise run: sudo chown root:root <path>"
     fi
-    if [ -n "$ENV_FILE" ] && [ -n "$(find -L "$ENV_FILE" -maxdepth 0 -perm /004)" ]; then
-        echo "NOTE: every user of this host can read $ENV_FILE. If it holds secrets, run: sudo chmod 600 \"$ENV_FILE\""
+    if [ -n "$secrets" ] && [ -n "$(find -L "$secrets" -maxdepth 0 -perm /004)" ]; then
+        echo "NOTE: every user of this host can read $secrets. If it holds secrets, run: sudo chmod 600 \"$secrets\""
     fi
 }
 
