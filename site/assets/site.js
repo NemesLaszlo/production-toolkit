@@ -5,7 +5,7 @@ const $$ = (selector, from = document) => [...from.querySelectorAll(selector)];
 // ---- theme. theme.js sets it before the page is drawn ----
 $('[data-theme-toggle]').addEventListener('click', () => {
   const dark = document.documentElement.classList.toggle('dark');
-  try { localStorage.setItem('sdt-theme', dark ? 'dark' : 'light'); } catch { /* without storage it lasts for this page */ }
+  try { localStorage.setItem('ptk-theme', dark ? 'dark' : 'light'); } catch { /* without storage it lasts for this page */ }
 });
 
 // ---- list of pages ----

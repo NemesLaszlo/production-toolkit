@@ -45,7 +45,7 @@ jobs:
         if: success() || failure()
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress --include-fragments --max-retries 3 --accept 200..=299,403,429 --exclude '/service-deployment-toolkit/(security|releases|compare)' --exclude '^https://nemeslaszlo\.github\.io/service-deployment-toolkit/' --exclude '^http://(127\.0\.0\.1|localhost)' './*.md' './docs/**/*.md' './helm/*.md' './kubernetes/*.md'
+          args: --no-progress --include-fragments --max-retries 3 --accept 200..=299,403,429 --exclude '/production-toolkit/(security|releases|compare)' --exclude '^https://nemeslaszlo\.github\.io/production-toolkit/' --exclude '^http://(127\.0\.0\.1|localhost)' './*.md' './docs/**/*.md' './helm/*.md' './kubernetes/*.md'
 
   linux:
     name: Linux (${{ matrix.name }})

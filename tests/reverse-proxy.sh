@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1 # Git Bash on Windows: leave the paths inside the containers alone
 
 name=app.example.test
-run=sdt-proxy-$$
+run=ptk-proxy-$$
 python=python:3.14-alpine
 balancers=(haproxy:2.8-alpine haproxy:3.4-alpine)
 proxies=(nginx:1.18-alpine nginx:1.31-alpine httpd:2.4.52-alpine httpd:2.4-alpine)

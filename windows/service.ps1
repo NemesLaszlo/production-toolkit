@@ -37,7 +37,7 @@ function Get-Status($Plan) {
         $status.LastExitCode = $state.ExitCode
         $status.Since = $state.Time
     }
-    if ($Plan.Schedule) { $status.NextRun = (Get-ScheduledTaskInfo -TaskPath $SdtTaskPath -TaskName $Plan.Name).NextRunTime }
+    if ($Plan.Schedule) { $status.NextRun = (Get-ScheduledTaskInfo -TaskPath $PtkTaskPath -TaskName $Plan.Name).NextRunTime }
     $status.Log = Get-LogFile $Plan.Name
     return [pscustomobject]$status
 }
@@ -45,7 +45,7 @@ function Get-Status($Plan) {
 try {
     if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
     if ($Action -eq 'list') {
-        Get-ChildItem -LiteralPath $SdtRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-ChildItem -LiteralPath $PtkRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
             $plan = Get-InstalledPlan $_.Name
             if ($plan) { Get-Status $plan }
         } | Format-Table Name, Type, State, Account -AutoSize

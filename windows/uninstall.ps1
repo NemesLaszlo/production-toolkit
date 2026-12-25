@@ -52,7 +52,7 @@ if ($plan.Native) {
     $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\sc.exe') @('delete', $Name)
     if ($result.Code -ne 0) { Write-Warning "The service could not be removed: $($result.Output)" }
 } elseif (Get-ServiceTask $Name) {
-    Unregister-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Name -Confirm:$false
+    Unregister-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Name -Confirm:$false
 }
 Remove-InstallFolder $Name
 

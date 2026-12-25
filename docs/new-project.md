@@ -8,7 +8,7 @@ where to read more. Leave out what you do not need.
 Get the toolkit first, and keep it next to your project:
 
 ```bash
-git clone https://github.com/NemesLaszlo/service-deployment-toolkit.git
+git clone https://github.com/NemesLaszlo/production-toolkit.git
 ```
 
 ## 1. Say what "done" is

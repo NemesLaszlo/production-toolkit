@@ -91,7 +91,7 @@ choose it with care.
 | `LOCAL SERVICE` for a task | Few rights on this computer, nobody on the network. **It is shared**: two applications with this account can read each other's data. In a domain, give each its own [group managed service account](windows.md#accounts) |
 | `NT SERVICE\<name>` for a native service | An account of its own, without a password that somebody could learn |
 | Only reading in the folder of the application | The installer grants reading there and writing in each `WRITABLE_PATH`, nothing else |
-| `C:\Program Files\service-deployment-toolkit\<name>` | The settings, and the script that runs the program. Only administrators can change them, because whoever can decides what runs |
+| `C:\Program Files\production-toolkit\<name>` | The settings, and the script that runs the program. Only administrators can change them, because whoever can decides what runs |
 | Folders that others can change are refused | A new folder below `C:\` lets every user write. Installing from there would give each of them the service |
 | Links are refused | The service can write to its data folder and could replace it by a link to another place. The installer does not follow it |
 | `ENV_FILE` | The installer tells you when others can read it, and prints the command that changes it |

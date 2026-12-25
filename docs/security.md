@@ -73,7 +73,7 @@ The [production guides](production/README.md) have the commands, and a proof for
 Each release has checksums and a signed statement of which commit and workflow built it. To check a download:
 
 ```bash
-gh attestation verify service-deployment-toolkit-1.0.0.tar.gz --repo NemesLaszlo/service-deployment-toolkit
+gh attestation verify production-toolkit-1.0.0.tar.gz --repo NemesLaszlo/production-toolkit
 ```
 
 Please report a vulnerability [privately](../SECURITY.md).

@@ -110,19 +110,19 @@ change it, because it runs as root:
 
 ```bash
 VERSION=1.0.0
-NAME=service-deployment-toolkit-$VERSION
-BASE=https://github.com/NemesLaszlo/service-deployment-toolkit/releases/download/v$VERSION
+NAME=production-toolkit-$VERSION
+BASE=https://github.com/NemesLaszlo/production-toolkit/releases/download/v$VERSION
 curl -fsSLO "$BASE/$NAME.tar.gz" && curl -fsSLO "$BASE/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS
 
 sudo tar -xzf "$NAME.tar.gz" -C /opt --no-same-owner
-sudo ln -sfn "/opt/$NAME" /opt/service-deployment-toolkit
+sudo ln -sfn "/opt/$NAME" /opt/production-toolkit
 ```
 
 The checksum finds a damaged download. To see also who built it, run this on a computer with the GitHub CLI:
-`gh attestation verify "$NAME.tar.gz" --repo NemesLaszlo/service-deployment-toolkit`.
+`gh attestation verify "$NAME.tar.gz" --repo NemesLaszlo/production-toolkit`.
 
-**It worked when** the checksum says `OK`, and `/opt/service-deployment-toolkit/linux/install.sh --help` answers.
+**It worked when** the checksum says `OK`, and `/opt/production-toolkit/linux/install.sh --help` answers.
 
 ## 4 The application
 
@@ -156,7 +156,7 @@ An application in a container is set up in the same way, with `TYPE=docker`. For
 **It worked when** the check finds nothing. It changes nothing either:
 
 ```bash
-cd /opt/service-deployment-toolkit
+cd /opt/production-toolkit
 sudo ./linux/install.sh --config /opt/my-app/service.conf --check     # after step 5, which creates the file my-app.env
 ```
 
@@ -182,7 +182,7 @@ stat -c '%U %a' /opt/my-app/my-app.env             # root 600
 ## 6 Install
 
 ```bash
-cd /opt/service-deployment-toolkit
+cd /opt/production-toolkit
 sudo ./linux/install.sh --config /opt/my-app/service.conf
 ```
 
@@ -229,7 +229,7 @@ another place, is encrypted, and is one more `service.conf`:
 
 ```bash
 sudo apt-get install -y restic                     # RHEL family: sudo dnf install -y epel-release, then restic with dnf
-sudo cp -r /opt/service-deployment-toolkit/examples/files-backup /opt/my-app-backup
+sudo cp -r /opt/production-toolkit/examples/files-backup /opt/my-app-backup
 cd /opt/my-app-backup
 sudo install -m 600 restic.env.example restic.env
 sudoedit restic.env                                # the place, the keys, and a long password
@@ -247,7 +247,7 @@ can read the backup, and you cannot either.
 Object storage can refuse to delete for some weeks (object lock), or keep old versions.
 
 ```bash
-sudo /opt/service-deployment-toolkit/linux/install.sh --config /opt/my-app-backup/service.conf
+sudo /opt/production-toolkit/linux/install.sh --config /opt/my-app-backup/service.conf
 sudo systemctl start my-app-backup                 # a run right now
 ```
 
@@ -296,7 +296,7 @@ and nothing else: a compromised pipeline then does not mean a compromised server
 runs the installer. When the new version does not come up, the old one runs again, and `service.conf` names it again.
 
 ```bash
-sudo install -m 755 /opt/service-deployment-toolkit/pipeline/deploy.sh /opt/my-app/deploy.sh
+sudo install -m 755 /opt/production-toolkit/pipeline/deploy.sh /opt/my-app/deploy.sh
 sudoedit /opt/my-app/deploy.sh                     # BEFORE=releases/
 
 sudo useradd --system --create-home --shell /bin/bash deploy

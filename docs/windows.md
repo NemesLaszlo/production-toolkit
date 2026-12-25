@@ -44,7 +44,7 @@ script, `run.ps1`, that does what systemd does on Linux:
 ![A service on Windows](diagrams/windows.png)
 
 - It starts the program again when it ends.
-- It writes the output to `C:\Program Files\service-deployment-toolkit\<name>\logs\service.log`, and starts a new file
+- It writes the output to `C:\Program Files\production-toolkit\<name>\logs\service.log`, and starts a new file
   every 10 MB. Five old files are kept.
 - It stops the program with Ctrl+C, so that it can finish its work, and ends it after `STOP_TIMEOUT` with everything that
   it started.
@@ -107,8 +107,8 @@ starts it again when it fails.
 it. The installer refuses that, because they could change what the service runs, and prints the command that repairs the
 rights.
 
-Do not put anything into `C:\Program Files\service-deployment-toolkit`. The installed services are there, one folder for each.
-The toolkit itself can be in any other folder that only administrators can change, such as `C:\Program Files\ServiceToolkit`.
+Do not put anything into `C:\Program Files\production-toolkit`. The installed services are there, one folder for each.
+The toolkit itself can be in any other folder that only administrators can change, such as `C:\Program Files\ToolkitScripts`.
 
 ## Docker
 

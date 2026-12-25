@@ -6,10 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
 
-const REPO = 'https://github.com/NemesLaszlo/service-deployment-toolkit';
+const REPO = 'https://github.com/NemesLaszlo/production-toolkit';
 const ORIGIN = 'https://nemeslaszlo.github.io';
-const BASE = '/service-deployment-toolkit/';
-const NAME = 'Service Deployment Toolkit';
+const BASE = '/production-toolkit/';
+const NAME = 'Production Toolkit';
 
 const site = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(site);
@@ -280,7 +280,7 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
 <meta property="og:description" content="${escape(description)}">
 <meta property="og:image" content="${ORIGIN}${BASE}assets/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="${BASE}assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="${BASE}assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="${BASE}assets/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${BASE}assets/site.css">
 <script src="${BASE}assets/theme.js"></script>
@@ -289,7 +289,7 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
 <body data-base="${BASE}">
 <a class="skip" href="#content">Skip to the content</a>
 <header class="top">
-  <a class="brand" href="${BASE}"><svg width="44" height="38" viewBox="2 12 92 78" aria-hidden="true"><path fill="#ff5a2b" d="m27 27 13-2 3 32H29z"/><path fill="#0a3f36" d="M26.300 25.200 40.200 23l.7 8-13.700 2.200z"/><path fill="#cfe5dd" stroke="#0a3f36" stroke-width="3.500" stroke-linejoin="round" d="M46 19h20.500l5 20H46zM42 39h28l4.500 19H40z"/><path stroke="#0a3f36" stroke-width="5" stroke-linecap="round" d="M43 18.500h27"/><path fill="#0a3f36" d="M51 25.500h5.500v8H51zM60.500 25.500h4l2 8h-6z"/><circle cx="50" cy="47.500" r="3.400" fill="#0a3f36"/><circle cx="62" cy="47.500" r="3.400" fill="#0a3f36"/><path fill="#fff" d="M5 53c20 7 52 6 87-7-1 13-5 24-12 32H20C11 74 6 65 5 53z"/><path fill="#ff5a2b" d="M10.300 69h75.800c-1.700 3.400-3.700 6.400-6.100 9H20c-4.100-1.900-7.300-5-9.700-9z"/><path fill="none" stroke="#5fa08f" stroke-width="4" stroke-linecap="round" d="M4 86c7 0 7-4 14.700-4s7.600 4 14.700 4 7.600-4 14.600-4 7.600 4 14.700 4 7.600-4 14.600-4 7.700 4 14.700 4"/></svg><span>${NAME}</span></a>
+  <a class="brand" href="${BASE}"><svg width="31" height="36" viewBox="8 0 54 62" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="11" d="M14 61V27a21 21 0 1 1 21 21"/><circle cx="35" cy="27" r="8" fill="#ff5a2b"/></svg><span>${NAME}</span></a>
   <nav aria-label="Main">
     <a href="${url('new-project')}"${active(current?.address === 'new-project')}>Start a project</a>
     <a href="${url('production')}"${active(current?.group.title === 'Production guides')}>Production</a>
@@ -352,7 +352,7 @@ function homePage() {
     ['ai/coding-agents', 'Built by coding agents', 'Loops, gates that no model can change, a person who signs'],
     ['new-project', 'All of it, from zero', 'Eight steps from an idea to production'],
   ];
-  const description = 'Deploy any application to production on Linux, Windows, Docker or Kubernetes. One small file or a Helm chart, safe updates with a way back, and step by step guides.';
+  const description = 'From an idea to production: deploy on Linux, Windows, Docker or Kubernetes, add AI features that people can trust, and work with coding agents.';
   usedImages.add('docs/diagrams/overview.png');
   const overview = imageHtml({ attrGet: () => 'docs/diagrams/overview.png', content: 'One server or several behind a load balancer, on Linux or Windows, and a Kubernetes cluster: what is installed, how users reach it, and what is the same everywhere' }, { file: 'README.md' });
   return frame({

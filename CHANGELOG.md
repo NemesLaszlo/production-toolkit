@@ -27,7 +27,7 @@ and Task-Scheduler-automation; see [Moving from the old repositories](docs/migra
 - `agents/`: a skeleton for coding agents on GitHub, with gates that no model can change.
 - [Start a new project](docs/new-project.md): the way from an idea to production, and what to copy in each step.
 - Diagrams for every topic, examples and tests.
-- The documentation as a [website](https://nemeslaszlo.github.io/service-deployment-toolkit/) with search.
+- The documentation as a [website](https://nemeslaszlo.github.io/production-toolkit/) with search.
 
-[Unreleased]: https://github.com/NemesLaszlo/service-deployment-toolkit/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/NemesLaszlo/service-deployment-toolkit/releases/tag/v1.0.0
+[Unreleased]: https://github.com/NemesLaszlo/production-toolkit/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/NemesLaszlo/production-toolkit/releases/tag/v1.0.0

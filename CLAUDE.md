@@ -1,4 +1,4 @@
-# service-deployment-toolkit
+# production-toolkit
 
 @AGENTS.md
 

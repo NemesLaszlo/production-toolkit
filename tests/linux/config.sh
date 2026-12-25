@@ -116,7 +116,7 @@ test_docker_mistakes_are_refused() {
     docker_conf PORT=80
     refuse 2 "PORT '80'" print
     local option
-    for option in --restart=always -d -itd -lservice-deployment-toolkit.service=other --label-file=x; do
+    for option in --restart=always -d -itd -lproduction-toolkit.service=other --label-file=x; do
         docker_conf "DOCKER_OPTION=$option"
         refuse 2 "the toolkit manages it" print
     done

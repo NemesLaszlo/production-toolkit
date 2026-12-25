@@ -59,7 +59,7 @@ jobs:
       - name: Pack
         run: |
           mkdir dist
-          name=service-deployment-toolkit-${TAG#v}
+          name=production-toolkit-${TAG#v}
           git archive --prefix="$name/" -o "dist/$name.tar.gz" HEAD
           git archive --prefix="$name/" -o "dist/$name.zip" HEAD
           helm package helm/service --destination dist

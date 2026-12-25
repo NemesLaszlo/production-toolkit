@@ -103,8 +103,8 @@ pipeline, or to a machine for tests.
   setting that is loosened has a comment that says why, and `docs/hardening.md` stays complete.
 - Never delete data. Never stop, change or remove a service, task or container without the marker or label of the
   toolkit.
-- The marker line in units, the label `service-deployment-toolkit.service`, the task folder and
-  `%ProgramFiles%\service-deployment-toolkit` stay: they are how installed services are found again.
+- The marker line in units, the label `production-toolkit.service`, the task folder and
+  `%ProgramFiles%\production-toolkit` stay: they are how installed services are found again.
 - An installed Linux service does not need the toolkit to run.
 - The website has one package for Markdown and one for its font, and loads nothing from other servers.
 - No new dependencies on the server: Bash and the usual tools, or Windows PowerShell 5.1. The scripts for Windows work in

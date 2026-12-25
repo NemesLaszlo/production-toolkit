@@ -16,7 +16,7 @@ fi
 
 kind=$1
 file=ai/jobs/$kind.sql
-name=sdt-jobs-$kind-$$
+name=ptk-jobs-$kind-$$
 password="Test-$RANDOM-$RANDOM-aB"
 work=$(mktemp -d)
 trap 'docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT

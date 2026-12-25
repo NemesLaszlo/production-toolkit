@@ -20,7 +20,7 @@ You own how this toolkit is checked, packaged and released. Make releases boring
 - Workflows run what `AGENTS.md` (Commands and checks) lists, so a contributor can run the same locally.
 - Check current docs (Context7, GitHub docs) before using an action's input or a tool's option.
 
-## Project notes (service-deployment-toolkit)
+## Project notes (production-toolkit)
 
 - `.github/workflows/ci.yml` checks pull requests and `main`, `codeql.yml` scans the workflows, `release.yml` publishes
   a `v*` tag.

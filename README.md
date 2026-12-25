@@ -1,16 +1,16 @@
-<img src="site/assets/logo.svg" width="118" height="100" alt="A tugboat">
+<img src="site/assets/logo.svg" width="88" height="88" alt="Production Toolkit logo">
 
-# service-deployment-toolkit
+# Production Toolkit
 
-**Deploy any application to production, on Linux, Windows, with Docker or on Kubernetes, and add AI features that hold up there.
-Scripts, a Helm chart, tested parts to copy, and step by step guides.**
+**From an idea to production: deploy any application on Linux, Windows, Docker or Kubernetes, add AI features that people can
+trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy, and step by step guides.**
 
-[![CI](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml)
-[![Release](https://img.shields.io/github/v/release/NemesLaszlo/service-deployment-toolkit)](https://github.com/NemesLaszlo/service-deployment-toolkit/releases/latest)
+[![CI](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/NemesLaszlo/production-toolkit)](https://github.com/NemesLaszlo/production-toolkit/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**[Read the documentation as a website](https://nemeslaszlo.github.io/service-deployment-toolkit/)**, with search.
+**[Read the documentation as a website](https://nemeslaszlo.github.io/production-toolkit/)**, with search.
 
 | You want to | Start here |
 |---|---|
@@ -136,14 +136,14 @@ what measures it, and a person signs. It is a start. Your company decides the re
 
 ## Quick start
 
-Download the [latest release](https://github.com/NemesLaszlo/service-deployment-toolkit/releases/latest), or clone the
+Download the [latest release](https://github.com/NemesLaszlo/production-toolkit/releases/latest), or clone the
 repository. Then try an example.
 
 **Linux**, with Docker:
 
 ```bash
-sudo cp -r service-deployment-toolkit /opt/
-cd /opt/service-deployment-toolkit
+sudo cp -r production-toolkit /opt/
+cd /opt/production-toolkit
 sudo ./linux/install.sh --config examples/docker/service.conf
 curl http://127.0.0.1:18081/
 sudo ./linux/uninstall.sh --name example-docker
@@ -152,8 +152,8 @@ sudo ./linux/uninstall.sh --name example-docker
 **Windows**, with Docker Desktop, in PowerShell as administrator:
 
 ```powershell
-Copy-Item -Recurse service-deployment-toolkit 'C:\Program Files\ServiceToolkit'
-cd 'C:\Program Files\ServiceToolkit'
+Copy-Item -Recurse production-toolkit 'C:\Program Files\ToolkitScripts'
+cd 'C:\Program Files\ToolkitScripts'
 .\windows\install.ps1 -Config examples\docker\service.conf
 curl.exe http://127.0.0.1:18081/
 .\windows\uninstall.ps1 -Name example-docker

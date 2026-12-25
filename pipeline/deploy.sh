@@ -8,7 +8,7 @@ set -euo pipefail
 
 # What stands in front of the version, in service.conf or compose.yaml. For a program: releases/
 BEFORE=ghcr.io/me/my-app:
-TOOLKIT=/opt/service-deployment-toolkit
+TOOLKIT=/opt/production-toolkit
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 version=${1:-}

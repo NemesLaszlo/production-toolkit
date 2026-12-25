@@ -3,7 +3,7 @@
 BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     $name = 'app.example.test'
-    $work = Join-Path $env:TEMP 'sdt-iis'
+    $work = Join-Path $env:TEMP 'ptk-iis'
     $null = New-Item -ItemType Directory $work -Force
     $python = (Get-Command python.exe).Source
 

@@ -5,9 +5,9 @@
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
-$SdtLabel = 'service-deployment-toolkit.service'
-$SdtTaskPath = '\service-deployment-toolkit\'
-$SdtRoot = Join-Path $env:ProgramFiles 'service-deployment-toolkit'
+$PtkLabel = 'production-toolkit.service'
+$PtkTaskPath = '\production-toolkit\'
+$PtkRoot = Join-Path $env:ProgramFiles 'production-toolkit'
 
 $SingleKeys = 'NAME', 'DESCRIPTION', 'TYPE', 'COMMAND', 'ACCOUNT', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'IMAGE', 'COMPOSE_FILE',
     'ENV_FILE', 'SCHEDULE', 'JOB_TIMEOUT', 'STOP_TIMEOUT', 'RESTART_DELAY', 'NO_RESTART_EXIT_CODE', 'HEALTH_URL', 'HEALTH_TIMEOUT', 'HARDENING'
@@ -167,7 +167,7 @@ function Get-DockerVolume($Config, [string]$Entry) {
 
 function Get-DockerArgument($Config, [string]$Name, [int]$StopTimeout, [string]$EnvFile, [bool]$Hardening) {
     if ($Config.IMAGE -notmatch '^[A-Za-z0-9][A-Za-z0-9._/:@-]*$') { Stop-Check "TYPE=docker needs IMAGE. It is '$($Config.IMAGE)'." }
-    $arguments = @('run', '--name', $Name, '--label', "$SdtLabel=$Name", '--stop-timeout', "$StopTimeout", '--log-driver', 'local')
+    $arguments = @('run', '--name', $Name, '--label', "$PtkLabel=$Name", '--stop-timeout', "$StopTimeout", '--log-driver', 'local')
     if ($Hardening) { $arguments += '--security-opt', 'no-new-privileges' }
     foreach ($port in $Config.PORT) {
         if ($port -notmatch '^([\d.]+:|\[[0-9a-f:]+\]:)?[\d-]+:[\d-]+(/(tcp|udp))?$') {
@@ -183,7 +183,7 @@ function Get-DockerArgument($Config, [string]$Name, [int]$StopTimeout, [string]$
             Stop-Check "DOCKER_OPTION '$option' must start with a hyphen. Write the option and its value in one line: DOCKER_OPTION=--memory=512m"
         }
         # Short options can be joined: -itd is -i, -t and -d.
-        if ($option -cmatch "^(--name|--rm|--restart|--detach)(=.*)?$|^--label=$([regex]::Escape($SdtLabel))|^--label-file|^-[itPq]*[dl]") {
+        if ($option -cmatch "^(--name|--rm|--restart|--detach)(=.*)?$|^--label=$([regex]::Escape($PtkLabel))|^--label-file|^-[itPq]*[dl]") {
             Stop-Check "DOCKER_OPTION $option is not possible, because the toolkit manages it. For a label of your own, write DOCKER_OPTION=--label=name=value"
         }
         $arguments += $option
@@ -306,7 +306,7 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
 # Only administrators can write here: service.json is the plan, run.ps1 runs it, and request.txt holds "start" or "stop",
 # the last thing that an administrator asked for. The service account can write to logs\ and nowhere else. These scripts
 # never write or delete anything in there: the account could have replaced the folder with a link to another one.
-function Get-InstallFolder([string]$Name) { return Join-Path $SdtRoot $Name }
+function Get-InstallFolder([string]$Name) { return Join-Path $PtkRoot $Name }
 function Get-LogFolder([string]$Name) { return Join-Path (Get-InstallFolder $Name) 'logs' }
 function Get-LogFile([string]$Name) { return Join-Path (Get-LogFolder $Name) 'service.log' }
 
@@ -329,7 +329,7 @@ function Get-RunState([string]$Name) {
 }
 
 function Get-ServiceTask([string]$Name) {
-    return Get-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Name -ErrorAction SilentlyContinue
+    return Get-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Name -ErrorAction SilentlyContinue
 }
 
 function Test-TaskRunning([string]$Name) {
@@ -346,7 +346,7 @@ function Get-DockerEnvironment($Plan) {
 
 # Our own containers, found by the label and not by the name, so that a container of somebody else is never touched.
 function Get-OwnContainer($Plan) {
-    $result = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=$SdtLabel=$($Plan.Name)") (Get-DockerEnvironment $Plan)
+    $result = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=$PtkLabel=$($Plan.Name)") (Get-DockerEnvironment $Plan)
     if ($result.Code -eq 0 -and $result.Output) { return $result.Output -split '\r?\n' }
 }
 
@@ -376,7 +376,7 @@ function Remove-OwnContainer($Plan) {
 function Start-Installed($Plan) {
     if ($Plan.Native) { Start-Service -Name $Plan.Name; return }
     [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'start')
-    Start-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Plan.Name
+    Start-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name
 }
 
 # Asks run.ps1 to stop the program properly. Stop-ScheduledTask alone would cut it off, and leave a container running.
@@ -391,7 +391,7 @@ function Stop-Installed($Plan) {
         while ((Test-TaskRunning $Plan.Name) -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 500 }
         if (Test-TaskRunning $Plan.Name) {
             Write-Warning "$($Plan.Name) did not stop in time and is ended now."
-            Stop-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Plan.Name
+            Stop-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name
         }
     }
     if ($Plan.Type -ne 'program') { Remove-OwnContainer $Plan }

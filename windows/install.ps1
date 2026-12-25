@@ -133,7 +133,7 @@ function Test-PasswordAccount($Plan) {
 function Test-Password([pscredential]$Login, [bool]$Native) {
     $user = $Login.GetNetworkCredential()
     try {
-        $logon = Add-Type -PassThru -Name Logon -Namespace Sdt -MemberDefinition @'
+        $logon = Add-Type -PassThru -Name Logon -Namespace Ptk -MemberDefinition @'
 [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
 [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
@@ -184,7 +184,7 @@ function Assert-Docker($Plan) {
     if ($Plan.Type -eq 'docker') {
         $labels = Invoke-Tool $Plan.Program @('container', 'inspect', '--format', '{{json .Config.Labels}}', $Plan.Name) $environment
         if ($labels.Code -eq 0) {
-            $label = ($labels.Output | ConvertFrom-Json).PSObject.Properties[$SdtLabel]
+            $label = ($labels.Output | ConvertFrom-Json).PSObject.Properties[$PtkLabel]
             if (-not $label -or $label.Value -ne $Plan.Name) {
                 Stop-Check ("A container named $($Plan.Name) already exists, and this toolkit did not create it. Remove it with: docker rm -f $($Plan.Name)`n" +
                     '  (data inside the container is lost, volumes are kept) or choose another NAME.')
@@ -250,7 +250,7 @@ function Revoke-Access($Plan, $Next) {
     if ($sid -eq 'S-1-5-18') { return }
     $paths = @((Get-InstallFolder $Plan.Name), (Get-LogFolder $Plan.Name)) + $Plan.WritablePaths
     # The folder of the application, unless another service with this account is in the same one and still has to read it.
-    $others = @(Get-ChildItem -LiteralPath $SdtRoot -Directory | Where-Object { $_.Name -ne $Plan.Name } | ForEach-Object { Get-InstalledPlan $_.Name })
+    $others = @(Get-ChildItem -LiteralPath $PtkRoot -Directory | Where-Object { $_.Name -ne $Plan.Name } | ForEach-Object { Get-InstalledPlan $_.Name })
     if (-not @($others | Where-Object { $_.Account -eq $Plan.Account -and $_.Folder -eq $Plan.Folder })) { $paths += $Plan.Folder }
     foreach ($path in $paths) {
         if (Test-Path -LiteralPath $path) { Invoke-AccessTool @($path, '/remove:g', "*$sid", '/L') }
@@ -311,7 +311,7 @@ function Register-Task($Plan, [string]$Sid) {
         DontStopOnIdleEnd = $true; StartWhenAvailable = $true; MultipleInstances = 'IgnoreNew'; Priority = 5
     }
     $task = @{
-        TaskPath = $SdtTaskPath; TaskName = $Plan.Name; Description = $Plan.Description; Force = $true
+        TaskPath = $PtkTaskPath; TaskName = $Plan.Name; Description = $Plan.Description; Force = $true
         Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
         Trigger = Get-Trigger $Plan
         Settings = New-ScheduledTaskSettingsSet @settings
@@ -419,7 +419,7 @@ function Uninstall-Plan($Plan) {
             $null = Invoke-Tool (Join-Path $env:SystemRoot 'System32\sc.exe') @('delete', $Plan.Name)
         }
     } elseif (Get-ServiceTask $Plan.Name) {
-        Unregister-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Plan.Name -Confirm:$false
+        Unregister-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name -Confirm:$false
     }
     Remove-InstallFolder $Plan.Name
 }
@@ -460,7 +460,7 @@ function Install-Service($Plan, $Old) {
         if ($Old) {
             Write-Host "Stopping the installed version of $($Plan.Name)"
             # Otherwise the schedule could start it while its files are replaced. The registration switches it on again.
-            if (-not $Old.Native -and (Get-ServiceTask $Old.Name)) { $null = Disable-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Old.Name }
+            if (-not $Old.Native -and (Get-ServiceTask $Old.Name)) { $null = Disable-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Old.Name }
             Stop-Installed $Old
             Revoke-Access $Old $Plan
         }
@@ -482,7 +482,7 @@ function Show-Result($Plan) {
     $script = Join-Path $PSScriptRoot 'service.ps1'
     Write-Host ''
     if ($Plan.Schedule) {
-        $next = (Get-ScheduledTaskInfo -TaskPath $SdtTaskPath -TaskName $Plan.Name).NextRunTime
+        $next = (Get-ScheduledTaskInfo -TaskPath $PtkTaskPath -TaskName $Plan.Name).NextRunTime
         Write-Host "The job $($Plan.Name) is installed. Next run: $next"
         Write-Host "  Run it now:  $script start $($Plan.Name)"
     } else {

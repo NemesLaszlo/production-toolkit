@@ -16,7 +16,7 @@ GROUPS_OF_TESTS=('program\|update' 'job_runs' 'compose\|job_example\|job_that' '
 
 [ "$#" -gt 0 ] || set -- ubuntu:26.04 debian:13 rockylinux/rockylinux:10
 WORK=$(mktemp -d)
-RUN="sdt-$$"
+RUN="ptk-$$"
 # shellcheck disable=SC2329 # the trap below calls it
 cleanup() {
     docker ps -aq --filter "label=$RUN" | xargs -r docker rm -fv > /dev/null
@@ -32,7 +32,7 @@ wait
 # machine <base image> <number of the group>
 machine() {
     local tag name="$RUN-${1//[\/:.]/-}-$2" i images=()
-    tag="sdt-test:${1//[\/:]/-}"
+    tag="ptk-test:${1//[\/:]/-}"
     docker run -d --name "$name" --label "$RUN" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec \
         -v "$REPO:/repo:ro" "$tag" > /dev/null
     for i in $(seq 60); do
@@ -58,7 +58,7 @@ machine() {
 }
 
 for base in "$@"; do
-    docker build -q --build-arg "BASE=$base" -t "sdt-test:${base//[\/:]/-}" "$REPO/tests/linux/image" > /dev/null &
+    docker build -q --build-arg "BASE=$base" -t "ptk-test:${base//[\/:]/-}" "$REPO/tests/linux/image" > /dev/null &
 done
 wait
 

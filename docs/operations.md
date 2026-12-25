@@ -85,7 +85,7 @@ every copy of the application at the worst moment.
 | | Where | Size |
 |---|---|---|
 | Linux | `journalctl -u my-app` | At most 4 GB for all services, or 10 % of the disk |
-| Windows | `C:\Program Files\service-deployment-toolkit\my-app\logs` | 60 MB |
+| Windows | `C:\Program Files\production-toolkit\my-app\logs` | 60 MB |
 | Native Windows service | The event log, if the program writes there | |
 
 Some distributions keep the journal only in memory, and it is gone after a reboot, exactly when you want to know why.

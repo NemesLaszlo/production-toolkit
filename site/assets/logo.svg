@@ -1,15 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 12 92 78">
-  <!-- A tugboat: small, and it brings big ships safely into the port -->
-  <style>
-    :root { --hull: #0b4a3f; --cabin: #fff; --edge: #0b4a3f; --wave: #7fb8a8 }
-    @media (prefers-color-scheme: dark) { :root { --hull: #fff; --cabin: #cfe5dd; --edge: #0d2b25; --wave: #5fa08f } }
-  </style>
-  <path fill="#e8471c" d="m27 27 13-2 3 32H29z"/>
-  <path fill="var(--edge)" d="M26.300 25.200 40.200 23l.7 8-13.700 2.200z"/>
-  <path fill="var(--cabin)" stroke="var(--edge)" stroke-width="3.500" stroke-linejoin="round" d="M46 19h20.500l5 20H46zM42 39h28l4.500 19H40z"/>
-  <path stroke="var(--edge)" stroke-width="5" stroke-linecap="round" d="M43 18.500h27"/>
-  <path fill="var(--edge)" d="M51 25.500h5.500v8H51zM60.500 25.500h4l2 8h-6z"/><circle cx="50" cy="47.500" r="3.400" fill="var(--edge)"/><circle cx="62" cy="47.500" r="3.400" fill="var(--edge)"/>
-  <path fill="var(--hull)" d="M5 53c20 7 52 6 87-7-1 13-5 24-12 32H20C11 74 6 65 5 53z"/>
-  <path fill="#e8471c" d="M10.300 69h75.800c-1.700 3.400-3.700 6.400-6.100 9H20c-4.100-1.900-7.300-5-9.700-9z"/>
-  <path fill="none" stroke="var(--wave)" stroke-width="4" stroke-linecap="round" d="M4 86c7 0 7-4 14.700-4s7.600 4 14.700 4 7.600-4 14.600-4 7.600 4 14.700 4 7.600-4 14.600-4 7.700 4 14.700 4"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Production Toolkit">
+  <!-- A P for production, drawn as one line that loops around the model -->
+  <rect width="64" height="64" rx="12" fill="#0a3f36"/>
+  <g transform="translate(32 32) scale(.7) translate(-35 -30.7)">
+    <path fill="none" stroke="#fff" stroke-width="11" d="M14 61V27a21 21 0 1 1 21 21"/>
+    <circle cx="35" cy="27" r="8" fill="#ff5a2b"/>
+  </g>
 </svg>
