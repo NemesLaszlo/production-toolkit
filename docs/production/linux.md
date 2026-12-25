@@ -105,24 +105,20 @@ systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*'
 
 ## 3 The toolkit
 
-Download a release and check that it is the one that was built from the public source. Then put it where only root can
-change it, because it runs as root:
+Take a fixed commit and not "the newest": then every server has the same files, and you know which ones. On your computer,
+`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one. Read what you install, because it
+runs as root, and put it where only root can change it:
 
 ```bash
-VERSION=1.0.0
-NAME=production-toolkit-$VERSION
-BASE=https://github.com/NemesLaszlo/production-toolkit/releases/download/v$VERSION
-curl -fsSLO "$BASE/$NAME.tar.gz" && curl -fsSLO "$BASE/SHA256SUMS"
-sha256sum --check --ignore-missing SHA256SUMS
-
-sudo tar -xzf "$NAME.tar.gz" -C /opt --no-same-owner
-sudo ln -sfn "/opt/$NAME" /opt/production-toolkit
+COMMIT=0123456789abcdef0123456789abcdef01234567    # all 40 characters
+curl -fsSL -o toolkit.tar.gz "https://github.com/NemesLaszlo/production-toolkit/archive/$COMMIT.tar.gz"
+sudo tar -xzf toolkit.tar.gz -C /opt --no-same-owner
+sudo ln -sfn "/opt/production-toolkit-$COMMIT" /opt/production-toolkit
 ```
 
-The checksum finds a damaged download. To see also who built it, run this on a computer with the GitHub CLI:
-`gh attestation verify "$NAME.tar.gz" --repo NemesLaszlo/production-toolkit`.
+A newer toolkit gets a folder of its own, and the link shows which one is used.
 
-**It worked when** the checksum says `OK`, and `/opt/production-toolkit/linux/install.sh --help` answers.
+**It worked when** `/opt/production-toolkit/linux/install.sh --help` answers.
 
 ## 4 The application
 

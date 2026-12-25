@@ -7,7 +7,6 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 
 [![CI](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml)
-[![Release](https://img.shields.io/github/v/release/NemesLaszlo/production-toolkit)](https://github.com/NemesLaszlo/production-toolkit/releases/latest)
 [![License: all rights reserved](https://img.shields.io/badge/license-all_rights_reserved-0b5a4c)](LICENSE)
 
 **[Read the documentation as a website](https://nemeslaszlo.github.io/production-toolkit/)**, with search.
@@ -136,8 +135,11 @@ what measures it, and a person signs. It is a start. Your company decides the re
 
 ## Quick start
 
-Download the [latest release](https://github.com/NemesLaszlo/production-toolkit/releases/latest), or clone the
-repository. The folder of a release has the version in its name: rename it to `production-toolkit`. Then try an example.
+Clone the repository, and try an example:
+
+```bash
+git clone https://github.com/NemesLaszlo/production-toolkit.git
+```
 
 **Linux**, with Docker:
 

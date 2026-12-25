@@ -36,7 +36,7 @@ pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettin
   in `docs/configuration.md`.
 - No new dependencies on the server: Bash and the usual tools of a distribution, or Windows PowerShell 5.1. The scripts
   for Windows stay ASCII.
-- Update the docs, and add a line under *Unreleased* in `CHANGELOG.md` when users will notice the change.
+- Update the docs, and add a line under the date in `CHANGELOG.md` when users will notice the change.
 - The diagrams are made with [draw.io](https://www.drawio.com). Change the `.drawio` file and export it again as PNG, at
   200 % with a border of 10.
 - `AGENTS.md` lists the things that must not change. It also describes the Claude Code setup the maintainer works with;

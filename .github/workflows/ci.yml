@@ -8,7 +8,6 @@ on:
   schedule:
     - cron: "41 4 * * 1" # new versions of Docker, Windows and the images can break things too
   workflow_dispatch:
-  workflow_call: # release.yml runs these checks before it publishes
 
 permissions:
   contents: read

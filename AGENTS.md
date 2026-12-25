@@ -13,7 +13,7 @@ toolkit needs. Contributors do not have to use it; `CONTRIBUTING.md` is enough f
 | Review | `review-code` | Scope resolved with git, depth by size and risk, every finding refuted with quoted evidence, fixes re-reviewed until clean. |
 | Finish | `finish-work` | Docs moved, checks with their numbers, a report with proposed commit messages. |
 
-Also: `investigate` (root cause before fixing a bug you do not understand), `security-scan` (before a release),
+Also: `investigate` (root cause before fixing a bug you do not understand), `security-scan` (before a larger change lands),
 `unslop` (every text a person will read).
 
 A change is **small** when it touches a few files and none of the keys of `service.conf`, the installation order,
@@ -97,7 +97,7 @@ pipeline, or to a machine for tests.
 ### Hard invariants and one-way doors
 
 - A `service.conf` that worked keeps working: keys are added, never renamed or removed, and a default does not change
-  without a major version. The same goes for the values of the chart.
+  without the owner's decision. The same goes for the values of the chart.
 - `service.conf` is parsed, never sourced or executed.
 - Every check comes before the first change. Exit codes: 0 done, 1 rolled back, 2 nothing changed.
 - The examples show the strict way: no root, no capabilities, a read-only file system, a fixed version, `127.0.0.1`. A
@@ -115,8 +115,7 @@ pipeline, or to a machine for tests.
   named in its guide.
 - Nothing from a private project: no product names, server names or internal details in examples, tests and docs.
 
-### Releasing
+### Versions
 
-Set `version` in `helm/service/Chart.yaml`, move the Unreleased lines in `CHANGELOG.md` under the new version, commit,
-then push the tag `v<version>`. `release.yml` runs the checks of `ci.yml`, packs the toolkit and the chart, and creates
-the GitHub release with checksums and attestations. A tag is the owner's to push.
+There are no releases. `main` is what counts, and a server takes a fixed commit. A change that users notice gets a line in
+`CHANGELOG.md` under its date, and `version` in `helm/service/Chart.yaml` goes up when the chart changes.

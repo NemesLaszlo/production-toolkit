@@ -26,7 +26,7 @@ If no folder is given, use the plan this conversation approved; if there is none
 
 1. Take the Tasks table in order. Each task names its agent; when one does not, assign by kind:
    - library code, tests, samples and docs → **Clean Code Architect** (`clean-code-architect`)
-   - workflows, packaging, releases, repository settings files → **DevOps Automator** (`devops-automator`)
+   - workflows, repository settings files → **DevOps Automator** (`devops-automator`)
 2. Show the task table (task, agent, files, proven by, status) and ask the owner to confirm before the first task.
 3. Set the plan's `status: in-progress`.
 

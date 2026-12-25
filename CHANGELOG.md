@@ -1,15 +1,10 @@
 # Changelog
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/).
+What users notice, newest first. There are no releases: `main` is what counts, and a server takes a fixed commit.
 
-## [Unreleased]
+## 2026-12-25
 
-## [1.0.0] - 2026-12-25
-
-First release.
-
-### Added
+The first version.
 
 - `service.conf`: one file that describes a program, a Docker container or a Compose project, for Linux and Windows.
 - Production guides for Linux, Windows Server, Docker, Kubernetes, several servers and company networks, and a page that explains every security setting.
@@ -28,6 +23,3 @@ First release.
 - [Start a new project](docs/new-project.md): the way from an idea to production, and what to copy in each step.
 - Diagrams for every topic, examples and tests.
 - The documentation as a [website](https://nemeslaszlo.github.io/production-toolkit/) with search.
-
-[Unreleased]: https://github.com/NemesLaszlo/production-toolkit/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/NemesLaszlo/production-toolkit/releases/tag/v1.0.0

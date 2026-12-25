@@ -77,27 +77,21 @@ Get-HotFix | Sort-Object InstalledOn | Select-Object -Last 3
 
 ## 3 The toolkit
 
-Download a release and check that it is the one that was published. Then put it where only administrators can change it:
+Take a fixed commit and not "the newest": then every server has the same files, and you know which ones. On your computer,
+`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one. Read what you install, because it
+runs with all rights, and put it where only administrators can change it:
 
 ```powershell
-$version = '1.0.0'
-$name = "production-toolkit-$version"
-$base = "https://github.com/NemesLaszlo/production-toolkit/releases/download/v$version"
-curl.exe -fsSLO "$base/$name.zip"
-curl.exe -fsSLO "$base/SHA256SUMS"
-if ((Get-FileHash "$name.zip").Hash -eq ((Select-String -Path SHA256SUMS -Pattern "$name.zip").Line -split ' ')[0]) {
-    Expand-Archive "$name.zip" $env:TEMP -Force
-    Move-Item "$env:TEMP\$name" 'C:\Program Files\ToolkitScripts'
-    Get-ChildItem 'C:\Program Files\ToolkitScripts' -Recurse | Unblock-File
-} else { throw 'The download is damaged. Nothing was unpacked.' }
+$commit = '0123456789abcdef0123456789abcdef01234567'    # all 40 characters
+curl.exe -fsSL -o toolkit.zip "https://github.com/NemesLaszlo/production-toolkit/archive/$commit.zip"
+Expand-Archive toolkit.zip $env:TEMP -Force
+Move-Item "$env:TEMP\production-toolkit-$commit" 'C:\Program Files\ToolkitScripts'
+Get-ChildItem 'C:\Program Files\ToolkitScripts' -Recurse | Unblock-File
 ```
-
-The checksum finds a damaged download. To see also who built it, run this on a computer with the GitHub CLI:
-`gh attestation verify "$name.zip" --repo NemesLaszlo/production-toolkit`.
 
 Take another folder than `C:\Program Files\production-toolkit`: that is where the installed services are.
 
-**It worked when** the comparison says `True`, and this answers without an error:
+**It worked when** this answers without an error:
 
 ```powershell
 & 'C:\Program Files\ToolkitScripts\windows\service.ps1' list

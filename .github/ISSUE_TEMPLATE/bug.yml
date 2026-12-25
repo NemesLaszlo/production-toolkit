@@ -26,8 +26,8 @@ body:
   - type: input
     id: system
     attributes:
-      label: Operating system and version of the toolkit
-      placeholder: Ubuntu 24.04, v1.0.0
+      label: Operating system and commit of the toolkit
+      placeholder: Ubuntu 24.04, 0c8ea85
     validations:
       required: true
   - type: dropdown

@@ -175,14 +175,14 @@ policy opens it, a quota, and a pipeline account that can only change this names
 **See for yourself:** `kubectl auth can-i --list --as=system:serviceaccount:my-app:my-app -n my-app`, and
 [step 7](production/kubernetes.md#7-check-the-network-rules) of the production guide for the network.
 
-## The toolkit and its releases
+## The toolkit itself
 
 | | Why |
 |---|---|
 | Checks before the first change | Folders, links, accounts, containers and services of others: when something is wrong, nothing has happened yet |
 | `service.conf` is read as text | A line in it cannot run a command |
 | The actions of the pipeline are pinned to a commit | A tag that somebody moves does not change what runs with the rights of this repository |
-| Checksums and attestations for each release | You can check [which commit and workflow](security.md#the-toolkit-itself) built a download |
+| Servers take a fixed commit | Its number [belongs to exactly these files](security.md#the-toolkit-itself), and every server has the same ones |
 
 The tests look at the result and not only at the files: they start the examples and check the user, the capabilities,
 the read-only file system and the rating of systemd. In a kind cluster, they check that Kubernetes accepts the chart
