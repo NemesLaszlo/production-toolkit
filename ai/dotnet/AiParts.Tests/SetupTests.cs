@@ -76,7 +76,7 @@ public class SetupTests
     [InlineData("Development")]
     public void The_settings_of_the_example_are_right(string environment)
     {
-        var folder = Path.Combine(AppContext.BaseDirectory, "Example");
+        var folder = Path.Combine(AppContext.BaseDirectory, "ExampleSettings");
         var settings = new ConfigurationBuilder()
             .AddJsonFile(Path.Combine(folder, "appsettings.json"))
             .AddJsonFile(Path.Combine(folder, $"appsettings.{environment}.json"), optional: true)

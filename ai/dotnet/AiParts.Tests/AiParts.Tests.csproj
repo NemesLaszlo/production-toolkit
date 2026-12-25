@@ -13,7 +13,7 @@
     <ProjectReference Include="..\AiParts\AiParts.csproj" />
     <!-- Builds the example too, and gives its settings to the tests -->
     <ProjectReference Include="..\Example\Example.csproj" ReferenceOutputAssembly="false" />
-    <None Include="..\Example\appsettings*.json" LinkBase="Example" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Example\appsettings*.json" LinkBase="ExampleSettings" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\search\indexer.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
