@@ -1,16 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#6366f1"/>
-      <stop offset=".5" stop-color="#3b82f6"/>
-      <stop offset="1" stop-color="#06b6d4"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="15" fill="url(#g)"/>
-  <!-- An application goes up, from two servers -->
-  <path d="M32 27V10.500M23.500 18.500 32 10l8.500 8.500" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="13" y="31" width="38" height="10" rx="4" fill="#fff"/>
-  <rect x="13" y="44" width="38" height="10" rx="4" fill="#fff" fill-opacity=".75"/>
-  <circle cx="19.500" cy="36" r="2" fill="#4f46e5"/>
-  <circle cx="19.500" cy="49" r="2" fill="#0e7490"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 12 92 78">
+  <!-- A tugboat: small, and it brings big ships safely into the port -->
+  <style>
+    :root { --hull: #0b4a3f; --cabin: #fff; --edge: #0b4a3f; --wave: #7fb8a8 }
+    @media (prefers-color-scheme: dark) { :root { --hull: #fff; --cabin: #cfe5dd; --edge: #0d2b25; --wave: #5fa08f } }
+  </style>
+  <path fill="#e8471c" d="m27 27 13-2 3 32H29z"/>
+  <path fill="var(--edge)" d="M26.300 25.200 40.200 23l.7 8-13.700 2.200z"/>
+  <path fill="var(--cabin)" stroke="var(--edge)" stroke-width="3.500" stroke-linejoin="round" d="M46 19h20.500l5 20H46zM42 39h28l4.500 19H40z"/>
+  <path stroke="var(--edge)" stroke-width="5" stroke-linecap="round" d="M43 18.500h27"/>
+  <path fill="var(--edge)" d="M51 25.500h5.500v8H51zM60.500 25.500h4l2 8h-6z"/><circle cx="50" cy="47.500" r="3.400" fill="var(--edge)"/><circle cx="62" cy="47.500" r="3.400" fill="var(--edge)"/>
+  <path fill="var(--hull)" d="M5 53c20 7 52 6 87-7-1 13-5 24-12 32H20C11 74 6 65 5 53z"/>
+  <path fill="#e8471c" d="M10.300 69h75.800c-1.700 3.400-3.700 6.400-6.100 9H20c-4.100-1.900-7.300-5-9.700-9z"/>
+  <path fill="none" stroke="var(--wave)" stroke-width="4" stroke-linecap="round" d="M4 86c7 0 7-4 14.700-4s7.600 4 14.700 4 7.600-4 14.600-4 7.600 4 14.700 4 7.600-4 14.600-4 7.700 4 14.700 4"/>
 </svg>

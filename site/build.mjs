@@ -19,6 +19,7 @@ const dist = path.join(site, 'dist');
 const groups = [
   { title: 'Start here', icon: 'flag', lead: 'What it does, and which way fits your application.', pages: [
     ['README.md', 'overview', 'Overview', 'What you get, and how it works'],
+    ['docs/new-project.md', 'new-project', 'Start a new project', 'From the idea to production'],
     ['docs/choosing.md', 'choosing', 'Which way to run it', 'Program, container, Compose or Kubernetes'],
     ['docs/configuration.md', 'configuration', 'service.conf', 'Every key of the one file'],
   ] },
@@ -39,6 +40,16 @@ const groups = [
     ['docs/scheduled-jobs.md', 'scheduled-jobs', 'Scheduled jobs', 'Jobs that can be trusted'],
     ['docs/reverse-proxy.md', 'reverse-proxy', 'Reverse proxy', 'nginx, Apache, IIS, HAProxy'],
   ] },
+  { title: 'AI features', icon: 'spark', lead: 'Models in real applications: sources that are checked, people who decide.', pages: [
+    ['docs/ai/README.md', 'ai', 'AI in an application', 'The pattern, and which guide'],
+    ['docs/ai/model-calls.md', 'ai/model-calls', 'Calling a model', 'Limits, retries, jobs'],
+    ['docs/ai/rag.md', 'ai/rag', 'RAG with Azure AI Search', 'Answers with sources'],
+    ['docs/ai/matching.md', 'ai/matching', 'Matching', 'Long lists and people'],
+    ['docs/ai/documents.md', 'ai/documents', 'Document workflows', 'Stations, proposals, approvals'],
+    ['docs/ai/safety.md', 'ai/safety', 'Safety', 'Text from outside, rights, data'],
+    ['docs/ai/quality.md', 'ai/quality', 'Quality', 'Test questions and numbers'],
+    ['docs/ai/coding-agents.md', 'ai/coding-agents', 'Coding agents', 'Loops, gates, a small factory'],
+  ] },
   { title: 'Security and operations', icon: 'shield', lead: 'Few rights, safe updates, and what to do when something breaks.', pages: [
     ['docs/security.md', 'security', 'Security', 'Rights, secrets, a checklist'],
     ['docs/hardening.md', 'hardening', 'Hardening', 'Every setting, and why'],
@@ -56,6 +67,7 @@ const groups = [
 const icons = {
   flag: '<path d="M5 21V4m0 0h12l-2.500 4L17 12H5"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01M11 7.500h6M11 16.500h6"/>',
+  spark: '<path d="M12 3l1.900 5.100L19 10l-5.100 1.900L12 17l-1.900-5.100L5 10l5.100-1.900L12 3Z"/><path d="M19 16v5M16.500 18.500h5"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12.500 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.500 8 8 9 4.500-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2V5Z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/>',
@@ -78,7 +90,7 @@ const pages = groups.flatMap((group) => group.pages.map(([file, address, label, 
 const byFile = new Map(pages.map((page) => [page.file, page]));
 
 // A new guide has to get its place in the navigation.
-for (const folder of ['docs', 'docs/production']) {
+for (const folder of ['docs', 'docs/production', 'docs/ai']) {
   for (const name of fs.readdirSync(path.join(root, folder))) {
     if (name.endsWith('.md') && !byFile.has(`${folder}/${name}`)) problems.push(`${folder}/${name} is not in the navigation (site/build.mjs)`);
   }
@@ -268,8 +280,8 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
 <meta property="og:description" content="${escape(description)}">
 <meta property="og:image" content="${ORIGIN}${BASE}assets/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="${BASE}assets/logo.svg" type="image/svg+xml">
-<link rel="preload" href="${BASE}assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="${BASE}assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="${BASE}assets/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${BASE}assets/site.css">
 <script src="${BASE}assets/theme.js"></script>
 <script src="${BASE}assets/site.js" defer></script>
@@ -277,11 +289,11 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
 <body data-base="${BASE}">
 <a class="skip" href="#content">Skip to the content</a>
 <header class="top">
-  <a class="brand" href="${BASE}"><img src="${BASE}assets/logo.svg" width="30" height="30" alt=""><span>${NAME}</span></a>
+  <a class="brand" href="${BASE}"><svg width="44" height="38" viewBox="2 12 92 78" aria-hidden="true"><path fill="#ff5a2b" d="m27 27 13-2 3 32H29z"/><path fill="#0a3f36" d="M26.300 25.200 40.200 23l.7 8-13.700 2.200z"/><path fill="#cfe5dd" stroke="#0a3f36" stroke-width="3.500" stroke-linejoin="round" d="M46 19h20.500l5 20H46zM42 39h28l4.500 19H40z"/><path stroke="#0a3f36" stroke-width="5" stroke-linecap="round" d="M43 18.500h27"/><path fill="#0a3f36" d="M51 25.500h5.500v8H51zM60.500 25.500h4l2 8h-6z"/><circle cx="50" cy="47.500" r="3.400" fill="#0a3f36"/><circle cx="62" cy="47.500" r="3.400" fill="#0a3f36"/><path fill="#fff" d="M5 53c20 7 52 6 87-7-1 13-5 24-12 32H20C11 74 6 65 5 53z"/><path fill="#ff5a2b" d="M10.300 69h75.800c-1.700 3.400-3.700 6.400-6.100 9H20c-4.100-1.900-7.300-5-9.700-9z"/><path fill="none" stroke="#5fa08f" stroke-width="4" stroke-linecap="round" d="M4 86c7 0 7-4 14.700-4s7.600 4 14.700 4 7.600-4 14.600-4 7.600 4 14.700 4 7.600-4 14.600-4 7.700 4 14.700 4"/></svg><span>${NAME}</span></a>
   <nav aria-label="Main">
-    <a href="${url('production')}"${active(current?.group.title === 'Production guides')}>Guides</a>
-    <a href="${url('configuration')}"${active(current?.address === 'configuration')}>service.conf</a>
-    <a href="${url('kubernetes')}"${active(current?.address === 'kubernetes')}>Helm chart</a>
+    <a href="${url('new-project')}"${active(current?.address === 'new-project')}>Start a project</a>
+    <a href="${url('production')}"${active(current?.group.title === 'Production guides')}>Production</a>
+    <a href="${url('ai')}"${active(current?.group.title === 'AI features')}>AI features</a>
     <a href="${url('changelog')}"${active(current?.address === 'changelog')}>What's new</a>
   </nav>
   <div class="top-end">
@@ -336,25 +348,24 @@ function homePage() {
     ['production/several-servers', 'Several servers', 'Behind a load balancer, updated one after the other'],
     ['production/kubernetes', 'Kubernetes', 'A Helm chart with strict defaults, and all around it'],
     ['production/company', 'In a company', 'Firewall list, proxy, certificates, scanners'],
+    ['ai', 'With AI features', 'RAG, matching, document workflows, safe calls to a model'],
+    ['ai/coding-agents', 'Built by coding agents', 'Loops, gates that no model can change, a person who signs'],
+    ['new-project', 'All of it, from zero', 'Eight steps from an idea to production'],
   ];
   const description = 'Deploy any application to production on Linux, Windows, Docker or Kubernetes. One small file or a Helm chart, safe updates with a way back, and step by step guides.';
   usedImages.add('docs/diagrams/overview.png');
   const overview = imageHtml({ attrGet: () => 'docs/diagrams/overview.png', content: 'One server or several behind a load balancer, on Linux or Windows, and a Kubernetes cluster: what is installed, how users reach it, and what is the same everywhere' }, { file: 'README.md' });
   return frame({
     title: NAME, description, address: '', current: null,
-    main: `<section class="hero">
-<p class="kicker">Linux, Windows, Docker, Kubernetes</p>
-<h1>Any application, ready for production</h1>
-<p class="lead">One small file or a Helm chart, safe updates with a way back, and guides that lead from an empty server to the first users.</p>
+    main: `<h1>Any application, ready for production</h1>
+<p class="lead">Guides, scripts and tested parts to copy: Linux, Windows, Docker, Kubernetes, AI features and coding agents.</p>
 ${searchButton(' is-bar')}
-<p class="actions"><a class="button" href="${url('production')}">Start with a guide</a><a class="button is-plain" href="${url('overview')}">How it works</a></p>
-</section>
-<h2 class="part">Where do you want to run it?</h2>
+<h2 class="part">What do you want to do?</h2>
 <div class="ways">${ways.map(([address, title, text]) => `<a href="${url(address)}"><strong>${title}</strong><span>${text}</span></a>`).join('')}</div>
 <h2 class="part">How it works</h2>
 <figure><button type="button" class="diagram" data-zoom aria-label="Enlarge the diagram">${overview}</button></figure>
 <h2 class="part">All pages</h2>
-<div class="cards">${groups.map((group) => `<section class="card${group.pages.length > 6 ? ' is-wide' : ''}"><div class="card-head"><span class="card-icon">${icon(group.icon)}</span><div><h3>${group.title}</h3><p>${group.lead}</p></div></div>
+<div class="cards">${groups.map((group) => `<section class="card${group.pages.length > 6 ? ' is-wide' : ''}"><div class="card-head">${icon(group.icon, 24)}<div><h3>${group.title}</h3><p>${group.lead}</p></div></div>
 <ul>${pages.filter((page) => page.group === group).map((page) => `<li><a href="${url(page.address)}">${escape(page.label)}${page.note ? `<small>${escape(page.note)}</small>` : ''}</a></li>`).join('')}</ul></section>`).join('\n')}</div>`,
   });
 }
@@ -375,7 +386,7 @@ write('index.html', homePage());
 for (const page of pages) write(`${page.address}/index.html`, docPage(page));
 write('404.html', frame({
   title: 'This page does not exist', description: 'This page does not exist.', address: '', current: null, index: false,
-  main: `<p class="kicker">404</p><h1>This page does not exist</h1><p class="lead">Perhaps it has moved. Search for it, or go to the <a href="${BASE}">start page</a>.</p>${searchButton(' is-bar')}`,
+  main: `<h1>This page does not exist</h1><p class="lead">Perhaps it has moved. Search for it, or go to the <a href="${BASE}">start page</a>.</p>${searchButton(' is-bar')}`,
 }));
 write('search.json', JSON.stringify(pages.flatMap((page) => page.sections.map((s) => ({
   u: url(page.address) + (s.id ? `#${s.id}` : ''), g: page.group.title, p: page.label, h: s.heading, t: s.text,
@@ -383,8 +394,8 @@ write('search.json', JSON.stringify(pages.flatMap((page) => page.sections.map((s
 write('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['', ...pages.map((p) => p.address)].map((a) => `<url><loc>${ORIGIN}${url(a)}</loc></url>`).join('\n')}\n</urlset>\n`);
 
 fs.cpSync(path.join(site, 'assets'), path.join(dist, 'assets'), { recursive: true });
-fs.copyFileSync(path.join(site, 'node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2'), path.join(dist, 'assets/dm-sans.woff2'));
-fs.copyFileSync(path.join(site, 'node_modules/@fontsource-variable/dm-sans/LICENSE'), path.join(dist, 'assets/dm-sans-LICENSE.txt'));
+fs.copyFileSync(path.join(site, 'node_modules/@fontsource-variable/archivo/files/archivo-latin-standard-normal.woff2'), path.join(dist, 'assets/archivo.woff2'));
+fs.copyFileSync(path.join(site, 'node_modules/@fontsource-variable/archivo/LICENSE'), path.join(dist, 'assets/archivo-LICENSE.txt'));
 fs.mkdirSync(path.join(dist, 'diagrams'));
 for (const file of usedImages) fs.copyFileSync(path.join(root, file), path.join(dist, 'diagrams', path.basename(file)));
 
