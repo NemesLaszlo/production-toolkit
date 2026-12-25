@@ -248,7 +248,11 @@ function Revoke-Access($Plan, $Next) {
     if ($Plan.Account -eq $Next.Account) { return }
     try { $sid = Get-AccountSid $Plan.Account } catch { return } # the account is gone
     if ($sid -eq 'S-1-5-18') { return }
-    foreach ($path in @((Get-InstallFolder $Plan.Name), (Get-LogFolder $Plan.Name)) + $Plan.WritablePaths) {
+    $paths = @((Get-InstallFolder $Plan.Name), (Get-LogFolder $Plan.Name)) + $Plan.WritablePaths
+    # The folder of the application, unless another service with this account is in the same one and still has to read it.
+    $others = @(Get-ChildItem -LiteralPath $SdtRoot -Directory | Where-Object { $_.Name -ne $Plan.Name } | ForEach-Object { Get-InstalledPlan $_.Name })
+    if (-not @($others | Where-Object { $_.Account -eq $Plan.Account -and $_.Folder -eq $Plan.Folder })) { $paths += $Plan.Folder }
+    foreach ($path in $paths) {
         if (Test-Path -LiteralPath $path) { Invoke-AccessTool @($path, '/remove:g', "*$sid", '/L') }
     }
 }

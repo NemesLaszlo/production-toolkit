@@ -69,7 +69,7 @@ A limit for memory needs a number that only you know. With `sudo systemctl edit 
 MemoryMax=1G
 ```
 
-**See for yourself.** systemd rates every service from 0, no rights, to 10. The first line should be 2 or a little more. The
+**See for yourself.** systemd rates every service from 0, no rights, to 10. The first line should be below 3. The
 second shows the account, the third should show only zeros:
 
 ```bash

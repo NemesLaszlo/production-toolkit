@@ -193,7 +193,7 @@ it is killed:
 
 ```bash
 systemctl status my-app
-systemd-analyze security my-app | tail -1          # 2 or a little more, out of 10
+systemd-analyze security my-app | tail -1          # below 3, out of 10
 sudo ss -ltnp | grep 8080                          # 127.0.0.1:8080 and not 0.0.0.0 or *
 sudo systemctl kill -s KILL my-app; sleep 10; systemctl is-active my-app
 ```
@@ -364,7 +364,7 @@ Every line has a command that proves it. A line without a proof is not done.
 | Only 22, 80 and 443 are open | `nmap -Pn app.example.com` from another computer |
 | Updates install themselves | `systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*'` |
 | The application is not root | `ps -o user= -p "$(systemctl show -p MainPID --value my-app)"` |
-| It has few rights | `systemd-analyze security my-app \| tail -1` says 2 or a little more |
+| It has few rights | `systemd-analyze security my-app \| tail -1` says less than 3 |
 | Only root can read the secrets | `stat -c '%U %a' /opt/my-app/my-app.env` says `root 600` |
 | HTTPS works, and HTTP leads to it | `curl -sI http://app.example.com` and `curl -sI https://app.example.com` |
 | The certificate renews itself | `sudo certbot renew --dry-run` |
