@@ -100,6 +100,7 @@ The whole class is in the [example](../../ai/dotnet/Example/Summaries.cs). What 
 
 What is easy to forget:
 
+- **During an update two versions run.** A worker takes only the kinds of jobs that it knows, so a new kind waits for the new version.
 - **Check the rights again when the job starts.** There can be hours between the click and the start.
 - **Write the last status also while the application is shutting down.** What cancels the work must not cancel this write.
 - **A part can fail.** If a step that is not essential fails, save the result and say in it what is missing. Ten minutes of work are not

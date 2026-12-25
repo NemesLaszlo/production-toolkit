@@ -26,7 +26,7 @@ SELECT @id, @kind, @subject_id, @requested_by WHERE NOT EXISTS (
     SELECT 1 FROM ai_jobs WITH (UPDLOCK, HOLDLOCK) WHERE kind = @kind AND subject_id = @subject_id AND status IN ('queued', 'running'));
 
 -- claim
-WITH next AS (SELECT TOP (1) * FROM ai_jobs WITH (ROWLOCK, UPDLOCK, READPAST) WHERE status = 'queued' ORDER BY created_at)
+WITH next AS (SELECT TOP (1) * FROM ai_jobs WITH (ROWLOCK, UPDLOCK, READPAST) WHERE status = 'queued' AND kind IN (SELECT value FROM string_split(@kinds, ',')) ORDER BY created_at)
 UPDATE next SET status = 'running', claimed_by = @claim, attempts = attempts + 1, started_at = sysutcdatetime(), heartbeat_at = sysutcdatetime()
 OUTPUT inserted.id, inserted.kind, inserted.subject_id, inserted.requested_by, inserted.attempts;
 

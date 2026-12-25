@@ -47,7 +47,7 @@ the same as a job, a switch and a limit for each person. Start with a copy of it
 | `AiSetup.cs` | the packages `Microsoft.Extensions.AI.OpenAI` and `Azure.Identity` |
 | `EmbeddingBatches.cs` | `PromptText.cs` and the package `Microsoft.Extensions.AI.OpenAI` |
 | `JobTable.cs` | a file of [`ai/jobs`](../../ai/jobs), and the ADO.NET package of your database: `Npgsql` or `Microsoft.Data.SqlClient` |
-| `JobWorker.cs` | `JobTable.cs`, `ModelCall.cs` |
+| `JobWorker.cs` | `JobTable.cs`, `ModelCall.cs`, and the line `EmbeddedResource` of [`AiParts.csproj`](../../ai/dotnet/AiParts/AiParts.csproj), which puts the statements into your program |
 | `DocumentSearch.cs` | `PromptContext.cs`, `AiSetup.cs` |
 
 The ideas do not depend on C# or Azure. `Microsoft.Extensions.AI` has one interface for the models of all providers, so only

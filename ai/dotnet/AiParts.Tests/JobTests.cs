@@ -71,14 +71,14 @@ public sealed class JobTests : IAsyncLifetime
         }
     }
 
-    private Running NewHost(string paused = "false")
+    private Running NewHost(string paused = "false", (string Name, string Value)? more = null)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Jobs:Poll"] = "00:00:00.1", ["Jobs:Heartbeat"] = "00:00:00.2", ["Jobs:Paused"] = paused,
         });
-        builder.Services.AddSingleton<Func<DbDataSource>>(() => _database); // the container must not dispose it
+        if (more is { } setting) builder.Configuration[$"Jobs:{setting.Name}"] = setting.Value;
         builder.Services.AddSingleton<DbDataSource>(_ => new Borrowed(_database));
         builder.Services.AddKeyedSingleton<IJobHandler>("work", _handler);
         builder.Services.AddJobs(builder.Configuration.GetSection("Jobs"), _kind!);
@@ -140,7 +140,6 @@ public sealed class JobTests : IAsyncLifetime
         await host.StartAsync();
         _handler.Do = (_, _, _) => throw new ModelCallException(CallProblem.Refused, "secret text");
         Assert.Equal("Refused", (await WaitAsync(await EnqueueAsync("a"), "failed")).Problem);
-        Assert.Equal("unknown kind", (await WaitAsync(await EnqueueAsync("c", "other"), "failed")).Problem);
         // The result was written, and then the transaction broke.
         _handler.Do = (job, _, _) => Task.FromResult(new JobResult(Save: async (transaction, cancel) =>
         {
@@ -190,6 +189,50 @@ public sealed class JobTests : IAsyncLifetime
         await next.StartAsync();
         Assert.Equal(1, (await _handler.Started.Task.WaitAsync(Patience, Cancel)).Attempts); // the first run did not count
         await WaitAsync(id, "done");
+    }
+
+    [Fact]
+    public async Task A_job_for_the_next_version_waits_for_it()
+    {
+        var unknown = await EnqueueAsync("a", "new kind");
+        var known = await EnqueueAsync("b");
+        await using var host = NewHost();
+        await host.StartAsync();
+        await WaitAsync(known, "done");
+        Assert.Equal("queued", (await _queue.GetAsync(unknown, Cancel))?.Status);
+    }
+
+    [Fact]
+    public async Task A_long_step_and_a_short_failure_of_the_database_do_no_harm()
+    {
+        var attempts = 0;
+        _handler.Do = async (job, progress, cancel) =>
+        {
+            progress(new string('x', 5_000));
+            while ((await _queue.GetAsync(job.Id, cancel))?.Step is not { Length: 200 }) await Task.Delay(50, cancel);
+            return new JobResult(Save: async (transaction, last) =>
+            {
+                await Save(job.Id)(transaction, last);
+                if (++attempts > 1) return;
+                await using var command = transaction.Connection!.CreateCommand();
+                (command.Transaction, command.CommandText) = (transaction, "SELECT * FROM no_such_table");
+                await command.ExecuteNonQueryAsync(last);
+            });
+        };
+        await using var host = NewHost();
+        await host.StartAsync();
+        await WaitAsync(await EnqueueAsync(), "done");
+        Assert.Equal((2, 1), (attempts, await SqlAsync("SELECT count(*) FROM results")));
+    }
+
+    [Theory]
+    [InlineData("Heartbeat", "10")] // ten days
+    [InlineData("Heartbeat", "00:05:00")]
+    [InlineData("Pasued", "true")]
+    public async Task A_wrong_setting_stops_the_start(string name, string value)
+    {
+        await using var host = NewHost(more: (name, value));
+        await Assert.ThrowsAnyAsync<Exception>(host.StartAsync);
     }
 
     [Fact]

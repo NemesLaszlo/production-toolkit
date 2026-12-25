@@ -59,17 +59,19 @@ public sealed partial class JobTable
     public async Task<int> RunningAsync(CancellationToken cancel = default) =>
         Convert.ToInt32(await RunAsync("running", cancel), System.Globalization.CultureInfo.InvariantCulture);
 
-    public async Task<Job?> ClaimAsync(CancellationToken cancel = default)
+    /// <param name="kinds">Those that this copy has a handler for.</param>
+    /// <param name="cancel">Stops it.</param>
+    public async Task<Job?> ClaimAsync(IEnumerable<string> kinds, CancellationToken cancel = default)
     {
         var claim = Guid.NewGuid();
-        await using var command = Command("claim", null, ("claim", claim));
+        await using var command = Command("claim", null, ("claim", claim), ("kinds", string.Join(',', kinds)));
         await using var row = await command.ExecuteReaderAsync(cancel);
         return await row.ReadAsync(cancel) ? new Job(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetInt32(4), claim) : null;
     }
 
     /// <summary>False: somebody cancelled the job, or another worker has it. Stop.</summary>
     public async Task<bool> HeartbeatAsync(Job job, string? step, CancellationToken cancel = default) =>
-        await RunAsync("heartbeat", cancel, ("id", job.Id), ("claim", job.Claim), ("step", step)) is not null;
+        await RunAsync("heartbeat", cancel, ("id", job.Id), ("claim", job.Claim), ("step", Short(step))) is not null;
 
     /// <summary>Back into the queue, because the application stops. This attempt does not count.</summary>
     public async Task<bool> ReleaseAsync(Job job, CancellationToken cancel = default) =>
@@ -84,7 +86,7 @@ public sealed partial class JobTable
     {
         await using var connection = await _database.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
-        await using var command = Command("finish", transaction, ("id", job.Id), ("claim", job.Claim), ("status", problem is null ? "done" : "failed"), ("problem", problem));
+        await using var command = Command("finish", transaction, ("id", job.Id), ("claim", job.Claim), ("status", problem is null ? "done" : "failed"), ("problem", Short(problem)));
         if (await command.ExecuteScalarAsync(cancel) is null) return false;
         if (save is not null) await save(transaction, cancel);
         await transaction.CommitAsync(cancel);
@@ -100,6 +102,9 @@ public sealed partial class JobTable
 
     /// <summary>Deletes finished jobs that are old.</summary>
     public Task CleanAsync(CancellationToken cancel = default) => RunAsync("clean", cancel);
+
+    /// <summary>The columns of SQL Server have a length. A long name of a file must not stop the heartbeat.</summary>
+    private static string? Short(string? text) => text is { Length: > 200 } ? text[..200] : text;
 
     private async Task<object?> RunAsync(string name, CancellationToken cancel, params (string Name, object? Value)[] parameters)
     {

@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace AiParts;
 
 /// <param name="Problem">Null when it went well, otherwise a word from a fixed list.</param>
-/// <param name="Save">Writes the result, in the same transaction as the word "done".</param>
+/// <param name="Save">Writes the result, in the same transaction as the word "done". After an error of the database it is called again.</param>
 public sealed record JobResult(string? Problem = null, Func<DbTransaction, CancellationToken, Task>? Save = null);
 
 /// <summary>Does the jobs of one kind: services.AddKeyedScoped&lt;IJobHandler, SummaryJob&gt;("summary").</summary>
@@ -28,7 +28,7 @@ public sealed class JobSettings
     /// <summary>Takes no new jobs, and finishes the running ones. Can be changed while the application runs.</summary>
     public bool Paused { get; set; }
 
-    /// <summary>How often an idle worker looks for a job.</summary>
+    /// <summary>How often an idle worker looks for a job: "00:00:02". A number alone means days in .NET.</summary>
     public TimeSpan Poll { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>Much shorter than the two minutes in the statement "recover".</summary>
@@ -36,9 +36,11 @@ public sealed class JobSettings
 }
 
 /// <summary>Takes jobs from the queue. It can run in every copy of the application.</summary>
-public sealed partial class JobWorker(JobTable queue, IServiceScopeFactory scopes, IOptionsMonitor<JobSettings> settings, ILogger<JobWorker> logger)
-    : BackgroundService
+public sealed partial class JobWorker(
+    JobTable queue, JobKinds kinds, IServiceScopeFactory scopes, IOptionsMonitor<JobSettings> settings, ILogger<JobWorker> logger) : BackgroundService
 {
+    private readonly TimeSpan _poll = settings.CurrentValue.Poll, _heartbeat = settings.CurrentValue.Heartbeat;
+
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         Task.WhenAll(Enumerable.Range(0, settings.CurrentValue.Workers).Select(_ => WorkAsync(stoppingToken)).Append(RepairAsync(stoppingToken)));
 
@@ -48,8 +50,8 @@ public sealed partial class JobWorker(JobTable queue, IServiceScopeFactory scope
         {
             try
             {
-                if (!settings.CurrentValue.Paused && await queue.ClaimAsync(stopping) is { } job) await RunAsync(job, stopping);
-                else await Task.Delay(settings.CurrentValue.Poll, stopping);
+                if (!settings.CurrentValue.Paused && await queue.ClaimAsync(kinds.Names, stopping) is { } job) await RunAsync(job, stopping);
+                else await Task.Delay(_poll, stopping);
             }
             catch (Exception) when (stopping.IsCancellationRequested)
             {
@@ -75,12 +77,11 @@ public sealed partial class JobWorker(JobTable queue, IServiceScopeFactory scope
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            var result = scope.ServiceProvider.GetKeyedService<IJobHandler>(job.Kind) is { } handler
-                ? await handler.RunAsync(job, text => Volatile.Write(ref step, text), both.Token)
-                : new JobResult("unknown kind");
+            var handler = scope.ServiceProvider.GetRequiredKeyedService<IJobHandler>(job.Kind);
+            var result = await handler.RunAsync(job, text => Volatile.Write(ref step, text), both.Token);
             // From here on nothing cancels it: the work is done and paid for.
             using var last = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            if (await queue.FinishAsync(job, result.Problem, result.Save, last.Token)) Finished(job.Id, job.Kind, result.Problem ?? "done");
+            if (await SaveAsync(job, result, last.Token)) Finished(job.Id, job.Kind, result.Problem ?? "done");
             else Lost(job.Id, job.Kind);
             return;
         }
@@ -110,11 +111,26 @@ public sealed partial class JobWorker(JobTable queue, IServiceScopeFactory scope
         else await queue.FinishAsync(job, problem, cancel: write.Token);
     }
 
+    /// <summary>Twice, because a database that moves to another server breaks a connection once, and the result is paid for.</summary>
+    private async Task<bool> SaveAsync(Job job, JobResult result, CancellationToken cancel)
+    {
+        try
+        {
+            return await queue.FinishAsync(job, result.Problem, result.Save, cancel);
+        }
+        catch (DbException error)
+        {
+            QueueProblem(error);
+            await Task.Delay(TimeSpan.FromSeconds(1), cancel);
+            return await queue.FinishAsync(job, result.Problem, result.Save, cancel);
+        }
+    }
+
     private async Task BeatAsync(Job job, Func<string> step, CancellationTokenSource lost, CancellationToken done)
     {
         while (!done.IsCancellationRequested)
         {
-            await Task.Delay(settings.CurrentValue.Heartbeat, done).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Task.Delay(_heartbeat, done).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (done.IsCancellationRequested) return;
             try
             {
@@ -167,6 +183,9 @@ public sealed partial class JobWorker(JobTable queue, IServiceScopeFactory scope
     private partial void QueueProblem(Exception error);
 }
 
+/// <summary>The kinds that have a handler in this version of the application.</summary>
+public sealed record JobKinds(IReadOnlyCollection<string> Names);
+
 public static class JobSetup
 {
     /// <summary>Needs a DbDataSource in the services, and one IJobHandler for each kind.</summary>
@@ -178,7 +197,12 @@ public static class JobSetup
         using var file = typeof(JobTable).Assembly.GetManifestResourceStream($"jobs.{database}.sql")
             ?? throw new ArgumentException($"There are no statements for '{database}'.", nameof(database));
         var sql = new StreamReader(file).ReadToEnd();
-        services.Configure<JobSettings>(section);
+        services.AddOptions<JobSettings>().Bind(section, options => options.ErrorOnUnknownConfiguration = true)
+            .Validate(jobs => jobs.Workers >= 0 && jobs.Poll > TimeSpan.Zero && jobs.Poll <= TimeSpan.FromMinutes(5), "Workers or Poll is wrong. Poll looks like 00:00:02.")
+            .Validate(jobs => jobs.Heartbeat > TimeSpan.Zero && jobs.Heartbeat <= TimeSpan.FromSeconds(40), "Heartbeat has to be 40 seconds or less, such as 00:00:10.")
+            .ValidateOnStart();
+        services.AddSingleton(_ => new JobKinds(services.Where(service => service.IsKeyedService && service.ServiceType == typeof(IJobHandler))
+            .Select(service => (string)service.ServiceKey!).Distinct().ToList()));
         services.AddSingleton(provider => new JobTable(provider.GetRequiredService<DbDataSource>(), sql));
         return services.AddHostedService<JobWorker>();
     }

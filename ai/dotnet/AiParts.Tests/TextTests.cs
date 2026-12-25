@@ -29,6 +29,7 @@ public class TextTests
     [
         new("D1", "7f3a", "Offer 2024", ["The migration took  three weeks – with “no downtime” at all."]),
         new("D2", "9c1e", "Prices", ["One day costs 900 euros & travel."]),
+        new("D3", "5b20", "Contract", ["We ask for a non-refundable deposit of 1,500 euros per month, later 1 500 euros per month, and 12.5 percent of revenue."]),
     ];
 
     [Theory]
@@ -39,6 +40,11 @@ public class TextTests
     [InlineData("D1", "the", false)] // proves nothing
     [InlineData("D2", "ne day costs 900", false)] // "able to deliver" is no quote from "unable to deliver"
     [InlineData("D2", "One day costs 900 eur", false)]
+    [InlineData("D3", "refundable deposit of", false)] // non-refundable
+    [InlineData("D3", "500 euros per month", false)] // 1,500 and 1 500
+    [InlineData("D3", "5 percent of revenue", false)] // 12.5
+    [InlineData("D3", "a non-refundable deposit of 1,500 euros", true)]
+    [InlineData("D3", "12.5 percent of revenue", true)]
     public void A_quote_is_looked_up(string marker, string quote, bool verified)
     {
         var citation = Assert.Single(Citations.Check(Documents, [new Citation(marker, quote, "similar project")]));

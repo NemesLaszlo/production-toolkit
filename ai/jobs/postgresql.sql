@@ -27,9 +27,10 @@ CREATE UNIQUE INDEX ai_jobs_one_open ON ai_jobs (kind, subject_id) WHERE status 
 INSERT INTO ai_jobs (id, kind, subject_id, requested_by) VALUES (:id, :kind, :subject_id, :requested_by)
 ON CONFLICT (kind, subject_id) WHERE status IN ('queued', 'running') DO NOTHING RETURNING id;
 
--- claim: SKIP LOCKED lets several workers ask at the same time. The attempt counts now, so a job that kills the process ends too
+-- claim: only kinds that this version of the application knows, such as 'summary,analysis'. While an update runs, there are two versions.
+-- SKIP LOCKED lets several workers ask at the same time. The attempt counts now, so a job that kills the process ends too
 UPDATE ai_jobs SET status = 'running', claimed_by = :claim, attempts = attempts + 1, started_at = now(), heartbeat_at = now()
-WHERE id = (SELECT id FROM ai_jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+WHERE id = (SELECT id FROM ai_jobs WHERE status = 'queued' AND kind = ANY(string_to_array(:kinds, ',')) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING id, kind, subject_id, requested_by, attempts;
 
 -- heartbeat: every few seconds. No row means: cancelled, or taken over. Stop

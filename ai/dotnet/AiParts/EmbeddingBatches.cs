@@ -32,6 +32,7 @@ public static class EmbeddingBatches
             .Select(text => KeyValuePair.Create(text.Key, PromptText.Clean(text.Value, longest)))
             .Where(text => !string.IsNullOrWhiteSpace(text.Value))
             .Chunk(group).Reverse());
+        var (works, refusals) = (false, 0);
         while (open.TryPop(out var some))
         {
             GeneratedEmbeddings<Embedding<float>> vectors;
@@ -43,6 +44,7 @@ public static class EmbeddingBatches
             {
                 if (some.Length == 1)
                 {
+                    if (!works && ++refusals == 3) throw; // not the texts are wrong, but the model or the number of dimensions
                     onRefused?.Invoke(some[0].Key, refused);
                     continue;
                 }
@@ -50,6 +52,7 @@ public static class EmbeddingBatches
                 open.Push(some[..(some.Length / 2)]);
                 continue;
             }
+            works = true;
             for (var i = 0; i < some.Length; i++) yield return KeyValuePair.Create(some[i].Key, vectors[i].Vector);
         }
     }

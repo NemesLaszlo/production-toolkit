@@ -10,7 +10,7 @@ public sealed record FileLimits(long Bytes = 16 * 1024 * 1024, long UnpackedByte
 /// </summary>
 public static class FileCheck
 {
-    private static readonly byte[] Pdf = "%PDF-"u8.ToArray();
+    private static readonly byte[] Pdf = "%PDF-"u8.ToArray(); // some programs write a few bytes before it
     private static readonly byte[] Zip = [0x50, 0x4B, 0x03, 0x04];
     private static readonly byte[] OldOffice = [0xD0, 0xCF, 0x11, 0xE0]; // also around an Office file with a password
 
@@ -31,12 +31,12 @@ public static class FileCheck
         try
         {
             content.Position = 0;
-            var start = new byte[8];
-            content.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+            var start = new byte[1024];
+            Array.Resize(ref start, content.ReadAtLeast(start, start.Length, throwOnEndOfStream: false));
             content.Position = 0;
             return extension switch
             {
-                ".pdf" when !start.AsSpan().StartsWith(Pdf) => "This is not a PDF file.",
+                ".pdf" when start.AsSpan().IndexOf(Pdf) < 0 => "This is not a PDF file.",
                 ".pdf" => Contains(content, "/Encrypt"u8) ? "This PDF file is protected. Save it without protection." : null,
                 ".docx" or ".pptx" or ".xlsx" when start.AsSpan().StartsWith(OldOffice) => "This file has a password, or is from a very old version of Office.",
                 ".docx" => start.AsSpan().StartsWith(Zip) ? Office(content, "word/", limits) : "This is not a Word file.",

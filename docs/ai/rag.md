@@ -6,7 +6,7 @@ model needs no training, and a new document counts a few minutes after its uploa
 The files are in [`ai/search`](../../ai/search): index, data source, skillset, indexer, query, and one script for all of them.
 
 > The templates are compared with Microsoft's description of the API `2026-10-01`, and the script is tested with a small server
-> that answers like the service. They were not run against a real Azure service. Try them on a test service first.
+> that answers like the service, and so is `DocumentSearch.cs`. They were not run against a real Azure service. Try them on a test service first.
 
 ## Into the index
 

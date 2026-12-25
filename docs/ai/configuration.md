@@ -31,7 +31,7 @@ builder.Services.AddAi(builder.Configuration.GetSection("Ai"));
 app.MapPost("/summary", (Mail mail, [FromKeyedServices("writer")] IChatClient model) => ...);
 ```
 
-Name a model after its work and not after the model: "writer" is still true when the model is a new one next year.
+In the code, the name has small letters only. Name a model after its work and not after the model: "writer" is still true when the model is a new one next year.
 
 ## Which address
 
@@ -60,10 +60,14 @@ builder.Services.AddKeyedSingleton<IChatClient>("writer", theirClient);
 | `AzureCli` | Your own computer | `az login` |
 | `Key` | Everywhere else | A key, and a plan to replace it |
 
+> Tested here with a small server that answers like the service, with a key. The three ways to sign in to Azure were not tried against
+> a real one: make one call on your server before you rely on it.
+
 ## Another value for each environment
 
 .NET reads the settings in this order, and the last one wins: `appsettings.json`, `appsettings.Development.json`, user secrets,
 environment variables. Two underscores in a variable stand for one level.
+Services and models are read once, at the start: restart the application after a change.
 
 ```bash
 # On the server, in the file that ENV_FILE of service.conf names, or in a Secret of Kubernetes
@@ -98,5 +102,7 @@ that runs wild. A limit that has to be exact, such as an amount of money for eac
 
 | Section | Class | What |
 |---|---|---|
-| `Jobs` | `JobSettings` | `Workers` (2), `Paused`, `Poll`, `Heartbeat` for the [job worker](model-calls.md#longer-than-a-few-seconds-a-job) |
-| `Search` | `SearchSettings` | `Endpoint`, `Index`, `SignIn`, `Ranker`, `Longest` for the [search](rag.md#a-question) |
+| `Jobs` | `JobSettings` | `Workers` (2), `Paused`, `Poll` (`00:00:02`), `Heartbeat` (`00:00:10`) for the [job worker](model-calls.md#longer-than-a-few-seconds-a-job) |
+| `Search` | `SearchSettings` | `Endpoint`, `Index`, `SignIn`, `Ranker`, `Longest` (`00:00:15`) for the [search](rag.md#a-question) |
+
+Write a time with colons. In .NET, `"10"` alone means ten days.

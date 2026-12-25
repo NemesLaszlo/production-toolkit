@@ -146,6 +146,17 @@ public class DocumentTests
         Assert.NotEqual(EmbeddingBatches.Hash("a", 3, "text"), EmbeddingBatches.Hash("b", 3, "text"));
     }
 
+    [Fact]
+    public async Task A_wrong_model_ends_after_a_few_calls()
+    {
+        var model = new Picky();
+        await Assert.ThrowsAsync<ClientResultException>(async () =>
+        {
+            await foreach (var _ in EmbeddingBatches.CreateAsync(model, Enumerable.Range(0, 1000).Select(i => KeyValuePair.Create(i, "bad")), cancel: Cancel)) { }
+        });
+        Assert.InRange(model.Groups.Count, 3, 15);
+    }
+
     private static MemoryStream Office(params (string Name, int Length)[] parts)
     {
         var stream = new MemoryStream();
@@ -163,6 +174,7 @@ public class DocumentTests
     {
         (string, int) types = ("[Content_Types].xml", 10);
         Assert.Null(FileCheck.Problem("Offer.PDF", Bytes("%PDF-1.7 ...")));
+        Assert.Null(FileCheck.Problem("a.pdf", Bytes("\u00EF\u00BB\u00BF%PDF-1.4 ...")));
         Assert.Null(FileCheck.Problem("a.docx", Office(types, ("word/document.xml", 10))));
         Assert.Null(FileCheck.Problem("a.txt", Bytes("Stra\u00DFe"))); // an old encoding is fine
         Assert.Contains("not a PDF", FileCheck.Problem("a.pdf", Bytes("MZ program")));

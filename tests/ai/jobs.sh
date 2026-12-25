@@ -73,9 +73,10 @@ for n in $(seq 40); do statement enqueue id="$(id "$n")" kind=analysis subject_i
 check "a second click gets no row" 0 "$(rows enqueue id="$(id 99)" kind=analysis subject_id=doc-1 requested_by=ben)"
 check "and finds the open job" 40 "$(count '1 = 1')"
 
+check "a job of a kind that this version does not know stays in the queue" 0 "$(rows claim claim="$(id 1001)" kinds=other)"
 # Eight workers take jobs at the same time until there are none left.
 for w in $(seq 8); do
-    for _ in $(seq 8); do statement claim claim="$(id $((1000 + w)))"; done | sql > "$work/$w" &
+    for _ in $(seq 8); do statement claim claim="$(id $((1000 + w)))" kinds=other,analysis; done | sql > "$work/$w" &
 done
 wait
 sort "$work"/* | grep -oiE '0000000[0-9]{5} analysis' | sort > "$work/claimed" || true
@@ -91,7 +92,7 @@ statement recover | sql > /dev/null
 check "the job of a dead worker is back in the queue, and only that one" 1 "$(count "status = 'queued'")"
 check "the dead worker cannot save anything any more" 0 "$(rows finish id="$(id 2)" claim="$other" status=done problem=)"
 for _ in 1 2; do
-    statement claim claim="$other" | sql > /dev/null
+    statement claim claim="$other" kinds=analysis | sql > /dev/null
     sql <<< "UPDATE ai_jobs SET heartbeat_at = $old WHERE id = '$(id 2)';" > /dev/null
     statement recover | sql > /dev/null
 done

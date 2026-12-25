@@ -32,7 +32,7 @@ public class SetupTests
     {
         using var service = new FakeService(FakeService.Reply("""{"title":"Hello"}"""));
         // The second source is a variable on the server, in capital letters. It wins.
-        await using var provider = Build(Good(service.Address.ToString()), new() { ["Ai:Services:LOCAL:Key"] = "key-of-the-server" });
+        await using var provider = Build(Good(service.Address.ToString()), new() { ["Ai:Services:LOCAL:Key"] = "key-of-the-server", ["AI:CHAT:WRITER:MODEL"] = "my-model" });
         var model = provider.GetRequiredKeyedService<IChatClient>("writer");
         var answer = await ModelCall.AskAsync<Answer>(model, "title-v1", "s", "d", CallBudget.Request, cancel: TestContext.Current.CancellationToken);
         Assert.Equal("Hello", answer.Title);

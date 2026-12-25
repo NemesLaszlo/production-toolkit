@@ -64,17 +64,20 @@ public static class AiSetup
             // ModelCall has the time limits and the attempts. With the ones of the client, 4 attempts become 16.
             var client = Client(settings, $"Chat:{name}", chat.Service, chat.Model,
                 new OpenAIClientOptions { RetryPolicy = new ClientRetryPolicy(0), NetworkTimeout = TimeSpan.FromMinutes(10) });
-            services.AddKeyedSingleton(name, client.GetChatClient(chat.Model).AsIChatClient());
+            services.AddKeyedSingleton(Name(name), client.GetChatClient(chat.Model).AsIChatClient());
         }
         foreach (var (name, embedding) in settings.Embeddings)
         {
             if (embedding.Dimensions <= 0) throw Wrong($"Embeddings:{name}:Dimensions", "is missing. It has to be the same number as in your index");
             var client = Client(settings, $"Embeddings:{name}", embedding.Service, embedding.Model,
                 new OpenAIClientOptions { NetworkTimeout = TimeSpan.FromSeconds(30) });
-            services.AddKeyedSingleton(name, client.GetEmbeddingClient(embedding.Model).AsIEmbeddingGenerator(embedding.Dimensions));
+            services.AddKeyedSingleton(Name(name), client.GetEmbeddingClient(embedding.Model).AsIEmbeddingGenerator(embedding.Dimensions));
         }
         return services;
     }
+
+    /// <summary>A variable such as AI__CHAT__WRITER__MODEL changes the letters of the name. In the code it is always "writer".</summary>
+    private static string Name(string name) => name.ToLowerInvariant();
 
     /// <summary>For other services of Azure, such as the search.</summary>
     public static TokenCredential Identity(SignIn signIn, string? clientId = null) => signIn switch

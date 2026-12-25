@@ -103,7 +103,11 @@ public sealed partial class DocumentSearch(HttpClient http, SearchSettings setti
                 await Task.Delay(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(1), cancel);
                 continue;
             }
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                var reason = await response.Content.ReadAsStringAsync(cancel);
+                throw new HttpRequestException($"The search answered {(int)response.StatusCode}: {reason[..Math.Min(reason.Length, 500)]}", null, response.StatusCode);
+            }
             return (await response.Content.ReadFromJsonAsync<Page>(cancel))?.Value ?? [];
         }
     }
@@ -126,6 +130,8 @@ public static class SearchSetup
         section.Bind(settings, options => options.ErrorOnUnknownConfiguration = true);
         if (settings.Endpoint is not { IsAbsoluteUri: true }) throw new InvalidOperationException($"The setting {section.Path}:Endpoint is not a full address.");
         if (string.IsNullOrWhiteSpace(settings.Index)) throw new InvalidOperationException($"The setting {section.Path}:Index is missing.");
+        if (settings.Longest < TimeSpan.FromSeconds(1) || settings.Longest > TimeSpan.FromMinutes(2))
+            throw new InvalidOperationException($"The setting {section.Path}:Longest has to be between 1 second and 2 minutes, such as 00:00:15.");
         var credential = AiSetup.Identity(settings.SignIn, settings.ClientId);
         var http = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
         return services.AddScoped(provider => new DocumentSearch(http, settings, credential,
