@@ -317,7 +317,7 @@ People who change a server by hand leave no trace, and forget a step. The pipeli
 and nothing else: whoever takes over the pipeline then does not have the server. An agent of the pipeline that runs as
 administrator on this server gives away exactly that.
 
-![The pipeline tests and builds a version, installs it in staging, waits for an approval and installs it in production](../diagrams/pipeline.png)
+![Commit, build once, staging, approval, backup, production. When the new version fails, the old one runs](../diagrams/delivery.png)
 
 [`pipeline/deploy.ps1`](../../pipeline/deploy.ps1) accepts one version number, changes it in `service.conf` and runs the
 installer. When the new version does not come up, the old one runs again, and `service.conf` names it again. The way in is the

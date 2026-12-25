@@ -12,6 +12,8 @@ ARGUMENT=--greeting
 ARGUMENT=Hello "World", 100% $HOME
 ```
 
+![Keys with LINUX_ or WINDOWS_ in front only count on that platform](diagrams/configuration.png)
+
 ## Rules
 
 - One `KEY=value` in each line. Everything after the first `=` is the value, exactly as it stands: quotes, `$` and `%`
@@ -29,11 +31,11 @@ ARGUMENT=Hello "World", 100% $HOME
 |---|---|---|
 | `NAME` | required | 1 to 31 lower-case letters, digits or hyphens, starting with a letter |
 | `TYPE` | required | `program`, `docker` or `compose` |
-| `DESCRIPTION` | the name | Shown by `systemctl status` and Task Scheduler |
+| `DESCRIPTION` | the name | Shown by `systemctl status` and Task Scheduler. It must not end with a backslash |
 | `ENV_FILE` | | A file with `NAME=value` lines for secrets. For `compose` it fills in the `${NAME}` in the Compose file. See [Security](security.md#secrets) |
-| `STOP_TIMEOUT` | `30` | Seconds the application gets to shut down before it is ended |
+| `STOP_TIMEOUT` | `30` | Seconds the application gets to shut down before it is ended. Not for native services on Windows |
 | `RESTART_DELAY` | `5` | Seconds before it is started again after it ended |
-| `NO_RESTART_EXIT_CODE` | `78` | The exit code that means "my configuration is wrong, do not try again" |
+| `NO_RESTART_EXIT_CODE` | `78` | The exit code that means "my configuration is wrong, do not try again". Not for native services on Windows |
 | `HEALTH_URL` | | The installer waits until this address answers without an error |
 | `HEALTH_TIMEOUT` | `60` | Seconds it waits for the application to become ready |
 
@@ -46,7 +48,7 @@ ARGUMENT=Hello "World", 100% $HOME
 | `ENV` **+** | | `NAME=value` |
 | `WRITABLE_PATH` **+** | | A folder that the service may write to. It is created, and must not contain the program |
 | `ACCOUNT` | see below | The account the service runs as |
-| `HARDENING` | `yes` | Linux: the sandbox of systemd, see [Security](security.md#linux). `no` switches it off |
+| `HARDENING` | `yes` | Linux: the sandbox of systemd, [setting by setting](hardening.md#programs-on-linux). `no` switches it off |
 | `ALLOW_LOW_PORTS` | `no` | Linux: `yes` lets the program use ports below 1024 without root |
 | `NATIVE_SERVICE` | `no` | `yes` when the program was written as a service. Linux: it reports its start with `sd_notify`. Windows: it speaks the protocol of Windows services, see [Windows](windows.md#native-services) |
 
@@ -70,6 +72,9 @@ Without `ACCOUNT`, Linux creates a system account with the name of the service, 
 | Key | Default | |
 |---|---|---|
 | `COMPOSE_FILE` | `compose.yaml` | Everything else is in this file |
+
+The service runs with a copy of the file, made by the installer. An edit has no effect until you install again, and a failed
+update brings the old copy back. Files that it includes, and `ENV_FILE`, are not copied.
 
 ## Jobs
 

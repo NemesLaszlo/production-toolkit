@@ -32,17 +32,25 @@ sudo ./linux/install.sh --config service.conf         # systemd
 It now starts with the computer, comes back after a crash and writes its log to one place. To update, change the version
 and run the same command. When the new version does not come up, the old one is put back.
 
+**Going to production?** The [production guides](docs/production/README.md) lead step by step from an empty server or cluster
+to an application that people can rely on, on [Linux](docs/production/linux.md), [Windows Server](docs/production/windows.md),
+[Docker](docs/production/docker.md) and [Kubernetes](docs/production/kubernetes.md).
+
+[![Seven steps: a safe server, it runs, HTTPS, backup, monitoring, updates, go live](docs/diagrams/walkthrough.png)](docs/production/README.md)
+
 ## What you get
 
 - **One file, no scripts to edit.** The same `service.conf` works on Linux and Windows.
 - **Safe updates.** Everything that can fail is checked, and the new image downloaded, while the old version still runs.
-- **Few rights.** Programs run in an account of their own or as `LOCAL SERVICE`, on Linux in the sandbox of systemd.
-  Folders that other users can change are refused.
+- **Few rights.** Services do not run as root or administrator. On Linux, programs run in an account of their own and in the sandbox of
+  systemd. The services in the container examples run without root, without capabilities and with a read-only file system.
+  [Every setting, and why](docs/hardening.md).
 - **[Scheduled jobs](docs/scheduled-jobs.md)** with one more line: `SCHEDULE=daily 03:00`.
 - **Your data stays.** Nothing here deletes data, and services and containers of others are never touched.
-- **No dependencies.** Bash or PowerShell 5.1, which are already there.
-- **The next steps, ready to use:** [nginx and Apache](docs/reverse-proxy.md) with HTTPS in front of the application,
-  and a [Helm chart](docs/kubernetes.md) for the day when one server is not enough.
+- **No dependencies.** Bash or PowerShell, 5.1 or 7, which are already there.
+- **The next steps, ready to use:** [nginx, Apache and IIS](docs/reverse-proxy.md) with HTTPS in front of the application,
+  an [encrypted backup](docs/operations.md#backups), a [script for your pipeline](pipeline), and a
+  [Helm chart](docs/kubernetes.md) for the day when one server is not enough.
 - **What we learned on the way,** in the [guides](#documentation): what a rollback cannot do, why Docker ignores your
   firewall, how a Windows program is stopped politely.
 
@@ -52,6 +60,25 @@ and run the same command. When the new version does not come up, the old one is 
 
 On Linux, the installer writes a systemd unit, and nothing of the toolkit runs afterwards. On Windows, a scheduled task
 runs a small script that restarts the program, keeps its log and stops it properly.
+
+### An update
+
+[![The old version serves its users until the checks and the download are done, then there is a short interruption](docs/diagrams/update.png)](docs/operations.md#update)
+
+Everything that can fail comes first. The interruption is the time that the new version needs to start. When it does not
+answer, the old one is started again.
+
+### A server in production
+
+[![Users reach the reverse proxy over HTTPS, the proxy reaches the application on the same server. Backups go to another place, monitoring looks from outside](docs/diagrams/production.png)](docs/production/README.md)
+
+### When somebody takes over the application
+
+[![The layers around an application, and what an intruder gets: its data, but not its program, not the other applications, not the server](docs/diagrams/security.png)](docs/hardening.md)
+
+### On Kubernetes
+
+[![Users reach the Gateway, the HTTPRoute leads to the Service and the Service to the pods. The chart also creates the objects around them](docs/diagrams/kubernetes.png)](docs/kubernetes.md)
 
 ## Quick start
 
@@ -71,8 +98,8 @@ sudo ./linux/uninstall.sh --name example-docker
 **Windows**, with Docker Desktop, in PowerShell as administrator:
 
 ```powershell
-Copy-Item -Recurse service-deployment-toolkit 'C:\Program Files\'
-cd 'C:\Program Files\service-deployment-toolkit'
+Copy-Item -Recurse service-deployment-toolkit 'C:\Program Files\ServiceToolkit'
+cd 'C:\Program Files\ServiceToolkit'
 .\windows\install.ps1 -Config examples\docker\service.conf
 curl.exe http://127.0.0.1:18081/
 .\windows\uninstall.ps1 -Name example-docker
@@ -81,9 +108,12 @@ curl.exe http://127.0.0.1:18081/
 | Example | |
 |---|---|
 | [`examples/program`](examples/program/service.conf) | A Python program with a data folder |
-| [`examples/docker`](examples/docker/service.conf) | A container with a volume and a read-only folder |
+| [`examples/docker`](examples/docker/service.conf) | A container with few rights, a volume and a read-only folder |
 | [`examples/compose`](examples/compose/service.conf) | A web server and a cache |
 | [`examples/job`](examples/job/service.conf) | A nightly backup of a Docker volume |
+| [`examples/files-backup`](examples/files-backup/service.conf) | A nightly, encrypted backup of files in another place |
+| [`examples/production`](examples/production) | An application with its database, set up for production, with backup and restore |
+| [`helm/examples`](helm/examples) | Values for Kubernetes: web application, storage, worker, job, staging and production |
 
 For your own application, copy [`service.conf.example`](service.conf.example) next to it. You can add the toolkit to your
 project as a Git submodule, or keep it once on the server.
@@ -92,13 +122,15 @@ project as a Git submodule, or keep it once on the server.
 
 | | |
 |---|---|
+| **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
+| [Hardening](docs/hardening.md) | Every security setting, where it is, and why |
 | [Which way to run it](docs/choosing.md) | Program, container, Compose or Kubernetes. Also: when you do not need this toolkit |
 | [service.conf](docs/configuration.md) | Every key |
 | [Linux](docs/linux.md) · [Windows](docs/windows.md) | Installation, daily work, accounts, what happens inside |
 | [Docker and Compose](docs/docker.md) | Volumes, ports, logs, an image that fits |
 | [Scheduled jobs](docs/scheduled-jobs.md) | Schedules, and jobs that can be trusted |
-| [Reverse proxy](docs/reverse-proxy.md) | nginx and Apache with HTTPS |
-| [Kubernetes](docs/kubernetes.md) | The Helm chart, and why its defaults are what they are |
+| [Reverse proxy](docs/reverse-proxy.md) | nginx, Apache and IIS with HTTPS |
+| [Kubernetes](docs/kubernetes.md) | The [Helm chart](helm), why its defaults are what they are, and [what the cluster needs around it](kubernetes) |
 | [Operations](docs/operations.md) | Updates, rollback, versions, backups, monitoring |
 | [Security](docs/security.md) | Rights, secrets, a checklist for a new server |
 | [Troubleshooting](docs/troubleshooting.md) | From the message to the reason |
@@ -109,10 +141,11 @@ project as a Git submodule, or keep it once on the server.
 
 | | |
 |---|---|
-| Linux | Ubuntu 24.04, Debian 13, Rocky Linux 9, with real systemd and Docker |
-| Windows | Windows Server 2025, with PowerShell 5.1, a real Task Scheduler and Windows containers |
-| Kubernetes | A kind cluster with the "restricted" Pod Security Standard, and the schemas of 1.30 and 1.35 |
-| Proxies | nginx 1.18 and 1.31, Apache 2.4.52 and the current 2.4 |
+| Linux | Ubuntu 26.04 and 24.04, Debian 13, Rocky Linux 10 and 9, with real systemd and Docker |
+| Windows | Windows Server 2025, everything in PowerShell 5.1 and in PowerShell 7, with a real Task Scheduler and Windows containers |
+| Kubernetes | A kind cluster with 1.37 and the "restricted" Pod Security Standard, and the schemas of 1.34 and 1.38 |
+| Proxies | nginx 1.18 and 1.31, Apache 2.4.52 and the current 2.4, IIS 10 |
+| Backup | The database and the files are lost, and come back from the encrypted copy |
 
 Every change runs these tests. Docker Desktop is not among them, because GitHub's Windows machines cannot run it: there,
 only the part that runs and stops the containers was tried by hand, not the installation.

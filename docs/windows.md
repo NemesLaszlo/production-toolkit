@@ -1,6 +1,9 @@
 # Windows
 
-Works with Windows PowerShell 5.1, which every Windows has, and with PowerShell 7. Tested on Windows Server 2025.
+Works in Windows PowerShell 5.1, which every Windows has, and in PowerShell 7. Every part is tested in both, on Windows Server
+2025. For a whole server, from the firewall to the backup, follow [Production on Windows Server](production/windows.md).
+
+![An ordinary program becomes a scheduled task, a program written as a Windows service becomes a service, a container becomes a task](diagrams/windows-types.png)
 
 ## Install a service
 
@@ -45,14 +48,18 @@ script, `run.ps1`, that does what systemd does on Linux:
   every 10 MB. Five old files are kept.
 - It stops the program with Ctrl+C, so that it can finish its work, and ends it after `STOP_TIMEOUT` with everything that
   it started.
-- When `run.ps1` itself is killed, Windows ends the program with it, and Task Scheduler starts both again within a
-  minute or so.
+- When `run.ps1` itself is killed, Windows ends the program with it. The task has a second trigger, every minute, which
+  starts both again. While they run, it does nothing.
+
+The runner always uses Windows PowerShell 5.1, whichever edition you install with. PowerShell 7 is a program that gets
+updates, and an update ends everything that runs with it.
 
 The defaults of a task do not suit a service. The installer changes them: no end after three days, no stop on battery
 power, a normal instead of a low priority.
 
 **Use `service.ps1 stop`, not "End" in Task Scheduler.** "End" cuts the program off in the middle of its work, and leaves a
-container running.
+container running, and the next trigger starts it again. "Run" does not start a service that you have stopped with
+`service.ps1`: the last request, in `request.txt`, counts. Use `service.ps1 start`.
 
 ## Accounts
 
@@ -68,7 +75,10 @@ For access to file shares or to SQL Server with Windows authentication, take ano
 | `DOMAIN\user` | That user | `install.ps1 -Credential (Get-Credential 'DOMAIN\user')`. The service stops working when the password changes |
 
 A managed account or an ordinary user needs the right "Log on as a batch job", or "Log on as a service" for a native
-service. The toolkit does not grant it, because in a domain it comes from a group policy.
+service. The toolkit does not grant it, because in a domain it comes from a group policy. For an ordinary user, the
+installer checks the password and this right before it stops the old version.
+
+To change from an ordinary user to another account, run `uninstall.ps1` first: going back would need the old password.
 
 `LOCAL SERVICE` is shared: two services that run as it can read each other's files. Where that matters, give each its own
 account.
@@ -84,12 +94,17 @@ starts it again when it fails.
   `AppContext.BaseDirectory` in .NET.
 - Its variables (`ENV`) are in the registry, where every user can read them. `ENV_FILE` is therefore refused.
 - It writes its own log. .NET uses the event log.
+- `STOP_TIMEOUT` and `NO_RESTART_EXIT_CODE` have no effect. Windows decides how long it waits, and starts the service again
+  after every error.
 
 ## Where to put the application
 
 `C:\Program Files\MyApp` is a good place. A new folder directly below `C:\` lets **every user** create and change files in
 it. The installer refuses that, because they could change what the service runs, and prints the command that repairs the
 rights.
+
+Do not put anything into `C:\Program Files\service-deployment-toolkit`. The installed services are there, one folder for each.
+The toolkit itself can be in any other folder that only administrators can change, such as `C:\Program Files\ServiceToolkit`.
 
 ## Docker
 

@@ -18,7 +18,14 @@ installer only writes a unit, and nothing of the toolkit runs afterwards. Task S
 a small runner.
 
 **No half states.** Every check comes before the first change. After it, there are two results: the new version runs, or
-the old one does.
+the old one does. That also holds when somebody presses Ctrl+C or the connection is lost in the middle.
+
+**What was installed runs, and not what is being edited.** A service that reads `compose.yaml` from the folder of the
+application starts with a half-finished edit after the next reboot, and cannot go back after a failed update. The installer
+therefore copies it.
+
+**The strict settings are the default, and each one can be loosened.** Nobody comes back later to make a service that works
+more secure. [The list, with reasons](hardening.md).
 
 **Refuse, and say why.** Unknown keys, a missing file for a volume, a folder that others can write to: all of them could
 be a warning. Warnings are not read, least of all in a pipeline. Each error names the command that repairs it.
@@ -41,6 +48,9 @@ These cost somebody an evening. Each one is a line of code or a test here.
   runs.
 - Arguments go through two languages: quotes and `\` for the command line, `%` and `$` for systemd's own variables.
 - `RestartPreventExitStatus` separates "try again" from "ask a person".
+- A filter for system calls ends the program without a word, unless `SystemCallErrorNumber=EPERM` turns it into an error that
+  the program can report.
+- `MemoryDenyWriteExecute=yes` is in many lists of recommended settings, and stops .NET, Java and Node.js.
 
 ### Docker
 
@@ -49,6 +59,9 @@ These cost somebody an evening. Each one is a line of code or a test here.
 - After a power failure the old container is still there, so it is removed before every start.
 - The docker command is only a client. Killing it does not stop the container.
 - Docker creates a missing file of a volume as a folder.
+- A new volume gets the owner of the folder in the image. If the image does not have the folder, it belongs to root, and an
+  application without root cannot write.
+- PostgreSQL and Redis need root only to change the owner of their folder. With `user:` they do without it from the start.
 - Inside the snap package, Docker has another service name and does not support `no-new-privileges`.
 
 ### Windows
@@ -63,6 +76,12 @@ These cost somebody an evening. Each one is a line of code or a test here.
 - `sc.exe failure` alone only covers crashes. An ordinary end with an error needs `sc.exe failureflag` too.
 - `-RandomDelay` of a trigger is no fixed delay, and tasks have a priority below normal and end after three days, unless
   told otherwise.
+- "If the task fails, restart every ..." in Task Scheduler is about tasks that could not be started. When the program
+  crashes, nothing happens. A second trigger every minute does the work, and is ignored while the task runs.
+- A task for a user without the right "Log on as a batch job" is registered without a complaint and never starts. `LogonUser`
+  with the logon type "batch" finds out before the old version is stopped.
+- `Win32_Service.Change` with an empty password fails with 22. For accounts without a password, leave the value out.
+- IIS reads the messages of a WebSocket that it passes on, while nginx and Apache pass on bytes.
 - PowerShell 5.1 loses quotes inside arguments of programs, reads files without a byte order mark as ANSI, and turns every
   line that a program writes to stderr into an error.
 - Account names are translated ("NT-AUTORITÄT" in German). SIDs are not.
@@ -80,12 +99,15 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 
 ## Tests
 
+![Every pull request runs the code checks, five Linux distributions, Windows with both PowerShell editions, Kubernetes and the proxies](diagrams/pipeline.png)
+
 | | Runs on | Covers |
 |---|---|---|
 | `tests/linux/config.sh` | Any Linux | `service.conf` and the units made from it |
 | `tests/linux/services.sh` | systemd, root | Install, update, rollback, uninstall, jobs, Docker, Compose, a restart of the Docker engine |
-| `tests/linux/run-in-docker.sh` | Docker | Both of the above in throwaway machines with Ubuntu, Debian and Rocky Linux |
+| `tests/linux/run-in-docker.sh` | Docker | Both of the above in throwaway machines with Ubuntu, Debian and Rocky Linux. Also `examples/production`: install, back up, lose the data, restore |
 | `tests/windows/Config.Tests.ps1`, `Run.Tests.ps1` | Windows | `service.conf`, the runner |
-| `tests/windows/Services.Tests.ps1` | Windows, administrator | The same as for Linux, plus native services |
+| `tests/windows/Services.Tests.ps1` | Windows, administrator | The same as for Linux, plus native services, accounts with a password, and an update over SSH |
+| `tests/windows/Iis.Tests.ps1` | Windows Server, administrator | [IIS](reverse-proxy.md#tests) |
 | `tests/helm.sh`, `tests/helm-install.sh` | Helm, a kind cluster | [The chart](kubernetes.md#tests) |
 | `tests/reverse-proxy.sh` | Docker | [nginx and Apache](reverse-proxy.md#tests) |

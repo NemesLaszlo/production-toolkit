@@ -3,6 +3,9 @@
 `TYPE=docker` runs one container, `TYPE=compose` a project. systemd or Task Scheduler starts it, starts it again and
 collects its output, on Linux in the journal.
 
+For an application with its database, from the first file to the restored backup, follow [Production with
+Docker](production/docker.md).
+
 ## Why not simply `--restart always`
 
 That is often enough, see [Which way to run it](choosing.md#when-you-do-not-need-this-toolkit). With the toolkit:
@@ -16,6 +19,8 @@ Two managers fight over a container, so `--restart` is refused as a `DOCKER_OPTI
 for the single containers. The project ends, and is started again as a whole, when all its containers have ended.
 
 ## The container is disposable
+
+![A stop removes the container. A volume and a folder of the host stay, everything else in the container is lost](diagrams/docker-data.png)
 
 It is removed after every stop and created from the image at every start. Whatever must survive belongs in a volume:
 
@@ -33,6 +38,8 @@ VOLUME=./settings.json:/app/settings.json:ro      # a file next to service.conf,
   has no container.
 
 ## Ports
+
+![With 8080:80 the port is open to the network, past ufw. With 127.0.0.1:8080:80 only the server itself reaches it](diagrams/docker-ports.png)
 
 `PORT=8080:80` opens the port to the whole network. Docker writes its own firewall rules, which come before those of ufw,
 so the port is open **even when ufw blocks it**. Write `PORT=127.0.0.1:8080:80` and put a [reverse
@@ -63,6 +70,7 @@ or for every container on the host in `/etc/docker/daemon.json`: `{ "log-driver"
   volumes; the old ones stay on the disk.
 - Images with a `build:` are built at the first start. Build them before the update, `docker compose build`, otherwise
   the service is down while they build, or runs into `HEALTH_TIMEOUT`.
+- The service runs with a copy of the Compose file, see [service.conf](configuration.md#typecompose).
 - Start the containers in the right order with `depends_on` and `condition: service_healthy`. See
   [`examples/compose`](../examples/compose/compose.yaml).
 - Without a `HEALTH_URL`, the installer only sees that the project keeps running, not that the application in it works.
@@ -76,6 +84,7 @@ them as a service, these points matter:
   that does not pass the signal on, and every stop takes the full `STOP_TIMEOUT`. In a start script, call the
   application with `exec`. When the application starts child processes, add `DOCKER_OPTION=--init`.
 - **It has a `HEALTHCHECK`.** The installer waits for "healthy".
-- **It runs as a user**, not as root, and owns its data folder.
+- **It runs as a user**, not as root, and owns its data folder. The installer prints a note otherwise. More settings that keep
+  a container small, and why: [Hardening](hardening.md#containers).
 - **It writes to stdout**, not to files in the container.
 - **Its tags do not move.** See [Versions](operations.md#versions).

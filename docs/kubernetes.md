@@ -14,6 +14,8 @@ cert-manager and Envoy Gateway support. For a new cluster, take a newer one.
 A single server does not need Kubernetes. A Docker container run by systemd is easier to operate, and just as reliable
 as a cluster with one node.
 
+![Users reach the Gateway, the HTTPRoute leads to the Service and the Service to the pods. The chart also creates the objects around them](diagrams/kubernetes.png)
+
 ## Install
 
 ```bash
@@ -103,6 +105,8 @@ Upload limits and timeouts belong to the controller. When large uploads fail wit
 504, look for its annotations, not in the application.
 
 ## Why the defaults are what they are
+
+The settings for security, with their reasons, are in [Hardening](hardening.md#kubernetes).
 
 | Default | Reason |
 |---|---|

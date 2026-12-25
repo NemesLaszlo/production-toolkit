@@ -171,7 +171,7 @@ The namespace adds a second line of defence that a mistake in a chart cannot und
 [`kubernetes/namespace`](../kubernetes/namespace): the "restricted" standard for every pod, a closed network until a
 policy opens it, a quota, and a pipeline account that can only change this namespace.
 
-**See for yourself:** `kubectl auth can-i --list --as=system:serviceaccount:my-app-production:my-app`, and
+**See for yourself:** `kubectl auth can-i --list --as=system:serviceaccount:my-app:my-app -n my-app`, and
 [step 7](production/kubernetes.md#7-check-the-network-rules) of the production guide for the network.
 
 ## The toolkit and its releases

@@ -7,6 +7,8 @@ The example is a web application called `my-app` at `app.example.com`. The files
 [`kubernetes/`](../../kubernetes) and [`helm/`](../../helm). Copy them into a repository of your own, change them there
 and review changes like code: this repository is then your documentation of the cluster.
 
+![A managed cluster with a namespace each for the gateways, staging, production, monitoring and backup](../diagrams/kubernetes-production.png)
+
 | Step | Who usually does it | How often |
 |---|---|---|
 | [1 Before you start](#1-before-you-start) | Platform team | Once for each cluster |
@@ -336,6 +338,8 @@ is uninstalled, but deleting the namespace deletes it.
 ## 10 Update from a pipeline
 
 People who change production by hand leave no trace, and forget a step. A pipeline always does the same.
+
+![A new pod starts next to the old ones. When it is ready, an old one goes. When it never gets ready, the update stops](../diagrams/kubernetes-update.png)
 
 ```text
 commit → test → build the image, scan it, push it with a fixed version → staging → helm test → approval → production

@@ -13,12 +13,16 @@ and Task-Scheduler-automation; see [Moving from the old repositories](docs/migra
 ### Added
 
 - `service.conf`: one file that describes a program, a Docker container or a Compose project, for Linux and Windows.
+- Production guides for Linux, Windows Server, Docker and Kubernetes, and a page that explains every security setting.
 - Linux: `install.sh` and `uninstall.sh` for systemd services and timers.
 - Windows: `install.ps1`, `uninstall.ps1` and `service.ps1` for scheduled tasks and native Windows services.
 - Checks before the first change, a check of the new version after the start, and the way back to the old one.
-- Reverse proxy configurations for nginx and Apache.
-- A Helm chart for Kubernetes, with Gateway API and Ingress.
-- Guides, examples and tests.
+- Few rights by default: an own account and a systemd sandbox on Linux, and services in the examples that run without root.
+- Reverse proxy configurations for nginx, Apache and IIS.
+- Encrypted backups with restic for files and for PostgreSQL, with a tested restore.
+- `pipeline/`: deploy scripts for Linux and Windows that accept nothing but a version.
+- A Helm chart for Kubernetes, with Gateway API and Ingress, and the files that a cluster needs around it.
+- Diagrams for every topic, examples and tests.
 
 [Unreleased]: https://github.com/NemesLaszlo/service-deployment-toolkit/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/NemesLaszlo/service-deployment-toolkit/releases/tag/v1.0.0

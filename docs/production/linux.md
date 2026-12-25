@@ -128,6 +128,8 @@ The checksum finds a damaged download. To see also who built it, run this on a c
 Each version gets a folder of its own, and `service.conf` names the current one. That makes the way back a change of one
 line, see [Versions](../operations.md#versions):
 
+![service.conf names one of several folders below releases, and the data has a folder of its own](../diagrams/releases.png)
+
 ```bash
 sudo mkdir -p /opt/my-app/releases/1.0.0
 sudo tar -xzf my-app-1.0.0.tar.gz -C /opt/my-app/releases/1.0.0 --no-same-owner
@@ -286,7 +288,7 @@ sudo systemctl stop my-app                         # wait for the message, then:
 People who change a server by hand leave no trace, and forget a step. The pipeline should be able to choose the version,
 and nothing else: whoever takes over the pipeline then does not have the server.
 
-![The pipeline tests and builds a version, installs it in staging, waits for an approval and installs it in production](../diagrams/pipeline.png)
+![Commit, build once, staging, approval, backup, production. When the new version fails, the old one runs](../diagrams/delivery.png)
 
 [`pipeline/deploy.sh`](../../pipeline/deploy.sh) does that. It accepts one version number, changes it in `service.conf` and
 runs the installer. When the new version does not come up, the old one runs again, and `service.conf` names it again.

@@ -61,17 +61,19 @@ not available, name opus for the run and record that the second opinion was lost
 |---|---|
 | `linux/` | `install.sh`, `uninstall.sh` and `lib.sh`: from `service.conf` to systemd units |
 | `windows/` | `install.ps1`, `uninstall.ps1`, `service.ps1`, `lib.ps1`, and `run.ps1`, which looks after an installed service |
-| `helm/service/` | The chart for Kubernetes |
-| `reverse-proxy/` | Configurations for nginx and Apache |
+| `helm/` | The chart for Kubernetes, in folders by topic, and example values |
+| `kubernetes/` | What a cluster needs around the chart: namespace, Gateway, monitoring, secrets |
+| `pipeline/` | Deploy scripts for a server that accept nothing but a version |
+| `reverse-proxy/` | Configurations for nginx, Apache and IIS |
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
-| `docs/` | Guides linked from `README.md`, and the diagrams (`.drawio` with its `.png`) |
+| `docs/` | Guides linked from `README.md`, `production/` with the step by step guides, `hardening.md` with every security setting, and the diagrams (`.drawio` with its `.png`) |
 
 ### Commands and checks
 
 ```bash
-docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh
-bash tests/linux/run-in-docker.sh ubuntu:24.04      # also debian:13 and rockylinux/rockylinux:9
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh
+bash tests/linux/run-in-docker.sh debian:13         # also ubuntu:26.04, ubuntu:24.04, rockylinux/rockylinux:10 and :9
 bash tests/helm.sh
 bash tests/reverse-proxy.sh
 ```
@@ -81,7 +83,7 @@ Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1
 Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1      # with PowerShell 5.1 and 7
 ```
 
-`tests/windows/Services.Tests.ps1` and `tests/helm-install.sh` change the machine or a cluster. Leave them to the
+`tests/windows/Services.Tests.ps1`, `tests/windows/Iis.Tests.ps1` and `tests/helm-install.sh` change the machine or a cluster. Leave them to the
 pipeline, or to a machine for tests.
 
 ### Hard invariants and one-way doors
@@ -90,12 +92,15 @@ pipeline, or to a machine for tests.
   without a major version. The same goes for the values of the chart.
 - `service.conf` is parsed, never sourced or executed.
 - Every check comes before the first change. Exit codes: 0 done, 1 rolled back, 2 nothing changed.
+- The examples show the strict way: no root, no capabilities, a read-only file system, a fixed version, `127.0.0.1`. A
+  setting that is loosened has a comment that says why, and `docs/hardening.md` stays complete.
 - Never delete data. Never stop, change or remove a service, task or container without the marker or label of the
   toolkit.
 - The marker line in units, the label `service-deployment-toolkit.service`, the task folder and
   `%ProgramFiles%\service-deployment-toolkit` stay: they are how installed services are found again.
 - An installed Linux service does not need the toolkit to run.
-- No new dependencies on the server: Bash and the usual tools, or Windows PowerShell 5.1. Files in `windows/` stay ASCII.
+- No new dependencies on the server: Bash and the usual tools, or Windows PowerShell 5.1. The scripts for Windows work in
+  PowerShell 7 too, and every test runs in both. Files in `windows/` stay ASCII.
 - Text in the scripts is meant for the person who has to repair something: what is wrong, and the command that helps.
 - Nothing from a private project: no product names, server names or internal details in examples, tests and docs.
 
