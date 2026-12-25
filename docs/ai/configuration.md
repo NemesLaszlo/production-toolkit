@@ -39,8 +39,8 @@ In the code, the name has small letters only. Name a model after its work and no
 |---|---|---|---|
 | Azure OpenAI and Microsoft Foundry | `https://NAME.openai.azure.com/openai/v1/` | `ManagedIdentity` | the name of the deployment |
 | OpenAI | `https://api.openai.com/v1/` | `Key` | the name of the model |
-| Ollama on your own server | `http://localhost:11434/v1/` | `Key`, with any word as key | the name of the model |
-| Another server with the API of OpenAI, such as vLLM | its address with `/v1/` | `Key` | see its manual |
+| Ollama on your own server | `http://localhost:11434/v1/` | `None` | the name of the model |
+| Another server with the API of OpenAI, such as vLLM | its address with `/v1/` | `Key` or `None` | see its manual |
 
 Not every server and every model can answer in the form of a JSON schema, and `ModelCall.cs` needs that. Try it with one call first.
 
@@ -58,7 +58,8 @@ builder.Services.AddKeyedSingleton<IChatClient>("writer", theirClient);
 | `ManagedIdentity` | A server or an app in Azure | The role [Cognitive Services OpenAI User](model-calls.md#signing-in-without-a-key). `ClientId` only for an identity that you created yourself |
 | `WorkloadIdentity` | A pod in Kubernetes | A service account that is connected to an identity in Azure |
 | `AzureCli` | Your own computer | `az login` |
-| `Key` | Everywhere else | A key, and a plan to replace it |
+| `Key` | Everywhere else | A key, a plan to replace it, and an address with `https` |
+| `None` | A server of your own that does not ask | A network that only your application can reach |
 
 > Tested here with a small server that answers like the service, with a key. The three ways to sign in to Azure were not tried against
 > a real one: make one call on your server before you rely on it.

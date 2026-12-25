@@ -106,7 +106,7 @@ systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*'
 ## 3 The toolkit
 
 Take a fixed commit and not "the newest": then every server has the same files, and you know which ones. On your computer,
-`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one. Read what you install, because it
+`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one, the first 40 characters. Read what you install, because it
 runs as root, and put it where only root can change it:
 
 ```bash

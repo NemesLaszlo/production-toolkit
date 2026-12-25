@@ -32,11 +32,11 @@ public class SetupTests
     {
         using var service = new FakeService(FakeService.Reply("""{"title":"Hello"}"""));
         // The second source is a variable on the server, in capital letters. It wins.
-        await using var provider = Build(Good(service.Address.ToString()), new() { ["Ai:Services:LOCAL:Key"] = "key-of-the-server", ["AI:CHAT:WRITER:MODEL"] = "my-model" });
+        await using var provider = Build(Good(service.Address.ToString()), new() { ["Ai:Services:LOCAL:Key"] = "key-of-the-server", ["AI:CHAT:WRITER:MODEL"] = "model-of-the-server" });
         var model = provider.GetRequiredKeyedService<IChatClient>("writer");
         var answer = await ModelCall.AskAsync<Answer>(model, "title-v1", "s", "d", CallBudget.Request, cancel: TestContext.Current.CancellationToken);
         Assert.Equal("Hello", answer.Title);
-        Assert.Contains("\"model\":\"my-model\"", service.LastRequest);
+        Assert.Contains("\"model\":\"model-of-the-server\"", service.LastRequest);
         Assert.Equal("Bearer key-of-the-server", service.LastAuthorization);
     }
 
@@ -62,6 +62,7 @@ public class SetupTests
     [InlineData("Ai:Chat:writer:Model", "", "Ai:Chat:writer:Model is missing")]
     [InlineData("Ai:Services:local:Key", "", "Ai__Services__local__Key")]
     [InlineData("Ai:Services:local:SignIn", "AzureCli", "needs https", "http://models.example.com/v1/")]
+    [InlineData("Ai:Services:local:SignIn", "Key", "needs https", "http://models.example.com/v1/")]
     [InlineData("Ai:Services:local:Endpoint", "api.example.com", "Ai:Services:local:Endpoint is not a full address")]
     [InlineData("Ai:Embeddings:search:Dimensions", "0", "Ai:Embeddings:search:Dimensions is missing")]
     [InlineData("Ai:Chat:writer:Modle", "x", "Modle")]
@@ -70,6 +71,13 @@ public class SetupTests
         var error = Assert.Throws<InvalidOperationException>(() => Build(Good(address), new() { [key] = value }));
         Assert.Contains(message, error.ToString());
         Assert.DoesNotContain("secret-key", error.ToString());
+    }
+
+    [Fact]
+    public async Task A_server_of_your_own_needs_no_key()
+    {
+        await using var provider = Build(Good("http://models:11434/v1/"), new() { ["Ai:Services:local:SignIn"] = "None", ["Ai:Services:local:Key"] = null });
+        Assert.NotNull(provider.GetRequiredKeyedService<IChatClient>("writer"));
     }
 
     [Theory]

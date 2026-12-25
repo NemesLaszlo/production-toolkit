@@ -70,7 +70,8 @@ The [production guides](production/README.md) have the commands, and a proof for
 
 ## The toolkit itself
 
-Use a fixed commit on every server, as in step 3 of the production guides. Its number is calculated from the files, so nobody can
-change them without another number. Read the changes before you take a newer one.
+Use a fixed commit on every server, as in step 3 of the production guides. The archive comes from GitHub over HTTPS. Do you want to check
+it as well? Then use `git clone` and `git checkout COMMIT` instead: the number is calculated from the files, and Git calculates it again.
+Read the changes before you take a newer one.
 
 Please report a vulnerability [privately](../SECURITY.md).

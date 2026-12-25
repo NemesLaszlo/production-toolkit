@@ -201,8 +201,14 @@ public static class JobSetup
             .Validate(jobs => jobs.Workers >= 0 && jobs.Poll > TimeSpan.Zero && jobs.Poll <= TimeSpan.FromMinutes(5), "Workers or Poll is wrong. Poll looks like 00:00:02.")
             .Validate(jobs => jobs.Heartbeat > TimeSpan.Zero && jobs.Heartbeat <= TimeSpan.FromSeconds(40), "Heartbeat has to be 40 seconds or less, such as 00:00:10.")
             .ValidateOnStart();
-        services.AddSingleton(_ => new JobKinds(services.Where(service => service.IsKeyedService && service.ServiceType == typeof(IJobHandler))
-            .Select(service => (string)service.ServiceKey!).Distinct().ToList()));
+        services.AddSingleton(_ =>
+        {
+            var names = services.Where(service => service.IsKeyedService && service.ServiceType == typeof(IJobHandler))
+                .Select(service => (string)service.ServiceKey!).Distinct().ToList();
+            return names.Find(name => name.Length == 0 || !name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_')) is { } wrong
+                ? throw new InvalidOperationException($"The kind of job '{wrong}' may only have small letters, digits, - and _.")
+                : new JobKinds(names);
+        });
         services.AddSingleton(provider => new JobTable(provider.GetRequiredService<DbDataSource>(), sql));
         return services.AddHostedService<JobWorker>();
     }

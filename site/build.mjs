@@ -59,7 +59,7 @@ const groups = [
   ] },
   { title: 'Project', icon: 'book', lead: 'Why it is built like this, what is new, and how to help.', pages: [
     ['docs/design.md', 'design', 'Design', 'Decisions, lessons and tests'],
-    ['CHANGELOG.md', 'changelog', "What's new", 'Every version'],
+    ['CHANGELOG.md', 'changelog', "What's new", 'Changes, newest first'],
     ['CONTRIBUTING.md', 'contributing', 'Contributing', 'Reports and pull requests'],
   ] },
 ];

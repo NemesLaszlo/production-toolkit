@@ -47,7 +47,7 @@ the same as a job, a switch and a limit for each person. Start with a copy of it
 | `AiSetup.cs` | the packages `Microsoft.Extensions.AI.OpenAI`, `Azure.Identity` and `Microsoft.Extensions.Configuration.Binder` |
 | `EmbeddingBatches.cs` | `PromptText.cs` and the package `Microsoft.Extensions.AI.OpenAI` |
 | `JobTable.cs` | a file of [`ai/jobs`](../../ai/jobs), and the ADO.NET package of your database: `Npgsql` or `Microsoft.Data.SqlClient` |
-| `JobWorker.cs` | `JobTable.cs`, `ModelCall.cs`, and the line `EmbeddedResource` of [`AiParts.csproj`](../../ai/dotnet/AiParts/AiParts.csproj), which puts the statements into your program |
+| `JobWorker.cs` | `JobTable.cs`, `ModelCall.cs`, and the line `EmbeddedResource` of [`AiParts.csproj`](../../ai/dotnet/AiParts/AiParts.csproj), which puts the statements into your program. Change its path, and keep `LogicalName` |
 | `DocumentSearch.cs` | `PromptContext.cs`, `AiSetup.cs` |
 
 `JobWorker.cs`, `DocumentSearch.cs` and `AiSetup.cs` also use `Microsoft.Extensions.Hosting`. ASP.NET Core has it already.

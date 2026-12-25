@@ -9,8 +9,8 @@ using OpenAI;
 
 namespace AiParts;
 
-/// <summary>How the application proves who it is. Only Key needs a secret.</summary>
-public enum SignIn { Key, ManagedIdentity, WorkloadIdentity, AzureCli }
+/// <summary>How the application proves who it is. Only Key needs a secret. None is for a server of your own that does not ask.</summary>
+public enum SignIn { Key, ManagedIdentity, WorkloadIdentity, AzureCli, None }
 
 /// <summary>A place where models run: Azure OpenAI, OpenAI, or any server that understands the API of OpenAI.</summary>
 public sealed class AiService
@@ -86,7 +86,7 @@ public static class AiSetup
             ? ManagedIdentityId.SystemAssigned : ManagedIdentityId.FromUserAssignedClientId(clientId)),
         SignIn.WorkloadIdentity => new WorkloadIdentityCredential(), // a pod in Kubernetes
         SignIn.AzureCli => new AzureCliCredential(), // your own computer, after `az login`
-        _ => throw new ArgumentException("A key is no identity.", nameof(signIn)),
+        _ => throw new ArgumentException("Key and None are no identity.", nameof(signIn)),
     };
 
     private static OpenAIClient Client(AiSettings settings, string path, string? name, string? model, OpenAIClientOptions options)
@@ -94,13 +94,14 @@ public static class AiSetup
         if (string.IsNullOrWhiteSpace(model)) throw Wrong($"{path}:Model", "is missing");
         if (name is null || !settings.Services.TryGetValue(name, out var service)) throw Wrong($"{path}:Service", $"is '{name}', and Ai:Services has no such name");
         if (service.Endpoint is not { IsAbsoluteUri: true }) throw Wrong($"Services:{name}:Endpoint", "is not a full address");
-        if (service.Endpoint is { Scheme: not "https", IsLoopback: false } && service.SignIn != SignIn.Key)
+        if (service.Endpoint is { Scheme: not "https", IsLoopback: false } && service.SignIn != SignIn.None)
             throw Wrong($"Services:{name}:Endpoint", "needs https, or everybody on the way can read the sign-in");
         options.Endpoint = service.Endpoint;
+        if (service.SignIn == SignIn.None) return new OpenAIClient(new ApiKeyCredential("none"), options); // the client wants a word
         if (service.SignIn != SignIn.Key)
             return new OpenAIClient(new BearerTokenPolicy(Identity(service.SignIn, service.ClientId), "https://ai.azure.com/.default"), options);
         if (string.IsNullOrWhiteSpace(service.Key))
-            throw Wrong($"Services:{name}:Key", $"is missing. Set the variable Ai__Services__{name}__Key, or another SignIn. A server without keys takes any word");
+            throw Wrong($"Services:{name}:Key", $"is missing. Set the variable Ai__Services__{name}__Key, or another SignIn");
         return new OpenAIClient(new ApiKeyCredential(service.Key), options);
     }
 

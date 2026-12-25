@@ -25,6 +25,8 @@ INSERT INTO ai_jobs (id, kind, subject_id, requested_by) OUTPUT inserted.id
 SELECT @id, @kind, @subject_id, @requested_by WHERE NOT EXISTS (
     SELECT 1 FROM ai_jobs WITH (UPDLOCK, HOLDLOCK) WHERE kind = @kind AND subject_id = @subject_id AND status IN ('queued', 'running'));
 
+-- string_split needs SQL Server 2016 and a database with compatibility level 130 or more.
+
 -- claim
 WITH next AS (SELECT TOP (1) * FROM ai_jobs WITH (ROWLOCK, UPDLOCK, READPAST) WHERE status = 'queued' AND kind IN (SELECT value FROM string_split(@kinds, ',')) ORDER BY created_at)
 UPDATE next SET status = 'running', claimed_by = @claim, attempts = attempts + 1, started_at = sysutcdatetime(), heartbeat_at = sysutcdatetime()

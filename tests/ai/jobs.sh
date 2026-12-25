@@ -73,7 +73,6 @@ for n in $(seq 40); do statement enqueue id="$(id "$n")" kind=analysis subject_i
 check "a second click gets no row" 0 "$(rows enqueue id="$(id 99)" kind=analysis subject_id=doc-1 requested_by=ben)"
 check "and finds the open job" 40 "$(count '1 = 1')"
 
-check "a job of a kind that this version does not know stays in the queue" 0 "$(rows claim claim="$(id 1001)" kinds=other)"
 # Eight workers take jobs at the same time until there are none left.
 for w in $(seq 8); do
     for _ in $(seq 8); do statement claim claim="$(id $((1000 + w)))" kinds=other,analysis; done | sql > "$work/$w" &
@@ -82,6 +81,10 @@ wait
 sort "$work"/* | grep -oiE '0000000[0-9]{5} analysis' | sort > "$work/claimed" || true
 check "eight workers together take all jobs" 40 "$(wc -l < "$work/claimed" | tr -d ' ')"
 check "nobody takes a job that another one has" "" "$(uniq -d "$work/claimed")"
+
+statement enqueue id="$(id 98)" kind=new subject_id=doc-1 requested_by=ben | sql > /dev/null
+check "a job of a kind that this version does not know stays in the queue" 0 "$(rows claim claim="$(id 1001)" kinds=other,analysis)"
+sql <<< "DELETE FROM ai_jobs WHERE id = '$(id 98)';" > /dev/null
 
 mine=$(id 1001); other=$(id 1002)
 sql <<< "UPDATE ai_jobs SET claimed_by = '$mine' WHERE id = '$(id 1)'; UPDATE ai_jobs SET claimed_by = '$other', heartbeat_at = $old WHERE id = '$(id 2)';" > /dev/null

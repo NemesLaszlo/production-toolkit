@@ -196,7 +196,7 @@ public sealed class JobTests : IAsyncLifetime
     [Fact]
     public async Task A_job_for_the_next_version_waits_for_it()
     {
-        var unknown = await EnqueueAsync("a", "new kind");
+        var unknown = await EnqueueAsync("a", "new-kind");
         var known = await EnqueueAsync("b");
         await using var host = NewHost();
         await host.StartAsync();

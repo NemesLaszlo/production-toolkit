@@ -78,13 +78,14 @@ Get-HotFix | Sort-Object InstalledOn | Select-Object -Last 3
 ## 3 The toolkit
 
 Take a fixed commit and not "the newest": then every server has the same files, and you know which ones. On your computer,
-`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one. Read what you install, because it
+`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one, the first 40 characters. Read what you install, because it
 runs with all rights, and put it where only administrators can change it:
 
 ```powershell
 $commit = '0123456789abcdef0123456789abcdef01234567'    # all 40 characters
 curl.exe -fsSL -o toolkit.zip "https://github.com/NemesLaszlo/production-toolkit/archive/$commit.zip"
 Expand-Archive toolkit.zip $env:TEMP -Force
+if (Test-Path 'C:\Program Files\ToolkitScripts') { Move-Item 'C:\Program Files\ToolkitScripts' "C:\Program Files\ToolkitScripts-until-$(Get-Date -Format yyyy-MM-dd-HHmm)" }
 Move-Item "$env:TEMP\production-toolkit-$commit" 'C:\Program Files\ToolkitScripts'
 Get-ChildItem 'C:\Program Files\ToolkitScripts' -Recurse | Unblock-File
 ```
