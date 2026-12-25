@@ -1,0 +1,17 @@
+# For people who look for a mistake: they may see the objects and read logs, and change nothing.
+# "view" is a role that every cluster has. It leaves out Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: readers
+  namespace: my-app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  # A group of your identity provider. How it is written depends on the cluster: on Azure, for example, it is the id of
+  # the Entra group and not its name.
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: my-app-developers

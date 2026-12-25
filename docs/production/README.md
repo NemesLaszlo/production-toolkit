@@ -1,0 +1,40 @@
+# Production guides
+
+Four guides that lead from an empty server or cluster to an application that people can rely on. Follow one from top to
+bottom. Each step says **why** it is there, **what** to do, and **how to see** that it worked.
+
+[![Seven steps: a safe server, it runs, HTTPS, backup, monitoring, updates, go live](../diagrams/walkthrough.png)](#which-one)
+
+## Which one
+
+| You have | Guide | A gap at an update | When the server is lost |
+|---|---|---|---|
+| A program on Linux | [Linux](linux.md) | Seconds | Restore on a new server |
+| A program or a Windows service | [Windows Server](windows.md) | Seconds | Restore on a new server |
+| Containers, with or without a database | [Docker](docker.md) | Seconds | Restore on a new server |
+| Several servers, no gap, a team for the platform | [Kubernetes](kubernetes.md) | None | The other nodes go on |
+
+Not sure? [Which way to run it](../choosing.md) helps to decide. Begin with the simplest one that fits: a server that
+everybody understands is better than a cluster that one person understands.
+
+## What you have at the end
+
+| | How |
+|---|---|
+| Few rights | No root, no administrator, a read-only file system. [Every setting, and why](../hardening.md) |
+| One way in | HTTPS through a proxy or a Gateway. Everything else is closed |
+| No passwords in the open | Files that only the application can read, or a vault, or no password at all |
+| Updates without fear | Checks first, and the old version comes back by itself |
+| A backup that works | Encrypted, in another place, and restored once as a test |
+| Somebody notices | A check from outside, and an alert that has reached a person once |
+| Proof | A list for the day before you go live, with a command for each line |
+
+## What they do not promise
+
+"Production-ready" is a property of a whole: application, server, people, habits. The guides cover the part that is the same
+almost everywhere, and each one ends with a list of what is still yours to decide, such as compliance, a second location,
+or who is called at night. If your company has rules for these, they come first.
+
+What the automatic tests cover: the installers, the examples with their backup and restore, the proxies, the chart and the
+network rules in a cluster. What they cannot cover needs a public name, a domain or a cloud. The end of each guide says what
+that is.

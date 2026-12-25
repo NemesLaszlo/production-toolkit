@@ -1,15 +1,18 @@
 # Reverse proxy
 
-An application should not face the internet itself. nginx or Apache in front of it takes care of HTTPS, the ports 80 and
-443, upload limits and slow clients, and the application needs no special rights.
+An application should not face the internet itself. nginx, Apache or IIS in front of it takes care of HTTPS, the ports 80
+and 443, upload limits and slow clients, and the application needs no special rights.
+
+![The proxy ends HTTPS, replaces forged headers and passes the request to 127.0.0.1. The direct way is closed](diagrams/reverse-proxy.png)
 
 | | File | Oldest version |
 |---|---|---|
 | nginx | [`reverse-proxy/nginx/app.conf`](../reverse-proxy/nginx/app.conf) | 1.18 (Ubuntu 22.04) |
 | Apache | [`reverse-proxy/apache/app.conf`](../reverse-proxy/apache/app.conf) | 2.4.47 (Ubuntu 22.04, RHEL 9) |
+| IIS | [`reverse-proxy/iis`](../reverse-proxy/iis) | Windows Server 2022, tested on 2025 |
 
-Both do the same: HTTP goes to HTTPS, TLS 1.2 and 1.3, WebSockets, 50 MB per upload, 5 minutes of silence before a
-connection is closed. Take nginx unless Apache already runs on the server.
+All of them do the same: HTTP goes to HTTPS, TLS 1.2 and 1.3, WebSockets, 50 MB per upload, 5 minutes of silence before a
+connection is closed. On Linux, take nginx unless Apache already runs on the server. On Windows, take IIS.
 
 ## First: close the direct way
 
@@ -56,6 +59,21 @@ sudo a2ensite app && sudo apache2ctl configtest && sudo systemctl restart apache
 # RHEL, Rocky, AlmaLinux
 sudo httpd -t && sudo systemctl enable httpd && sudo systemctl restart httpd
 ```
+
+## Set up IIS
+
+IIS passes requests on with two modules from Microsoft, URL Rewrite and Application Request Routing.
+[Step 7 of the Windows guide](production/windows.md#7-https-with-iis) has the commands that install them and bring a
+certificate. Then, in PowerShell as administrator:
+
+```powershell
+.\reverse-proxy\iis\setup.ps1 -ServerName app.example.com -Upstream 127.0.0.1:8080 -Thumbprint 1A2B...
+```
+
+`setup.ps1` creates a site for this name that holds nothing but a [`web.config`](../reverse-proxy/iis/web.config), with an
+application pool of its own. It switches off TLS 1.0 and 1.1 for this name, whatever the rest of the server allows. Run it
+again to change a value, or with the thumbprint of the next certificate. Other sites stay as they are, except that Application
+Request Routing has some settings only once for the whole server: the timeout, and that it does not add headers of its own.
 
 ## RHEL family: SELinux and the firewall
 
@@ -121,10 +139,10 @@ RemoteIPInternalProxy 10.0.0.5
 
 ## Limits to adapt
 
-| Limit | nginx | Apache |
-|---|---|---|
-| Upload size | `client_max_body_size` | the number of bytes in the first `RewriteCond` |
-| Silence before a connection is closed | `proxy_read_timeout`, `proxy_send_timeout` | `timeout=` in `ProxyPass` |
+| Limit | nginx | Apache | IIS |
+|---|---|---|---|
+| Upload size | `client_max_body_size` | the number of bytes in the first `RewriteCond` | `maxAllowedContentLength` in `web.config` |
+| Silence before a connection is closed | `proxy_read_timeout`, `proxy_send_timeout` | `timeout=` in `ProxyPass` | `/timeout` in `setup.ps1` |
 
 Keep the upload limit a little above that of the application, so that users see its message and not the plain 413 of the
 server. A WebSocket on which nobody talks is closed after 5 minutes too: let the application send a ping every minute
@@ -141,7 +159,9 @@ size.
 | 502 or 503 | Does `curl http://127.0.0.1:8080` work on the server? If yes, on the RHEL family it is SELinux, see above. |
 | 504 after 5 minutes | The request took longer without sending anything. Raise the timeout, or better, let the work run in the background. |
 | 413 | The upload limit, see above. |
-| 411 (Apache) | The client did not state the size of its upload. The comment in `app.conf` says which lines to remove. |
+| 411 (Apache, IIS) | The client did not state the size of its upload. The comment in `app.conf` or `web.config` says which lines do this. |
+| 502.3 (IIS) | The application does not answer. Does `curl.exe http://127.0.0.1:8080` work on the server? |
+| 500.50 or 500.52 (IIS) | URL Rewrite may not set a header. Run `setup.ps1` again, which allows it. |
 | WebSockets fall back to polling | Another proxy in front does not pass on the upgrade. |
 | The welcome page appears | The name in the browser is not `server_name`, or on Ubuntu the default site is still on: remove `/etc/nginx/sites-enabled/default`, or run `sudo a2dissite 000-default`. |
 | Server-sent events arrive in blocks (nginx) | Let the application send the header `X-Accel-Buffering: no`. |
@@ -150,3 +170,4 @@ size.
 
 `tests/reverse-proxy.sh` starts both servers in Docker, in the oldest supported version and a current one, and checks
 the redirect, TLS, the headers (forged ones too), a WebSocket and the upload limit from the outside.
+`tests/windows/Iis.Tests.ps1` installs IIS on a machine for tests and runs the same checks against it.

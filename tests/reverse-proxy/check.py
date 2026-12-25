@@ -96,6 +96,8 @@ for version, wanted in ((ssl.TLSVersion.TLSv1_2, True), (ssl.TLSVersion.TLSv1_3,
         accepted, reason = True, "accepted"
     except ssl.SSLError as error:
         accepted, reason = False, str(error)
+    except ConnectionResetError: # IIS refuses without an alert
+        accepted, reason = False, "no alert, the server closed the connection"
     # "alert" is the refusal of the server. Another reason would mean that this client cannot speak the version.
     good = accepted if wanted else (not accepted and "alert" in reason.lower())
     check(f"{version.name} is {'accepted' if wanted else 'refused'}", good, reason)
@@ -111,7 +113,8 @@ with connect() as sock:
             break
         reply += part
     check("a WebSocket is accepted (101)", reply.startswith(b"HTTP/1.1 101") and b"sec-websocket-accept" in reply.lower(), reply)
-    sock.sendall(b"ping")
+    # A text message as RFC 6455 wants it from a client: masked, here with 1234. IIS reads the messages that it passes on.
+    sock.sendall(b"\x81\x841234" + bytes(a ^ b for a, b in zip(b"ping", b"1234")))
     while b"echo:ping" not in reply:
         part = sock.recv(4096)
         if not part:

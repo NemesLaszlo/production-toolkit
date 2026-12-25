@@ -15,6 +15,9 @@
 Stay with the simplest one that works. Kubernetes on a single server adds a system that needs care of its own, and
 nothing gets more reliable: when the server is down, everything is down.
 
+When you have decided, the [production guides](production/README.md) lead from an empty server or cluster to an application
+that people can rely on.
+
 ## When you do not need this toolkit
 
 - **Containers only, Linux, and you are happy with Docker.** `docker run --restart unless-stopped`, or `restart:

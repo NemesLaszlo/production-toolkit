@@ -1,0 +1,50 @@
+{{- if .Values.networkPolicy.enabled }}
+# NetworkPolicy: a firewall for the pods. Without one, every pod in the cluster can connect to every other.
+# Enforced only by a network plugin that supports it (Calico, Cilium, ...). Others accept the object and ignore it, so
+# test it: connect from a pod that should not be able to.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "service.fullname" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  # The pods that this policy protects.
+  podSelector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+  # A direction that is listed here is closed, except for the rules below.
+  policyTypes:
+    - Ingress
+    {{- if .Values.networkPolicy.restrictEgress }}
+    - Egress
+    {{- end }}
+  # Who may connect. Without a rule, nobody can: right for a job or a worker, which listens on no port.
+  {{- if and .Values.service.enabled (not .Values.schedule) }}
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+      {{- with .Values.networkPolicy.allowFrom }}
+      from:
+        # Always allowed: the pod of "helm test".
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "service.fullname" $ }}-test
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- end }}
+  {{- if .Values.networkPolicy.restrictEgress }}
+  # Where the application may connect to.
+  egress:
+    # DNS. Without it, no name can be resolved, and every connection fails in a confusing way.
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- with .Values.networkPolicy.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}

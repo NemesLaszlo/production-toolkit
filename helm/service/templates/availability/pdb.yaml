@@ -1,0 +1,16 @@
+{{- if and .Values.podDisruptionBudget.enabled (not .Values.schedule) (gt (int (include "service.minReplicas" .)) 1) }}
+# PodDisruptionBudget: limits how many pods may stop at once when somebody empties a node, for example to update it.
+# It does not help against a crash or a node that fails. Only created with two or more replicas: with one, it would block
+# the update of the node.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "service.fullname" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+{{- end }}

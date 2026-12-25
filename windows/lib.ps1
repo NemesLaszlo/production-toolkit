@@ -182,8 +182,9 @@ function Get-DockerArgument($Config, [string]$Name, [int]$StopTimeout, [string]$
         if (-not $option.StartsWith('-')) {
             Stop-Check "DOCKER_OPTION '$option' must start with a hyphen. Write the option and its value in one line: DOCKER_OPTION=--memory=512m"
         }
-        if ($option -cmatch "^(--name|--rm|--restart|--detach|-d)(=.*)?$|^--label=$([regex]::Escape($SdtLabel))") {
-            Stop-Check "DOCKER_OPTION $option is not possible, because the toolkit manages it."
+        # Short options can be joined: -itd is -i, -t and -d.
+        if ($option -cmatch "^(--name|--rm|--restart|--detach)(=.*)?$|^--label=$([regex]::Escape($SdtLabel))|^--label-file|^-[itPq]*[dl]") {
+            Stop-Check "DOCKER_OPTION $option is not possible, because the toolkit manages it. For a label of your own, write DOCKER_OPTION=--label=name=value"
         }
         $arguments += $option
     }
@@ -201,11 +202,13 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
     # A key without effect is an error, because somebody expects it to do something.
     $refused = switch -CaseSensitive ($type) {
         'program' { 'IMAGE', 'COMPOSE_FILE', 'PORT', 'VOLUME', 'DOCKER_OPTION' }
-        'docker' { 'COMMAND', 'COMPOSE_FILE', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS' }
-        'compose' { 'COMMAND', 'IMAGE', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'PORT', 'VOLUME', 'DOCKER_OPTION', 'ARGUMENT', 'ENV', 'SCHEDULE', 'HARDENING' }
+        'docker' { 'COMMAND', 'COMPOSE_FILE', 'ACCOUNT', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS' }
+        'compose' { 'COMMAND', 'IMAGE', 'ACCOUNT', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'PORT', 'VOLUME', 'DOCKER_OPTION', 'ARGUMENT', 'ENV', 'SCHEDULE', 'HARDENING' }
         default { Stop-Check "TYPE must be program, docker or compose, not '$type'." }
     }
     foreach ($key in $refused) { if ($Config[$key]) { Stop-Check "$key cannot be used with TYPE=$type." } }
+    # systemd would join the next line of the unit file to this one. The same file has to work on both platforms.
+    if ($Config.DESCRIPTION.EndsWith('\')) { Stop-Check 'DESCRIPTION must not end with a backslash.' }
     foreach ($variable in $Config.ENV) {
         # Without the value in the message: it can be a password.
         if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*=') { Stop-Check 'Every ENV line must look like ENV=NAME=value.' }
@@ -236,8 +239,8 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
     $plan = [ordered]@{
         Name = $name; Type = $type; Description = $(if ($Config.DESCRIPTION) { $Config.DESCRIPTION } else { $name })
         ConfigFile = $Config.File; Folder = $Config.Folder; Native = $native; Account = $Config.ACCOUNT
-        DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; WritablePaths = @(); ReadFiles = @($Config.File)
-        Image = $Config.IMAGE; ComposeArguments = @(); Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
+        DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; SecretFile = $envFile; WritablePaths = @(); ReadFiles = @($Config.File)
+        Image = $Config.IMAGE; ComposeArguments = @(); ComposeDown = @(); ComposeText = ''; Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
         RestartDelay = Get-Number $Config 'RESTART_DELAY' 5; NoRestartExitCode = $noRestart
         HealthUrl = $Config.HEALTH_URL; HealthTimeout = Get-Number $Config 'HEALTH_TIMEOUT' 60
     }
@@ -278,12 +281,18 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
             $file = Resolve-ConfigPath $Config $(if ($Config.COMPOSE_FILE) { $Config.COMPOSE_FILE } else { 'compose.yaml' })
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Check "COMPOSE_FILE $file does not exist." }
             $plan.ReadFiles += $file
-            $plan.ComposeArguments = @('compose', '--project-name', $name, '--file', $file)
-            if ($envFile) { $plan.ComposeArguments += '--env-file', $envFile }
-            $plan.Arguments = $plan.ComposeArguments + @('up', '--remove-orphans', '--timeout', "$stopTimeout")
+            # The service runs with a copy, and not with a file that somebody edits: going back needs the old one. Paths in it
+            # stay relative to the folder of the original.
+            $plan.ComposeText = [System.IO.File]::ReadAllText($file)
+            $start = @('compose', '--project-name', $name, '--project-directory', (Split-Path $file -Parent))
+            if ($envFile) { $start += '--env-file', $envFile }
+            $plan.ComposeArguments = $start + @('--file', $file)
+            $start += '--file', (Join-Path (Get-InstallFolder $name) 'compose.yaml')
+            $plan.Arguments = $start + @('up', '--remove-orphans', '--timeout', "$stopTimeout")
+            $plan.ComposeDown = $start + @('down', '--timeout', "$stopTimeout")
         }
     }
-    if ($type -ne 'program' -and -not $plan.Account) { $plan.Account = 'SYSTEM' }
+    if ($type -ne 'program') { $plan.Account = 'SYSTEM' }
     return $plan
 }
 
@@ -291,10 +300,18 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
 # Installed services
 # ----------------------------------------------------------------------------------------------------------------------
 
-# Only administrators can write here: service.json is the plan, run.ps1 runs it, and logs\ belongs to the service account.
+# Only administrators can write here: service.json is the plan, run.ps1 runs it, and request.txt holds "start" or "stop",
+# the last thing that an administrator asked for. The service account can write to logs\ and nowhere else. These scripts
+# never write or delete anything in there: the account could have replaced the folder with a link to another one.
 function Get-InstallFolder([string]$Name) { return Join-Path $SdtRoot $Name }
 function Get-LogFolder([string]$Name) { return Join-Path (Get-InstallFolder $Name) 'logs' }
 function Get-LogFile([string]$Name) { return Join-Path (Get-LogFolder $Name) 'service.log' }
+
+function Get-RequestFile([string]$Name) { return Join-Path (Get-InstallFolder $Name) 'request.txt' }
+
+function Test-Link([string]$Path) {
+    try { return ([int][System.IO.File]::GetAttributes($Path) -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0 } catch { return $false }
+}
 
 function Read-Plan([string]$File) { return [System.IO.File]::ReadAllText($File) | ConvertFrom-Json }
 
@@ -338,13 +355,21 @@ function Remove-OwnContainer($Plan) {
             $null = Invoke-Tool $Plan.Program (@('rm', '--force', '--volumes') + $ids) (Get-DockerEnvironment $Plan)
         }
     } elseif ($Plan.Type -eq 'compose') {
-        $null = Invoke-Tool $Plan.Program (@($Plan.ComposeArguments) + @('down', '--timeout', "$($Plan.StopTimeout)")) (Get-DockerEnvironment $Plan)
+        $down = Invoke-Tool $Plan.Program @($Plan.ComposeDown) (Get-DockerEnvironment $Plan)
+        if ($down.Code -eq 0) { return }
+        # For example because ENV_FILE is gone. The containers must not go on without anybody who looks after them.
+        $found = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=com.docker.compose.project=$($Plan.Name)") (Get-DockerEnvironment $Plan)
+        $ids = @($found.Output -split '\s+' | Where-Object { $_ })
+        if ($ids) {
+            $null = Invoke-Tool $Plan.Program (@('stop', '-t', "$($Plan.StopTimeout)") + $ids) (Get-DockerEnvironment $Plan)
+            $null = Invoke-Tool $Plan.Program (@('rm', '--force') + $ids) (Get-DockerEnvironment $Plan)
+        }
     }
 }
 
 function Start-Installed($Plan) {
     if ($Plan.Native) { Start-Service -Name $Plan.Name; return }
-    Remove-Item -LiteralPath (Join-Path (Get-LogFolder $Plan.Name) 'stop.request') -ErrorAction SilentlyContinue
+    [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'start')
     Start-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Plan.Name
 }
 
@@ -354,8 +379,8 @@ function Stop-Installed($Plan) {
         if (Get-Service -Name $Plan.Name -ErrorAction SilentlyContinue) { Stop-Service -Name $Plan.Name -Force }
         return
     }
+    if (Test-Path -LiteralPath (Get-InstallFolder $Plan.Name)) { [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'stop') }
     if (Test-TaskRunning $Plan.Name) {
-        [System.IO.File]::WriteAllText((Join-Path (Get-LogFolder $Plan.Name) 'stop.request'), '')
         $end = [DateTime]::UtcNow.AddSeconds($Plan.StopTimeout + 20)
         while ((Test-TaskRunning $Plan.Name) -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 500 }
         if (Test-TaskRunning $Plan.Name) {
@@ -364,6 +389,14 @@ function Stop-Installed($Plan) {
         }
     }
     if ($Plan.Type -ne 'program') { Remove-OwnContainer $Plan }
+}
+
+# Deletes the folder of an installed service. rd removes a link itself, and never what is behind it.
+function Remove-InstallFolder([string]$Name) {
+    $folder = Get-InstallFolder $Name
+    if (-not (Test-Path -LiteralPath $folder)) { return }
+    $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\cmd.exe') @('/d', '/c', 'rd', '/s', '/q', $folder)
+    if (Test-Path -LiteralPath $folder) { Write-Warning "The folder $folder could not be deleted: $($result.Error)" }
 }
 
 function Get-LogTail([string]$Name, [int]$Lines = 20) {

@@ -1,0 +1,66 @@
+# Numbers for the alerts in kubernetes/monitoring/alerts.yaml. tests/helm.sh runs them with "promtool test rules".
+# "0x20" means: 0, and then the same 20 times more, one value a minute.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+
+tests:
+  # Everything is broken: every alert fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="my-app", pod="web-1", reason="CrashLoopBackOff"}'
+        values: '1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _ 1 _ _'
+      - series: 'kube_deployment_spec_replicas{namespace="my-app", deployment="web"}'
+        values: '2x120'
+      - series: 'kube_deployment_status_replicas_available{namespace="my-app", deployment="web"}'
+        values: '0x120'
+      - series: 'kube_job_failed{namespace="my-app", job_name="report-1", condition="true"}'
+        values: '1x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="my-app", cronjob="report"}'
+        values: '0x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="my-app", cronjob="report"}'
+        values: '0x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="my-app", persistentvolumeclaim="data"}'
+        values: '10x120'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="my-app", persistentvolumeclaim="data"}'
+        values: '100x120'
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{exported_namespace="gateways", name="app"}'
+        values: '864000x120'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 15m
+        exp_samples:
+          - { labels: '{alertname="AppCrashLoop"}', value: 1 }
+          - { labels: '{alertname="AppDown"}', value: 1 }
+          - { labels: '{alertname="AppNotEnoughPods"}', value: 1 }
+          - { labels: '{alertname="AppJobFailed"}', value: 1 }
+          - { labels: '{alertname="AppVolumeNearlyFull"}', value: 1 }
+      - expr: count by (alertname) (ALERTS{alertstate="firing", alertname=~"AppJobMissed|CertificateExpiresSoon"})
+        eval_time: 90m
+        exp_samples:
+          - { labels: '{alertname="AppJobMissed"}', value: 1 }
+          - { labels: '{alertname="CertificateExpiresSoon"}', value: 1 }
+
+  # Everything works, and a job is paused on purpose: silence.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="my-app", deployment="web"}'
+        values: '2x120'
+      - series: 'kube_deployment_status_replicas_available{namespace="my-app", deployment="web"}'
+        values: '2x120'
+      - series: 'kube_job_failed{namespace="my-app", job_name="report-1", condition="true"}'
+        values: '0x120'
+      - series: 'kube_cronjob_next_schedule_time{namespace="my-app", cronjob="paused"}'
+        values: '0x120'
+      - series: 'kube_cronjob_spec_suspend{namespace="my-app", cronjob="paused"}'
+        values: '1x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="my-app", persistentvolumeclaim="data"}'
+        values: '50x120'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="my-app", persistentvolumeclaim="data"}'
+        values: '100x120'
+      - series: 'certmanager_certificate_expiration_timestamp_seconds{exported_namespace="gateways", name="app"}'
+        values: '5184000x120'
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 90m
+        exp_samples: []

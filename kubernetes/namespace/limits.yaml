@@ -1,0 +1,16 @@
+# LimitRange: values for containers that do not name their own, because the quota refuses containers without them.
+# The chart always sets its own. This is for a pod that somebody starts by hand.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: my-app
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      # No CPU limit on purpose: it slows a container down even when the node has nothing else to do.
+      default:
+        memory: 256Mi

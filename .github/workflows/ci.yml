@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh .claude/scripts/*.sh .claude/skills/*/scripts/*.sh
+        run: docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh .claude/scripts/*.sh .claude/skills/*/scripts/*.sh
       - name: actionlint
         if: success() || failure()
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
@@ -41,7 +41,7 @@ jobs:
         if: success() || failure()
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress --include-fragments --max-retries 3 --accept 200..=299,403,429 --exclude '/service-deployment-toolkit/(security|releases|compare)' --exclude '^http://(127\.0\.0\.1|localhost)' './*.md' './docs/*.md'
+          args: --no-progress --include-fragments --max-retries 3 --accept 200..=299,403,429 --exclude '/service-deployment-toolkit/(security|releases|compare)' --exclude '^http://(127\.0\.0\.1|localhost)' './*.md' './docs/**/*.md' './helm/*.md' './kubernetes/*.md'
 
   linux:
     name: Linux (${{ matrix.name }})
@@ -51,9 +51,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Ubuntu, image: "ubuntu:24.04" }
-          - { name: Debian, image: "debian:13" }
-          - { name: Rocky, image: "rockylinux/rockylinux:9" }
+          - { name: Ubuntu 26.04, image: "ubuntu:26.04" }
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04" }
+          - { name: Debian 13, image: "debian:13" }
+          - { name: Rocky 10, image: "rockylinux/rockylinux:10" }
+          - { name: Rocky 9, image: "rockylinux/rockylinux:9" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,45 +65,45 @@ jobs:
           IMAGE: ${{ matrix.image }}
 
   windows:
-    name: Windows (${{ matrix.part }})
+    name: Windows (${{ matrix.part }}, ${{ matrix.shell == 'pwsh' && 'PowerShell 7' || 'PowerShell 5.1' }})
     runs-on: windows-2025
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        part: [Unit, Task, Job, Native, Docker]
+        part: [Unit, Task, Job, Native, Docker, IIS]
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     env:
       PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Windows PowerShell 5.1
-        shell: powershell
+      - name: Tests
         run: |
-          Install-PackageProvider NuGet -Force | Out-Null
+          if ($PSVersionTable.PSVersion.Major -eq 5) { Install-PackageProvider NuGet -Force | Out-Null }
           Install-Module Pester -RequiredVersion 6.3.0 -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 6.3.0
           $config = New-PesterConfiguration
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           if ($env:PART -eq 'Unit') { $config.Run.Path = 'tests/windows/Config.Tests.ps1', 'tests/windows/Run.Tests.ps1' }
+          elseif ($env:PART -eq 'IIS') { $config.Run.Path = 'tests/windows/Iis.Tests.ps1' }
           else { $config.Run.Path = 'tests/windows/Services.Tests.ps1'; $config.Filter.Tag = $env:PART }
           Invoke-Pester -Configuration $config
-      - name: PowerShell 7
+      # As in the README, from the first command to the last
+      - name: Example
         if: matrix.part == 'Unit'
-        shell: pwsh
-        run: |
-          Install-Module Pester -RequiredVersion 6.3.0 -Force -SkipPublisherCheck
-          Import-Module Pester -RequiredVersion 6.3.0
-          Invoke-Pester -Path tests/windows/Config.Tests.ps1, tests/windows/Run.Tests.ps1 -Output Detailed -CI
-      # The installation itself, started from PowerShell 7, with the example from the README
-      - name: Example in PowerShell 7
-        if: matrix.part == 'Unit'
-        shell: pwsh
         run: |
           $toolkit = 'C:\Program Files\toolkit'
           Copy-Item -Recurse . $toolkit
+          # Every user can write to the Python of the build machine, which the installer refuses, rightly.
+          $python = 'C:\Program Files\Python'
+          Copy-Item -Recurse (Split-Path (Get-Command python.exe).Source) $python
+          [Environment]::SetEnvironmentVariable('Path', "$python;" + [Environment]::GetEnvironmentVariable('Path', 'Machine'), 'Machine')
           & "$toolkit\windows\install.ps1" -Config "$toolkit\examples\program\service.conf"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           curl.exe --fail http://127.0.0.1:18080/

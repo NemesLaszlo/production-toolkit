@@ -1,0 +1,33 @@
+# An application that runs all the time and listens on no port: it takes its work from a queue or a database.
+#
+#   helm upgrade --install my-worker helm/service -n my-app --create-namespace -f helm/examples/queue-worker/values.yaml --wait
+
+image:
+  repository: ghcr.io/me/my-worker
+  tag: "1.2.3"
+
+# Every copy takes work from the queue.
+replicas: 2
+
+# No port: so no Service and no probes. Kubernetes only sees whether the process runs, therefore the worker should end
+# with an error when it cannot go on, and not wait forever.
+service:
+  enabled: false
+
+envFromSecrets:
+  - my-worker
+
+# On SIGTERM, a worker should take no new work and finish what it has. This must be longer than the longest piece.
+terminationGracePeriodSeconds: 300
+
+networkPolicy:
+  enabled: true
+  # Nobody has a reason to connect to a worker, and nothing is allowed as long as no port is open.
+  # And it may only reach the queue. DNS is always allowed.
+  restrictEgress: true
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: my-queue }
+      ports:
+        - { protocol: TCP, port: 5672 }

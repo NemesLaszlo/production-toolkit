@@ -1,10 +1,20 @@
 # Kubernetes
 
 The chart in [`helm/service`](../helm/service) runs one application from one image: as a permanent service, or on a
-schedule. It needs Kubernetes 1.30 or later and Helm 3 or 4.
+schedule. It needs Kubernetes 1.34 or later and Helm 3 or 4. 1.34 is the oldest version that current releases of
+cert-manager and Envoy Gateway support. For a new cluster, take a newer one.
+
+| Where | What |
+|---|---|
+| This page | How to use the chart, and what to do when something does not work |
+| [Production on Kubernetes](production/kubernetes.md) | From an empty cluster to production, step by step |
+| [`helm/`](../helm) | What each file of the chart creates, and [examples](../helm/examples) to start from |
+| [`kubernetes/`](../kubernetes) | What the cluster needs around the chart: namespace, Gateway, alerts |
 
 A single server does not need Kubernetes. A Docker container run by systemd is easier to operate, and just as reliable
 as a cluster with one node.
+
+![Users reach the Gateway, the HTTPRoute leads to the Service and the Service to the pods. The chart also creates the objects around them](diagrams/kubernetes.png)
 
 ## Install
 
@@ -14,7 +24,9 @@ helm upgrade --install my-app helm/service --namespace my-app --create-namespace
 helm test my-app --namespace my-app
 ```
 
-For more than a few settings, write a values file, keep it in Git and pass it with `-f`:
+For more than a few settings, write a values file, keep it in Git and pass it with `-f`. The
+[examples](../helm/examples) have one for a web application, one with storage, a worker, a job, and staging next to
+production:
 
 ```yaml
 image:
@@ -34,8 +46,8 @@ httpRoute:
   hostnames: [app.example.com]
 ```
 
-[`values.yaml`](../helm/service/values.yaml) explains every setting. A key the chart does not know is refused, so
-`replicaCount: 3` is an error and not a setting without effect.
+[`values.yaml`](../helm/service/values.yaml) explains every setting, in seven numbered sections. A key the chart does
+not know is refused, so `replicaCount: 3` is an error and not a setting without effect.
 
 Update with the same command and a new `image.tag`. `helm rollback my-app` goes back to the release before.
 
@@ -52,7 +64,7 @@ kubectl create secret generic my-app --namespace my-app --from-env-file=my-app.e
 Pods read such variables only when they start. After changing the Secret:
 `kubectl rollout restart deployment/my-app --namespace my-app`.
 
-With more than one environment, look at External Secrets or Sealed Secrets.
+With more than one environment, take them from a vault: [Secrets](production/kubernetes.md#3-secrets).
 
 ## Run on a schedule
 
@@ -83,7 +95,7 @@ job can safely run twice. Start it at once with
 Use one of these, or keep the Service internal.
 
 **Gateway API** (`httpRoute`) is the successor of Ingress. Somebody runs a Gateway with the certificate, and each
-application adds its route.
+application adds its route. [`kubernetes/gateway`](../kubernetes/gateway) has one with HTTPS.
 
 **Ingress** (`ingress`) works with every controller. Do not start with ingress-nginx, the community controller that most
 guides use: it was [retired in March 2026](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/) and gets no
@@ -93,6 +105,8 @@ Upload limits and timeouts belong to the controller. When large uploads fail wit
 504, look for its annotations, not in the application.
 
 ## Why the defaults are what they are
+
+The settings for security, with their reasons, are in [Hardening](hardening.md#kubernetes).
 
 | Default | Reason |
 |---|---|
@@ -116,6 +130,9 @@ Upload limits and timeouts belong to the controller. When large uploads fail wit
 | "Permission denied" on port 80 | Let the application listen on 8080. The Service still answers on port 80. |
 | `OOMKilled` | Raise `resources.limits.memory`. |
 | `ImagePullBackOff` | Check the tag. For a private registry, create a pull secret and name it in `imagePullSecrets`. |
+| No pods at all | `kubectl get events -n my-app`. Often the quota of the namespace is used up. |
+| Works with `helm test`, but not from outside (503, 504) | `networkPolicy.allowFrom` must name the namespace in which the proxies of the Gateway run. |
+| The application cannot reach its database | In a closed namespace, or with `restrictEgress`, list the database in `networkPolicy.egress`. |
 | `Pending` with storage | `kubectl describe pvc my-app`. Often the cluster has no default storage class: set `persistence.storageClass`. |
 
 `kubectl describe pod` shows the reason at the end, and `kubectl logs --previous` the last words of a container that
@@ -123,7 +140,15 @@ crashed.
 
 ## Tests
 
-`tests/helm.sh` needs no cluster. It checks the rendered objects, that bad combinations are refused, and validates
-everything against the Kubernetes and Gateway API schemas. `tests/helm-install.sh` installs the chart into a
-[kind](https://kind.sigs.k8s.io) cluster with the restricted standard enforced, updates it, rolls it back and uninstalls
-it.
+`tests/helm.sh` needs no cluster. It checks the rendered objects, that bad combinations are refused, and that the alerts
+fire. It validates the chart, all examples and `kubernetes/` against the schemas of Kubernetes 1.34 and 1.38, the
+Gateway API, cert-manager, External Secrets and the Prometheus Operator.
+
+`tests/helm-install.sh` needs a [kind](https://kind.sigs.k8s.io) cluster. It applies `kubernetes/namespace`, installs
+the chart there with the rights of the deployer, updates it, rolls it back and uninstalls it. It also checks that the
+closed network is closed.
+
+By hand, in kind with Kubernetes 1.37 and Calico: the commands of the steps 2, 4, 6, 7, 8, 10 and 11 of the production
+guide, with a certificate that signs itself, and a small Prometheus. **Not tested**, because it needs a cloud, a public
+name or several nodes: load balancers, Let's Encrypt, a vault, Velero, draining a node, and the cloud settings in the
+comments. These come from the current documentation of each product.

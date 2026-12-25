@@ -2,18 +2,19 @@
 # Runs the Linux tests in throwaway containers with their own systemd and Docker engine, so that nothing on this computer
 # changes. Works with Docker Desktop too.
 #   tests/linux/run-in-docker.sh [base image...]
-# The default is one image of every supported family. The containers are privileged: run only code that you trust.
+# The default is the newest of every supported family. Older ones: ubuntu:24.04 rockylinux/rockylinux:9
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 # Git Bash would change the paths in the docker commands
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 REPO=$(cd "$HERE/../.." && pwd -P)
 if command -v cygpath > /dev/null; then REPO=$(cygpath -m "$REPO"); fi
-IMAGES=(nginx:1.30-alpine redis:8-alpine alpine:3.25)
+IMAGES=(nginx:1.31-alpine nginxinc/nginx-unprivileged:1.31-alpine redis:8.12-alpine alpine:3.25)
+PRODUCTION_IMAGES=(miniflux/miniflux:2.3.7 postgres:19.0-alpine restic/restic:0.20.0)
 # Each group gets a machine of its own.
-GROUPS_OF_TESTS=('program\|update' 'job_runs' 'compose\|job_example\|job_that' 'docker\|engine')
+GROUPS_OF_TESTS=('program\|update' 'job_runs' 'compose\|job_example\|job_that' 'docker\|engine' 'production')
 
-[ "$#" -gt 0 ] || set -- ubuntu:24.04 debian:13 rockylinux/rockylinux:9
+[ "$#" -gt 0 ] || set -- ubuntu:26.04 debian:13 rockylinux/rockylinux:10
 WORK=$(mktemp -d)
 RUN="sdt-$$"
 # shellcheck disable=SC2329 # the trap below calls it
@@ -23,19 +24,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for image in "${IMAGES[@]}"; do
+for image in "${IMAGES[@]}" "${PRODUCTION_IMAGES[@]}"; do
     docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image" > /dev/null &
 done
 wait
 
 # machine <base image> <number of the group>
 machine() {
-    local tag name="$RUN-${1//[\/:.]/-}-$2" i
+    local tag name="$RUN-${1//[\/:.]/-}-$2" i images=()
     tag="sdt-test:${1//[\/:]/-}"
     docker run -d --name "$name" --label "$RUN" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec \
         -v "$REPO:/repo:ro" "$tag" > /dev/null
     for i in $(seq 60); do
         ! docker exec "$name" docker version > /dev/null 2>&1 || break
+        if [ "$(docker inspect -f '{{.State.Running}}' "$name")" == false ]; then
+            echo "systemd in $1 ended at once. New versions need cgroup v2, and this Docker engine has v$(docker info -f '{{.CgroupVersion}}')."
+            return 1
+        fi
         [ "$i" -lt 60 ] || { echo "the Docker engine in the machine does not start"; return 1; }
         sleep 1
     done
@@ -43,7 +48,11 @@ machine() {
     docker exec "$name" sh -c 'cp -r /repo /opt/repo && chmod -R go-w /opt/repo && chmod +x /opt/repo/linux/*.sh /opt/repo/tests/linux/*.sh'
     local status=0
     [ "$2" -ne 0 ] || docker exec "$name" /opt/repo/tests/linux/config.sh || status=1
-    if [ "$2" -ge 2 ]; then docker save "${IMAGES[@]}" | docker exec -i "$name" docker load -q > /dev/null; fi
+    case "$2" in
+        2 | 3) images=("${IMAGES[@]}") ;;
+        4) images=("${PRODUCTION_IMAGES[@]}") ;;
+    esac
+    [ "${#images[@]}" -eq 0 ] || docker save "${images[@]}" | docker exec -i "$name" docker load -q > /dev/null
     docker exec "$name" /opt/repo/tests/linux/services.sh "^test_\\(${GROUPS_OF_TESTS[$2]}\\)_" || status=1
     return "$status"
 }

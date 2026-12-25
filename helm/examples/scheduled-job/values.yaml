@@ -1,0 +1,26 @@
+# A job that runs every night, writes to a disk and ends.
+#
+#   helm upgrade --install my-job helm/service -n my-app --create-namespace -f helm/examples/scheduled-job/values.yaml
+#   kubectl create job -n my-app --from=cronjob/my-job my-job-manual     # run it now
+
+image:
+  repository: ghcr.io/me/my-job
+  tag: "1.2.3"
+
+args: ["--all"]
+
+# minute hour day month weekday. https://crontab.guru explains an expression.
+schedule: "30 3 * * *"
+
+job:
+  # In a zone with summer time, a run between 02:00 and 03:00 is left out or comes twice, once a year each.
+  timeZone: Europe/Budapest
+  # A run that takes longer hangs, and is ended.
+  activeDeadlineSeconds: 7200
+  # Try a failed run once more. Only for a job that can safely run twice.
+  backoffLimit: 1
+
+persistence:
+  enabled: true
+  mountPath: /reports
+  size: 5Gi

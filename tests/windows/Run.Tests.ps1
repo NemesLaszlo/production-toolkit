@@ -23,7 +23,13 @@ BeforeAll {
         $null = $process.Handle # otherwise ExitCode stays empty
         return [pscustomobject]@{ Process = $process; Folder = $folder; Log = "$folder\logs\service.log" }
     }
-    function Get-LogText($Run) { if (Test-Path $Run.Log) { return [System.IO.File]::ReadAllText($Run.Log) } else { return '' } }
+    # run.ps1 writes at the same time, which ReadAllText does not allow.
+    function Get-LogText($Run) {
+        if (-not (Test-Path $Run.Log)) { return '' }
+        $stream = New-Object System.IO.FileStream($Run.Log, 'Open', 'Read', ([System.IO.FileShare]'ReadWrite, Delete'))
+        $reader = New-Object System.IO.StreamReader($stream)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
     function Wait-Log($Run, [string]$Text, [int]$Seconds = 20) {
         $end = [DateTime]::Now.AddSeconds($Seconds)
         while ((Get-LogText $Run) -notlike "*$Text*") {
@@ -32,7 +38,7 @@ BeforeAll {
         }
     }
     function Stop-Run($Run) {
-        [System.IO.File]::WriteAllText("$($Run.Folder)\logs\stop.request", '')
+        [System.IO.File]::WriteAllText("$($Run.Folder)\request.txt", 'stop')
         $Run.Process.WaitForExit(20000) | Should -BeTrue
     }
 }
@@ -50,7 +56,29 @@ try { while ($true) { Start-Sleep -Milliseconds 100 } } finally { [Console]::Out
         $run.Process.ExitCode | Should -Be 0
         Get-LogText $run | Should -BeLike '*cleaned up*Stopped*'
         Get-LogText $run | Should -Not -BeLike '*did not stop in time*'
-        Test-Path "$($run.Folder)\logs\stop.request" | Should -BeFalse
+    }
+
+    It 'stays stopped when the task tries again, until somebody starts it' {
+        $run = Start-Run 'again' '"I run"; Start-Sleep 1000'
+        Wait-Log $run 'I run'
+        Stop-Run $run
+        $length = (Get-LogText $run).Length
+        $second = Start-Run 'again' '"I run"; Start-Sleep 1000'
+        $second.Process.WaitForExit(20000) | Should -BeTrue
+        (Get-LogText $run).Length | Should -Be $length
+        [System.IO.File]::WriteAllText("$($run.Folder)\request.txt", 'start')
+        $third = Start-Run 'again' '"third run"; Start-Sleep 1000'
+        Wait-Log $third 'third run'
+        Stop-Run $third
+    }
+
+    It 'runs a job on time although an earlier run was stopped' {
+        $null = New-Item -ItemType Directory "$TestDrive\stopped" -Force
+        [System.IO.File]::WriteAllText("$TestDrive\stopped\request.txt", 'stop')
+        Start-Sleep 1
+        $run = Start-Run 'stopped' '"on time"' @{ Schedule = @{ Kind = 'daily'; Time = '03:00' } }
+        $run.Process.WaitForExit(20000) | Should -BeTrue
+        Get-LogText $run | Should -BeLike '*on time*'
     }
 
     It 'ends a program that does not listen, with everything it started' {
@@ -80,6 +108,10 @@ exit $(if ($n -lt 3) { 1 } else { 78 })
         $run.Process.ExitCode | Should -Be 0
         Get-LogText $run | Should -BeLike '*run 1*exit code 1*run 2*run 3*exit code 78*not started again*'
         (Get-Content "$($run.Folder)\logs\state.json" -Raw | ConvertFrom-Json).State | Should -Be 'failed'
+        # The task tries again every minute, which must not change that.
+        $again = Start-Run 'crash' '"run again"'
+        $again.Process.WaitForExit(20000) | Should -BeTrue
+        Get-LogText $run | Should -Not -BeLike '*run again*'
     }
 
     It 'takes the program with it when it is killed' {

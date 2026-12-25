@@ -1,0 +1,60 @@
+# A web application with two copies, reachable from outside through the Gateway API.
+#
+#   helm upgrade --install my-app helm/service -n my-app --create-namespace -f helm/examples/web-app/values.yaml --wait
+#
+# Change first: image, hostnames, parentRefs. All settings: ../../service/values.yaml
+
+image:
+  repository: ghcr.io/me/my-app
+  tag: "1.2.3"
+
+# Two copies: one can fail, or be updated, while the other works.
+# This needs an application that keeps nothing in memory or on its disk that the other copy would miss.
+replicas: 2
+
+containerPort: 8080
+
+# Not secret. A change restarts the pods, one after the other.
+env:
+  - name: LOG_LEVEL
+    value: "info"
+
+# Secret. Create it first, the chart never does:
+#   kubectl create secret generic my-app -n my-app --from-literal=DATABASE_PASSWORD=...
+envFromSecrets:
+  - my-app
+
+probes:
+  # May ask the database. While it says no, this pod gets no requests.
+  readinessPath: /health/ready
+  # Must not ask the database. When it does not answer, the container is restarted.
+  livenessPath: /health/live
+
+# Measure yours with "kubectl top pod", and leave some room.
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 512Mi }
+
+httpRoute:
+  enabled: true
+  # The Gateway that your cluster has. "kubectl get gateway -A" lists them.
+  parentRefs:
+    - name: public
+      namespace: gateways
+  hostnames:
+    - app.example.com
+
+# No Gateway in the cluster? Remove httpRoute and use an ingress controller:
+#ingress:
+#  enabled: true
+#  className: traefik
+#  host: app.example.com
+#  tlsSecretName: my-app-tls
+
+networkPolicy:
+  enabled: true
+  # Only the Gateway may connect to the pods. This is where the proxies of Envoy Gateway run. With another controller,
+  # look where its pods are: "kubectl get pods -A".
+  allowFrom:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }

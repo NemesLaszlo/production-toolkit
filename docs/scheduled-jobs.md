@@ -32,6 +32,8 @@ journalctl -u nightly-report
 .\windows\service.ps1 log nightly-report
 ```
 
+![A run is skipped while the last one works, stopped after JOB_TIMEOUT, and reports its success to the monitoring](diagrams/jobs.png)
+
 ## What to know
 
 - **Two runs never overlap.** A run that is due while the last one still works is skipped.
@@ -53,6 +55,9 @@ journalctl -u nightly-report
 3. Only then delete the old ones. When the backup fails, the old ones stay.
 4. End with an exit code other than 0 when something went wrong (`sh -e`), so that the failure is visible.
 
-The example copies files while the application may write to them. That is fine for documents, but **not for a database**:
+Two more go further: [`examples/files-backup`](../examples/files-backup/service.conf) writes an encrypted copy to another
+place, on Linux and Windows, and [`examples/production`](../examples/production) backs up a database.
+
+This example copies files while the application may write to them. That is fine for documents, but **not for a database**:
 use its own tool (`pg_dump`, `sqlite3 .backup`, `BACKUP DATABASE`), or stop the service during the copy. And try to restore
 a backup once, before you need it.

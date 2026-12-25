@@ -6,7 +6,8 @@ BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
     if (-not (Test-Administrator)) { throw 'These tests need administrator rights.' }
-    $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    # The scripts run in the edition of PowerShell that runs the tests. run.ps1 always runs in Windows PowerShell.
+    $exe = (Get-Process -Id $PID).Path
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
     # Below C:\Program Files only administrators can write, which the installer insists on.
     $root = Join-Path $env:ProgramFiles 'sdt tests'
@@ -21,7 +22,7 @@ BeforeAll {
         [System.IO.File]::WriteAllLines("$folder\service.conf", [string[]](@("NAME=$Name") + $Lines))
         return $folder
     }
-    # Runs one of the scripts as a user would, in Windows PowerShell, and returns its exit code and output.
+    # Runs one of the scripts as a user would, and returns its exit code and output.
     function Invoke-Script([string]$Script, [string[]]$Arguments) {
         return Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\windows\$Script.ps1") + $Arguments)
     }
@@ -41,6 +42,7 @@ BeforeAll {
             Start-Sleep -Milliseconds 500
         }
     }
+    function Test-Running([string]$Name) { $state = Get-RunState $Name; return $state -and $state.State -eq 'running' }
     function Get-Log([string]$Name) { return (Get-LogTail $Name 200) -join "`n" }
 
     # A web server that counts its visits, in few lines. HttpListener would need a reservation for the account.
@@ -57,7 +59,7 @@ try {
         Set-Content $file $visits
         $stream = $client.GetStream()
         $null = $stream.Read((New-Object byte[] 4096), 0, 4096)
-        $bytes = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Length: 6`r`nConnection: close`r`n`r`nHello!")
+        $bytes = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: text/plain`r`nContent-Length: 6`r`nConnection: close`r`n`r`nHello!")
         $stream.Write($bytes, 0, $bytes.Length)
         $client.Close()
     }
@@ -106,9 +108,64 @@ Start-Sleep 1000
             $null = Install-App 'sdt-rollback'
             (Get-Content "$folder\service.conf") -replace 'VERSION=1', 'VERSION=2' | Set-Content "$folder\service.conf"
             Install-App 'sdt-rollback' 1 | Should -BeLike '*version 2*Putting the previous version back*'
-            Wait-Until { (Get-RunState 'sdt-rollback').State -eq 'running' }
+            Wait-Until { Test-Running 'sdt-rollback' }
             (Get-InstalledPlan 'sdt-rollback').Environment | Should -Be 'VERSION=1'
         } finally { Remove-App 'sdt-rollback' }
+    }
+
+    It 'is updated by a pipeline that can only choose the version' {
+        try {
+            $folder = New-App 'sdt-deploy' 'ENV=VERSION=releases/1.0.0' '"version $env:VERSION"; if ($env:VERSION -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
+            Copy-Item "$repo\pipeline\deploy.ps1" $folder
+            $deploy = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$folder\deploy.ps1", '-Toolkit', $repo)
+            foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 2, '1.1.0')) {
+                $result = Invoke-Tool $exe ($deploy + $step[0])
+                $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
+                Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$($step[2])"
+            }
+            Wait-Until { Test-Running 'sdt-deploy' }
+            (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+
+            # Over SSH, with a key that may only run this script. The steps of docs/production/windows.md
+            Set-Service sshd -StartupType Manual
+            Start-Service sshd
+            $key = "$root\pipeline"
+            cmd.exe /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$key`""
+            $null = icacls.exe $key /inheritance:r /grant "${env:USERNAME}:F"
+            $keys = "$env:ProgramData\ssh\administrators_authorized_keys"
+            $command = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \`"$folder\deploy.ps1\`" -Toolkit \`"$repo\`""
+            [System.IO.File]::WriteAllText($keys, "restrict,command=`"$command`" $(Get-Content "$key.pub")`n")
+            $null = icacls.exe $keys /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'
+            $ssh = @('-i', $key, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', "UserKnownHostsFile=$root\known_hosts", "$env:USERNAME@127.0.0.1")
+            $result = Invoke-Tool (Get-Command ssh.exe).Source ($ssh + '1.0.0')
+            $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+            Get-Content "$folder\service.conf" | Should -Contain 'ENV=VERSION=releases/1.0.0'
+            $result = Invoke-Tool (Get-Command ssh.exe).Source ($ssh + 'whoami')
+            $result.Output | Should -BeLike "*'whoami' is not a version*"
+            $result.Code | Should -Be 2
+
+            # The connection is lost in the middle. The update goes on, and a second one has to wait.
+            $quoted = ($ssh + '1.1.0' | ForEach-Object { "`"$_`"" }) -join ' '
+            $client = Start-Process (Get-Command ssh.exe).Source -ArgumentList $quoted -PassThru -WindowStyle Hidden
+            Wait-Until { (Get-Content "$folder\service.conf") -contains 'ENV=VERSION=releases/1.1.0' } 60
+            $client.Kill()
+            $result = Invoke-Tool $exe ($deploy + '1.0.0')
+            $result.Output | Should -BeLike '*another deployment runs*'
+            $result.Code | Should -Be 2
+            Wait-Until { (Get-Content "$folder\deploy.log" -Raw) -like '*ended with exit code 0*' } 90
+            Get-Content "$folder\service.conf" | Should -Contain 'ENV=VERSION=releases/1.1.0'
+            (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+            Wait-Until { Test-Running 'sdt-deploy' }
+
+            # Nothing would be replaced, and the old version would be reported as the new one.
+            foreach ($version in 'v1.0.0', '1.0', '1.0.0-rc.1', '1.0.0@sha256:0') {
+                (Get-Content "$folder\service.conf") -replace '^ENV=VERSION=.*', "ENV=VERSION=releases/$version" | Set-Content "$folder\service.conf"
+                $result = Invoke-Tool $exe ($deploy + '1.1.0')
+                $result.Output | Should -BeLike '*has to be a version*'
+                $result.Code | Should -Be 2
+                Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$version"
+            }
+        } finally { Remove-App 'sdt-deploy' }
     }
 
     It 'leaves nothing behind when the first installation fails' {
@@ -132,6 +189,79 @@ Start-Sleep 1000
         } finally { Remove-App 'sdt-check' }
     }
 
+    It 'stays stopped until it is started again' {
+        try {
+            $null = New-App 'sdt-stop' @() 'Start-Sleep 1000'
+            $null = Install-App 'sdt-stop'
+            (Invoke-Script 'service' 'stop', 'sdt-stop').Code | Should -Be 0
+            # Longer than the interval in which the task looks after run.ps1
+            Start-Sleep 70
+            (Get-RunState 'sdt-stop').State | Should -Be 'stopped'
+            (Invoke-Script 'service' 'start', 'sdt-stop').Code | Should -Be 0
+            Wait-Until { Test-Running 'sdt-stop' }
+        } finally { Remove-App 'sdt-stop' }
+    }
+
+    It 'does not follow a link that the service put in the place of its folders' {
+        $victim = "$root\victim"
+        try {
+            $null = New-Item -ItemType Directory $victim -Force
+            Set-Content "$victim\keep.txt" 'x'
+            $before = (Get-Acl $victim).Sddl
+            $folder = New-App 'sdt-link' 'WRITABLE_PATH=./data' 'Start-Sleep 1000'
+            $null = Install-App 'sdt-link'
+            $null = Invoke-Script 'service' 'stop', 'sdt-link'
+            $logs = Get-LogFolder 'sdt-link'
+            foreach ($path in "$folder\data", $logs) {
+                Remove-Item $path -Recurse -Force
+                $null = cmd.exe /c mklink /J $path $victim
+                Install-App 'sdt-link' 2 | Should -BeLike '*is a link to another folder*'
+                if ($path -ne $logs) { cmd.exe /c rd $path; $null = New-Item -ItemType Directory $path }
+            }
+            (Invoke-Script 'uninstall' '-Name', 'sdt-link').Code | Should -Be 0
+            Test-Path (Get-InstallFolder 'sdt-link') | Should -BeFalse
+            Get-ChildItem $victim | ForEach-Object Name | Should -Be 'keep.txt'
+            (Get-Acl $victim).Sddl | Should -Be $before
+        } finally { Remove-App 'sdt-link' }
+    }
+
+    It 'runs as a user with a password, and checks the password before it stops anything' {
+        $password = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 10) # net.exe asks questions about longer ones
+        try {
+            $null = net.exe user sdt-user $password /add
+            # A script with a credential needs a PowerShell of its own.
+            function Install-WithLogin([string]$Text) {
+                $code = "`$p = ConvertTo-SecureString '$Text' -AsPlainText -Force; " +
+                    "& '$repo\windows\install.ps1' -Config '$root\sdt-user\service.conf' -Credential (New-Object pscredential 'sdt-user', `$p); exit `$LASTEXITCODE"
+                return Invoke-Tool $exe '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $code
+            }
+            $folder = New-App 'sdt-user' 'WRITABLE_PATH=./data' '"user: $env:USERNAME"; Start-Sleep 1000'
+            $null = Install-App 'sdt-user'
+            $id = (Get-RunState 'sdt-user').ProcessId
+            Add-Content "$folder\service.conf" 'ACCOUNT=sdt-user'
+            Install-App 'sdt-user' 2 | Should -BeLike '*needs its password*'
+            $result = Install-WithLogin 'wrong'
+            $result.Code | Should -Be 2 -Because $result.Output
+            $result.Output | Should -BeLike '*does not accept the password*'
+            $result = Install-WithLogin $password
+            $result.Code | Should -Be 2 -Because $result.Output
+            $result.Output | Should -BeLike "*lacks the right 'Log on as a batch job'*"
+            (Get-RunState 'sdt-user').ProcessId | Should -Be $id
+            # This group has the right on every Windows.
+            $null = net.exe localgroup ((Get-LocalGroup -SID 'S-1-5-32-559').Name) sdt-user /add
+            $result = Install-WithLogin $password
+            $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+            Get-Log 'sdt-user' | Should -BeLike '*user: sdt-user*'
+            # LOCAL SERVICE, the account before, has lost its rights.
+            foreach ($path in (Get-InstallFolder 'sdt-user'), "$folder\data") {
+                (Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Should -Not -Contain 'S-1-5-19'
+            }
+        } finally {
+            Remove-App 'sdt-user'
+            $null = net.exe user sdt-user /delete
+        }
+    }
+
     It 'comes back when run.ps1 itself is killed' {
         try {
             $null = New-App 'sdt-kill' @() 'Start-Sleep 1000'
@@ -141,7 +271,7 @@ Start-Sleep 1000
             Stop-Process -Id $runner -Force
             Start-Sleep 2
             Get-Process -Id $id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-            Wait-Until { (Get-RunState 'sdt-kill').ProcessId -ne $id } 100
+            Wait-Until { (Test-Running 'sdt-kill') -and (Get-RunState 'sdt-kill').ProcessId -ne $id } 100
         } finally { Remove-App 'sdt-kill' }
     }
 }
@@ -156,6 +286,34 @@ Describe 'A scheduled job' -Tag Job {
             Wait-Until { Test-Path "$folder\data\runs" }
             Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
         } finally { Remove-App 'sdt-job' }
+    }
+
+    It 'backs up files in the example, and gets them back' {
+        try {
+            $restic = "$env:ProgramFiles\restic"
+            $null = New-Item -ItemType Directory $restic, "$root\repo" -Force
+            curl.exe --fail --silent --show-error --location --retry 3 --output "$restic\restic.zip" https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_windows_amd64.zip
+            Expand-Archive "$restic\restic.zip" $restic -Force
+            Move-Item "$restic\restic_*.exe" "$restic\restic.exe" -Force
+            [Environment]::SetEnvironmentVariable('Path', "$restic;" + [Environment]::GetEnvironmentVariable('Path', 'Machine'), 'Machine')
+            Copy-Item "$repo\examples\files-backup", "$repo\examples\program" $root -Recurse -Force
+            $null = New-Item -ItemType Directory "$root\program\data" -Force
+            Set-Content "$root\program\data\visits.txt" '42'
+            Set-Content "$root\files-backup\restic.env" 'RESTIC_PASSWORD=test', "RESTIC_REPOSITORY=$root\repo"
+            $result = Invoke-Script 'install' '-Config', "$root\files-backup\service.conf"
+            $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+            $result.Output | Should -BeLike '*can read *restic.env*'
+            # The command that the note prints
+            $null = icacls.exe "$root\files-backup\restic.env" /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F'
+            (Invoke-Script 'install' '-Config', "$root\files-backup\service.conf", '-Check').Output | Should -Not -BeLike '*NOTE*'
+            $null = Invoke-Script 'service' 'start', 'example-files-backup'
+            Wait-Until { (Get-Log 'example-files-backup') -like '*Ended with exit code*' } 90
+            Get-Log 'example-files-backup' | Should -BeLike '*no errors were found*Ended with exit code 0*'
+            $variables = @{ RESTIC_PASSWORD = 'test'; RESTIC_REPOSITORY = "$root\repo" }
+            $result = Invoke-Tool "$restic\restic.exe" @('restore', 'latest', '--target', "$root\restored") $variables
+            $result.Code | Should -Be 0 -Because $result.Error
+            Get-ChildItem "$root\restored" -Recurse -Filter visits.txt | Get-Content | Should -Be '42'
+        } finally { $null = Invoke-Script 'uninstall' '-Name', 'example-files-backup' }
     }
 
     It 'has the triggers of its schedule' {
@@ -237,6 +395,7 @@ class App : ServiceBase {
 
 Describe 'Docker as a scheduled task' -Tag Docker {
     BeforeAll {
+        if (Get-Service docker -ErrorAction SilentlyContinue) { Start-Service docker } # not always running on a new build machine
         $build = [Environment]::OSVersion.Version.Build
         $image = "mcr.microsoft.com/windows/nanoserver:$(if ($build -ge 26100) { 'ltsc2025' } else { 'ltsc2022' })"
         $null = docker pull --quiet $image
@@ -280,6 +439,14 @@ Describe 'Docker as a scheduled task' -Tag Docker {
             Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c `"echo text `${TEXT} & ping -t 127.0.0.1 >nul`""
             Install-App 'sdt-compose' | Should -BeLike '*sdt-compose is running*'
             Get-Log 'sdt-compose' | Should -BeLike '*text from the file*'
+            # An update that fails brings the old file back, although the one on the disk still holds the mistake.
+            Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c exit 3"
+            Install-App 'sdt-compose' 1 | Should -BeLike '*Putting the previous version back*'
+            Wait-Until { Test-Running 'sdt-compose' }
+            Wait-Until { docker ps -q --filter label=com.docker.compose.project=sdt-compose } 60
+            Get-Content "$(Get-InstallFolder 'sdt-compose')\compose.yaml" -Raw | Should -BeLike '*ping -t*'
+            # The files of the application are gone, also the one with the settings. The containers still have to stop.
+            Remove-Item "$folder\compose.yaml", "$folder\project.env"
             (Invoke-Script 'uninstall' '-Name', 'sdt-compose').Code | Should -Be 0
             docker ps -aq --filter label=com.docker.compose.project=sdt-compose | Should -BeNullOrEmpty
         } finally { Remove-App 'sdt-compose' }

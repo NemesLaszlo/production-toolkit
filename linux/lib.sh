@@ -4,6 +4,11 @@
 
 readonly MARKER="# Managed by service-deployment-toolkit"
 readonly LABEL="service-deployment-toolkit.service"
+# The description of a system account that install.sh created
+# shellcheck disable=SC2034 # install.sh and uninstall.sh use it
+readonly ACCOUNT_COMMENT="service-deployment-toolkit"
+# The Compose files of installed projects. A service runs with what was installed, and not with a file that somebody edits.
+readonly COMPOSE_DIR=/etc/service-deployment-toolkit
 
 readonly SINGLE_KEYS=" NAME DESCRIPTION TYPE COMMAND ACCOUNT NATIVE_SERVICE ALLOW_LOW_PORTS IMAGE COMPOSE_FILE\
  ENV_FILE SCHEDULE JOB_TIMEOUT STOP_TIMEOUT RESTART_DELAY NO_RESTART_EXIT_CODE HEALTH_URL HEALTH_TIMEOUT HARDENING "
@@ -139,6 +144,8 @@ validate_config() {
         *) fail "TYPE must be program, docker or compose, not '$TYPE'." ;;
     esac
 
+    # systemd would join the next line to this one.
+    [[ "${CONF[DESCRIPTION]:-}" != *\\ ]] || fail "DESCRIPTION must not end with a backslash."
     : "${CONF[DESCRIPTION]:=$NAME}" "${CONF[NATIVE_SERVICE]:=no}" "${CONF[ALLOW_LOW_PORTS]:=no}" "${CONF[HARDENING]:=yes}"
     : "${CONF[STOP_TIMEOUT]:=30}" "${CONF[RESTART_DELAY]:=5}" "${CONF[NO_RESTART_EXIT_CODE]:=78}"
     : "${CONF[HEALTH_TIMEOUT]:=60}" "${CONF[JOB_TIMEOUT]:=0}" "${CONF[COMPOSE_FILE]:=compose.yaml}"
@@ -219,9 +226,12 @@ validate_docker() {
         [[ "$entry" == -* ]] || fail "DOCKER_OPTION '$entry' must start with a hyphen." \
             "Write the option and its value in one line: DOCKER_OPTION=--memory=512m"
         case "$entry" in
-            --name | --name=* | --rm | --rm=* | --restart | --restart=* | -d | --detach | --detach=* | "--label=$LABEL"*)
+            --name | --name=* | --rm | --rm=* | --restart | --restart=* | --detach | --detach=* | "--label=$LABEL"* | --label-file*)
                 fail "DOCKER_OPTION $entry is not possible, because the toolkit manages it." ;;
         esac
+        # Short options can be joined: -itd is -i, -t and -d.
+        [[ ! "$entry" =~ ^-[itPq]*[dl] ]] || fail "DOCKER_OPTION $entry is not possible, because the toolkit manages it." \
+            "For a label of your own, write DOCKER_OPTION=--label=name=value"
     done
     VOLUMES=()
     for entry in "${LIST_VOLUME[@]}"; do
@@ -310,9 +320,10 @@ build_docker_args() {
     DOCKER_ARGS+=("${LIST_DOCKER_OPTION[@]}" "${CONF[IMAGE]}" "${LIST_ARGUMENT[@]}")
 }
 
-# Sets COMPOSE, the start of every docker compose command.
+# build_compose_command <file>: sets COMPOSE, the start of every docker compose command. Paths in the file are relative to
+# the folder of the original, wherever the copy is.
 build_compose_command() {
-    COMPOSE=("$DOCKER_BIN" compose --project-name "$NAME" --file "$COMPOSE_FILE")
+    COMPOSE=("$DOCKER_BIN" compose --project-name "$NAME" --project-directory "$(dirname "$COMPOSE_FILE")" --file "$1")
     [ -z "$ENV_FILE" ] || COMPOSE+=(--env-file "$ENV_FILE")
 }
 
@@ -320,7 +331,11 @@ render_hardening() {
     [ "${CONF[HARDENING]}" == yes ] || return 0
     printf '%s\n' NoNewPrivileges=yes PrivateTmp=yes PrivateDevices=yes ProtectSystem=strict ProtectHome=read-only \
         ProtectControlGroups=yes ProtectKernelModules=yes ProtectKernelTunables=yes LockPersonality=yes \
-        RestrictNamespaces=yes RestrictSUIDSGID=yes "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
+        RestrictNamespaces=yes RestrictSUIDSGID=yes "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
+        ProtectClock=yes ProtectHostname=yes ProtectKernelLogs=yes ProtectProc=invisible RestrictRealtime=yes \
+        SystemCallArchitectures=native SystemCallFilter=@system-service SystemCallErrorNumber=EPERM
+    # Removes the shared memory of the account at every stop. In an account that others use too, theirs would be gone.
+    [ -n "${CONF[ACCOUNT]:-}" ] || echo RemoveIPC=yes
     if [ "$ACCOUNT" == root ]; then
         return 0
     elif [ "${CONF[ALLOW_LOW_PORTS]}" == yes ]; then
@@ -368,7 +383,7 @@ render_docker() {
 }
 
 render_compose() {
-    build_compose_command
+    build_compose_command "$COMPOSE_DIR/$NAME.yaml"
     echo "WorkingDirectory=$CONFIG_DIR"
     echo "ExecStart=$(exec_line "${COMPOSE[@]}" up --remove-orphans --timeout "${CONF[STOP_TIMEOUT]}")"
     echo "ExecStop=-$(exec_line "${COMPOSE[@]}" down --timeout "${CONF[STOP_TIMEOUT]}")"

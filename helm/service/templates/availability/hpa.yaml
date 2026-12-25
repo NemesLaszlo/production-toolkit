@@ -1,0 +1,25 @@
+{{- if .Values.autoscaling.enabled }}
+# HorizontalPodAutoscaler: changes the number of pods with the load, between minReplicas and maxReplicas.
+# Needs the metrics server. Without it, "kubectl get hpa" shows <unknown> and nothing changes.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "service.fullname" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "service.fullname" . }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          # Percent of resources.requests.cpu, as an average over all pods. A wrong request gives a wrong number of pods.
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

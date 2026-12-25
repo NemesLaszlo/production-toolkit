@@ -3,7 +3,9 @@ name: service
 description: Runs one application from one container image on Kubernetes, as a permanent service or on a schedule, with safe defaults.
 type: application
 version: 1.0.0
-kubeVersion: ">=1.30.0-0"
+# Since 1.34, the wait before the stop (preStopSeconds) is a stable part of Kubernetes. "-0" admits the versions of the
+# clouds, such as v1.34.2-gke.100.
+kubeVersion: ">=1.34.0-0"
 home: https://github.com/NemesLaszlo/service-deployment-toolkit
 sources:
   - https://github.com/NemesLaszlo/service-deployment-toolkit

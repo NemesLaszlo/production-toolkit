@@ -24,6 +24,15 @@ Describe 'service.conf' {
         (Get-ProgramPlan 'NATIVE_SERVICE=yes').Account | Should -Be 'NT SERVICE\app'
     }
 
+    It 'does not print what is in a Compose file' {
+        $null = New-Item -ItemType Directory "$work\print" -Force
+        Set-Content "$work\print\compose.yaml" 'services: {} # secret-in-compose'
+        Set-Content "$work\print\service.conf" 'NAME=app', 'TYPE=compose'
+        $output = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\..\..\windows\install.ps1" -Config "$work\print\service.conf" -Print
+        "$output" | Should -BeLike '*not shown*'
+        "$output" | Should -Not -BeLike '*secret-in-compose*'
+    }
+
     It 'prefers WINDOWS_ keys and ignores LINUX_ keys' {
         $plan = Get-Plan 'NAME=app', 'TYPE=program', 'WINDOWS_COMMAND=./app.exe', 'COMMAND=python3', 'LINUX_ARGUMENT=linux', 'WINDOWS_ARGUMENT=windows', 'ARGUMENT=both'
         $plan.Program | Should -Be "$work\app.exe"
@@ -73,7 +82,10 @@ Describe 'service.conf' {
     }
 
     It 'reads every example' {
-        foreach ($folder in Get-ChildItem "$repo\examples" -Directory) {
+        Copy-Item "$repo\examples" "$work\examples" -Recurse
+        foreach ($folder in Get-ChildItem "$work\examples" -Directory) {
+            # The files with secrets are not in Git, only an example for each of them
+            Get-ChildItem $folder.FullName -Recurse -Filter *.env.example | ForEach-Object { Copy-Item $_.FullName ($_.FullName -replace '\.example$') }
             # Python is not on every computer
             if ($folder.Name -eq 'program' -and -not (Find-Program 'python.exe')) { continue }
             (New-ServicePlan (Read-ServiceConfig "$($folder.FullName)\service.conf")).Name | Should -BeLike 'example-*'
@@ -83,8 +95,8 @@ Describe 'service.conf' {
 
 Describe 'Docker' {
     It 'builds the arguments' {
-        $plan = Get-DockerPlan 'PORT=127.0.0.1:8080:80', 'VOLUME=data:/data', 'VOLUME=./app.exe:/app:ro', 'DOCKER_OPTION=--memory=1g', 'ARGUMENT=serve'
-        $plan.Arguments -join ' ' | Should -BeLike "run --name app --label *=app --stop-timeout 30 --log-driver local --security-opt no-new-privileges --publish 127.0.0.1:8080:80 --volume data:/data --volume $work\app.exe:/app:ro --memory=1g nginx:1 serve"
+        $plan = Get-DockerPlan 'PORT=127.0.0.1:8080:80', 'VOLUME=data:/data', 'VOLUME=./app.exe:/app:ro', 'DOCKER_OPTION=--memory=1g', 'DOCKER_OPTION=-eMODE=d', 'ARGUMENT=serve'
+        $plan.Arguments -join ' ' | Should -BeLike "run --name app --label *=app --stop-timeout 30 --log-driver local --security-opt no-new-privileges --publish 127.0.0.1:8080:80 --volume data:/data --volume $work\app.exe:/app:ro --memory=1g -eMODE=d nginx:1 serve"
         $plan.Account | Should -Be 'SYSTEM'
     }
 
@@ -97,6 +109,11 @@ Describe 'Docker' {
         @{ Line = 'VOLUME=site/html:/html'; Message = '*A path starts with*' }
         @{ Line = 'PORT=80'; Message = "PORT '80'*" }
         @{ Line = 'DOCKER_OPTION=--restart=always'; Message = '*the toolkit manages it*' }
+        @{ Line = 'DOCKER_OPTION=-itd'; Message = '*the toolkit manages it*' }
+        @{ Line = 'DOCKER_OPTION=-lservice-deployment-toolkit.service=other'; Message = '*the toolkit manages it*' }
+        @{ Line = 'DOCKER_OPTION=--label-file=x'; Message = '*the toolkit manages it*' }
+        @{ Line = 'ACCOUNT=SYSTEM'; Message = 'ACCOUNT cannot be used with TYPE=docker*' }
+        @{ Line = 'DESCRIPTION=C:\data\'; Message = '*must not end with a backslash*' }
         @{ Line = 'DOCKER_OPTION=memory=1g'; Message = '*must start with a hyphen*' }
     ) {
         { Get-DockerPlan $Line } | Should -Throw $Message

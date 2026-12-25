@@ -10,6 +10,8 @@ updates.
 
 ![What the installer does](diagrams/install.png)
 
+![The old version serves its users until the checks and the download are done, then there is a short interruption](diagrams/update.png)
+
 The order is the point. The new image is downloaded, the Compose file checked and the rights examined **while the old
 version still serves its users**. The service is down only from the stop of the old version to the start of the new one.
 
@@ -20,6 +22,10 @@ The new version counts as working when
 - without either: it ran for five seconds without a crash. That only finds the worst mistakes, so set a `HEALTH_URL`.
 
 Otherwise the previous version is put back and started, and the exit code is 1.
+
+From a pipeline, [`pipeline/deploy.sh`](../pipeline/deploy.sh) and [`deploy.ps1`](../pipeline/deploy.ps1) do both steps, and
+accept nothing but a version. The [Linux](production/linux.md#10-update-from-a-pipeline) and
+[Windows](production/windows.md#10-update-from-a-pipeline) guides show how to connect them.
 
 ## What a rollback cannot do
 
@@ -35,11 +41,13 @@ To go back later, write the old version into `service.conf` and install.
 
 ## Versions
 
+![service.conf names one of several folders below releases, and the data has a folder of its own](diagrams/releases.png)
+
 **Always name a version, never `latest`.** With `IMAGE=my-app:latest`, nobody can say which version runs, two servers
 with the same settings run different ones, and going back is impossible: the old settings also say `latest`. The toolkit
 also downloads an image only when it is not on the computer yet, so a tag that was moved is not noticed.
 
-To rule out that a tag is moved, name the digest: `IMAGE=nginx:1.30-alpine@sha256:...`
+To rule out that a tag is moved, name the digest: `IMAGE=nginxinc/nginx-unprivileged:1.31-alpine@sha256:...`
 
 **For a program, give each version a folder of its own.** The rollback brings back the settings, not files that were
 overwritten:
@@ -90,7 +98,15 @@ Neither the installer nor the uninstaller deletes data. They do not back it up e
 - each `WRITABLE_PATH`, and `/var/lib/<name>`
 - the Docker volumes
 
-[`examples/job`](../examples/job/service.conf) is a nightly backup of a volume. Store a copy on another computer.
+![A job writes a dump and checks it, a second job copies it, encrypted, to another place](diagrams/backup.png)
+
+| Example | |
+|---|---|
+| [`examples/files-backup`](../examples/files-backup/service.conf) | Files, encrypted, to another place. Linux and Windows |
+| [`examples/production`](../examples/production) | A PostgreSQL database, and the copy in another place |
+| [`examples/job`](../examples/job/service.conf) | The smallest one: a Docker volume, to a folder on the same computer |
+
+A backup counts when somebody has restored it. The [production guides](production/README.md) have the commands.
 
 ## Monitoring
 

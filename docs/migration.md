@@ -8,6 +8,8 @@ This toolkit replaces three repositories from 2022:
 | Systemd-service-automation | `TYPE=docker` on Linux |
 | Task-Scheduler-automation | `TYPE=docker` on Windows |
 
+![Each of the three old repositories, and the type in service.conf that replaces it](diagrams/migration.png)
+
 ## Steps
 
 1. Write a `service.conf`. The values are at the top of the old script and in its `docker run` line:

@@ -1,0 +1,36 @@
+# Gateway: the entrance to the cluster. The controller creates a load balancer with an address for it.
+# One Gateway serves many applications. Each adds an HTTPRoute, which the chart does, and never sees the certificate.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: gateways
+  annotations:
+    # cert-manager creates and renews the certificate of every HTTPS listener below. Start with letsencrypt-staging, and
+    # change this to letsencrypt-production when everything works: issuer.yaml says why.
+    # With a certificate from your company: remove this line and create the Secret app-example-com-tls yourself.
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+spec:
+  gatewayClassName: envoy
+  listeners:
+    # Port 80 only sends browsers on to HTTPS (redirect.yaml) and answers the checks of Let's Encrypt.
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces: { from: Same }
+    # One listener for each name. For another name, copy it, and change "name", "hostname" and the name of the Secret.
+    - name: app
+      protocol: HTTPS
+      port: 443
+      hostname: app.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: app-example-com-tls
+      allowedRoutes:
+        # Only namespaces with this label. Otherwise anybody in the cluster could take over a part of your site.
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: { gateway-access: "true" }

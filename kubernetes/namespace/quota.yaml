@@ -1,0 +1,21 @@
+# ResourceQuota: the most that this namespace may use, all pods together. A mistake, such as 100 replicas, then does not
+# take the nodes away from others.
+# When something is over the limit, no pod appears. "kubectl get events" and "kubectl describe replicaset" say why.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: limits
+  namespace: my-app
+spec:
+  hard:
+    # Leave room for an update: old and new pods run next to each other for a short time.
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.memory: 8Gi
+    pods: "20"
+    # Disks cost money, also when nobody uses them.
+    persistentvolumeclaims: "3"
+    requests.storage: 50Gi
+    # Nobody opens the application to the network past the Gateway. A NodePort is open on every node.
+    services.loadbalancers: "0"
+    services.nodeports: "0"

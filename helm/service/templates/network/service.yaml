@@ -1,0 +1,27 @@
+{{- if and .Values.service.enabled (not .Values.schedule) }}
+# Service: one fixed name and address inside the cluster for all pods of the application.
+# Pods come and go with new addresses. Others connect to http://<name>.<namespace>, and only ready pods get requests.
+# Not created for a job, or with service.enabled: false.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "service.fullname" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  # ClusterIP: only inside the cluster. LoadBalancer: asks the cloud for an address of its own.
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      # The port of the container by its name, so that containerPort can change without a change here.
+      targetPort: http
+      protocol: TCP
+  # The pods that get the requests: the same labels as in the Deployment.
+  selector:
+    {{- include "service.selectorLabels" . | nindent 4 }}
+{{- end }}

@@ -1,7 +1,10 @@
 # Linux
 
-Works on every distribution with systemd. Tested on Ubuntu 24.04, Debian 13 and Rocky Linux 9, which stands for the RHEL
-family. `HEALTH_URL` needs `curl`.
+Works on every distribution with systemd. Tested on Ubuntu 26.04 and 24.04, Debian 13, and Rocky Linux 10 and 9, which stand
+for the RHEL family. `HEALTH_URL` needs `curl`.
+
+This page describes the installer. For a whole server, from the firewall to the backup, follow
+[Production on a Linux server](production/linux.md).
 
 ## Install a service
 
@@ -40,6 +43,8 @@ of its own, which the installer does not overwrite.
 
 ## What the installer sets up
 
+![The installer writes a systemd unit. systemd runs the program in an account of its own, which can write only to its data](diagrams/linux.png)
+
 For a program:
 
 - a unit in `/etc/systemd/system/my-app.service`,
@@ -48,7 +53,10 @@ For a program:
 - every `WRITABLE_PATH`, which then belongs to the account.
 
 For Docker, the unit runs `docker run` in the foreground, so that systemd knows when the container ends and the output
-lands in the journal. See [Docker](docker.md).
+lands in the journal. See [Docker](docker.md). A Compose file is copied to `/etc/service-deployment-toolkit/my-app.yaml`, and the
+service runs with this copy.
+
+What the sandbox around a program does, and how to loosen one part of it: [Hardening](hardening.md#programs-on-linux).
 
 The service starts with the system. It is started again whenever it ends, after `RESTART_DELAY`, for as long as it takes:
 the usual limit of systemd, which gives up after five quick failures, is off. The exception is exit code 78 (see
