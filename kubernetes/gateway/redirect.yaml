@@ -1,0 +1,17 @@
+# HTTPRoute for port 80: sends every request to the same address with https.
+# The checks of Let's Encrypt still arrive: cert-manager adds a route for their exact path, and the more exact one wins.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: redirect-to-https
+  namespace: gateways
+spec:
+  parentRefs:
+    - name: public
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

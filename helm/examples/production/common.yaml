@@ -1,0 +1,42 @@
+# What staging and production share. Production only proves something if staging is nearly the same, so everything that
+# can be the same belongs here.
+#
+#   helm upgrade --install my-app helm/service -n my-app -f common.yaml -f production.yaml --set image.tag=1.2.3
+#
+# A later file wins over an earlier one. The walkthrough: docs/production/kubernetes.md
+
+image:
+  repository: registry.example.com/my-app
+  # The pipeline sets the version, with --set image.tag=... The chart refuses to install without one.
+  tag: ""
+
+containerPort: 8080
+
+# From kubernetes/secrets, or "kubectl create secret".
+envFromSecrets:
+  - my-app
+
+probes:
+  readinessPath: /health/ready
+  livenessPath: /health/live
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 512Mi }
+
+httpRoute:
+  enabled: true
+  # The Gateway from kubernetes/gateway
+  parentRefs:
+    - name: public
+      namespace: gateways
+
+networkPolicy:
+  enabled: true
+  # Only the proxies of the Gateway may connect. Envoy Gateway runs them in this namespace. With another controller,
+  # look where its pods are. A load balancer of the cloud that connects directly needs an ipBlock with its addresses.
+  allowFrom:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+  # The namespace is closed. staging.yaml and production.yaml open the way to their database.
+  restrictEgress: true

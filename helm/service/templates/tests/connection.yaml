@@ -1,4 +1,6 @@
 {{- if and .Values.service.enabled (not .Values.schedule) }}
+# The pod of "helm test": calls the Service from inside the cluster, the way another application would.
+# It only exists during the test, and is not part of the installation.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -7,11 +9,13 @@ metadata:
     app.kubernetes.io/name: {{ include "service.fullname" . }}-test
     app.kubernetes.io/instance: {{ .Release.Name }}
   annotations:
+    # Helm starts it only for "helm test". A failed one stays, so that its log can be read.
     helm.sh/hook: test
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
+  # The same strict settings as the application, so that it also starts where they are enforced.
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -20,6 +24,7 @@ spec:
   containers:
     - name: test
       image: {{ .Values.test.image | quote }}
+      # With a readinessPath: is the answer a success? Otherwise: is the port open?
       command: [sh, -c]
       args:
         - |

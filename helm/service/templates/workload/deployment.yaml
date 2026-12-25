@@ -1,0 +1,37 @@
+{{- include "service.validate" . }}
+{{- if not .Values.schedule }}
+# Deployment: keeps the application running, as many copies ("pods") as "replicas" says.
+# A pod that crashes, or whose node fails, is replaced. A changed image or setting replaces all of them.
+# Not created when "schedule" is set: see cronjob.yaml. What is inside the pod: _pod.tpl.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "service.fullname" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  # Left out with autoscaling. Otherwise every "helm upgrade" would undo what the autoscaler decided.
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  {{- if include "service.singleWriter" . }}
+  # The volume belongs to one node at a time. The new pod may not get it while the old one holds it, so a rolling
+  # update could wait forever. Recreate stops the old pod first, which means a short gap at every update.
+  strategy:
+    type: Recreate
+  {{- else }}
+  # One new pod is started, and an old one goes only when the new one is ready. When the new version never gets
+  # ready, the update stops here and the old pods keep working.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- end }}
+  # Which pods belong to this Deployment. Kubernetes does not allow a change of these labels later.
+  selector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "service.podTemplate" . | nindent 4 }}
+{{- end }}

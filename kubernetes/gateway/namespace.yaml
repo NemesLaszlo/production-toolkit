@@ -1,0 +1,5 @@
+# The namespace of the Gateway and its certificates. It belongs to the team that runs the cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gateways

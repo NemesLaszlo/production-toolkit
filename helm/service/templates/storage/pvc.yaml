@@ -1,4 +1,6 @@
 {{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+# PersistentVolumeClaim: asks the cluster for a disk that survives restarts, updates and moves to another node.
+# Not created when persistence.existingClaim names one that is there already.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -7,14 +9,18 @@ metadata:
     {{- include "service.labels" . | nindent 4 }}
   {{- if .Values.persistence.keepOnUninstall }}
   annotations:
+    # "helm uninstall" leaves this object, and so the data. Deleting the namespace still deletes both.
     helm.sh/resource-policy: keep
   {{- end }}
 spec:
+  # ReadWriteOnce: one node at a time. ReadWriteMany: many nodes, needs shared storage such as NFS.
   accessModes: [{{ .Values.persistence.accessMode }}]
   {{- with .Values.persistence.storageClass }}
+  # The kind of disk. Its reclaim policy decides what happens to the data when the claim is deleted.
   storageClassName: {{ . }}
   {{- end }}
   resources:
     requests:
+      # Can grow later if the storage class allows it. It can never shrink.
       storage: {{ .Values.persistence.size }}
 {{- end }}

@@ -1,0 +1,20 @@
+# Only what is different in staging. Together with common.yaml.
+
+env:
+  - name: ENVIRONMENT
+    value: staging
+
+# Also two, although one would do: mistakes that need two copies, such as a session in memory, show up here first.
+replicas: 2
+
+httpRoute:
+  hostnames:
+    - staging.example.com
+
+networkPolicy:
+  egress:
+    # The database of staging, and not that of production.
+    - to:
+        - ipBlock: { cidr: 10.10.0.5/32 }
+      ports:
+        - { protocol: TCP, port: 5432 }

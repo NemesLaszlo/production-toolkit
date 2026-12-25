@@ -1,4 +1,6 @@
 {{- if .Values.schedule }}
+# CronJob: starts a pod at set times, waits for its end and keeps the last few for their logs.
+# Created instead of the Deployment when "schedule" is set. The pod is the same: _pod.tpl.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -7,15 +9,22 @@ metadata:
     {{- include "service.labels" . | nindent 4 }}
 spec:
   schedule: {{ .Values.schedule | quote }}
+  # Written out on purpose. Without it, the time zone of the control plane counts, which nobody knows by heart.
   timeZone: {{ .Values.job.timeZone | quote }}
+  # What happens when a run is due while the last one still works. Forbid skips it.
   concurrencyPolicy: {{ .Values.job.concurrencyPolicy }}
+  # How late a run may start. Without a limit, Kubernetes gives up on the CronJob after 100 missed runs.
   startingDeadlineSeconds: {{ .Values.job.startingDeadlineSeconds }}
+  # Finished pods stay this long, so that "kubectl logs" still works.
   successfulJobsHistoryLimit: {{ .Values.job.successfulJobsHistoryLimit }}
   failedJobsHistoryLimit: {{ .Values.job.failedJobsHistoryLimit }}
+  # True pauses the schedule and keeps everything else.
   suspend: {{ .Values.job.suspend }}
   jobTemplate:
     spec:
+      # Ends a run that hangs. With Forbid, it would block all later ones.
       activeDeadlineSeconds: {{ .Values.job.activeDeadlineSeconds }}
+      # How often a failed run is repeated. 0 is safe for a job that must not run twice.
       backoffLimit: {{ .Values.job.backoffLimit }}
       template:
         {{- include "service.podTemplate" . | nindent 8 }}

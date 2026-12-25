@@ -1,0 +1,70 @@
+# The account of the pipeline: may install and update the chart in this namespace, and nothing anywhere else.
+#
+# Know what this includes. Helm keeps its releases in Secrets, so the account can read every Secret of the namespace.
+# And whoever can start pods can use everything in it. Protect the pipeline like the application itself.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deployer
+  namespace: my-app
+# No pod needs it. A pipeline gets a token with a short life: kubectl create token deployer -n my-app --duration=1h
+automountServiceAccountToken: false
+---
+# Role: exactly the kinds of objects that the chart creates.
+# Left out on purpose: roles, the quota and "kubectl exec".
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deployer
+  namespace: my-app
+rules:
+  - apiGroups: [""]
+    # secrets: the releases of Helm. pods: "helm test".
+    resources: [configmaps, secrets, services, serviceaccounts, persistentvolumeclaims, pods]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    # This includes the policy that closes the namespace. Kubernetes cannot exclude a single object here.
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # To see why an update does not get ready. "helm --wait" looks at the ReplicaSets.
+  - apiGroups: [""]
+    resources: [pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+---
+# RoleBinding: gives the role to the account.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployer
+  namespace: my-app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployer
+subjects:
+  - kind: ServiceAccount
+    name: deployer
+    namespace: my-app
+  # Better, where your cloud can do it: the pipeline signs in with an identity of its own (OIDC), and no token is stored
+  # anywhere. The name depends on how the cluster maps identities.
+  #- apiGroup: rbac.authorization.k8s.io
+  #  kind: Group
+  #  name: my-app-deployers

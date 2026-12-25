@@ -1,4 +1,7 @@
 {{- if .Values.ingress.enabled }}
+# Ingress: sends requests from outside to the Service, for clusters without the Gateway API (httproute.yaml).
+# Needs an ingress controller, such as Traefik or HAProxy. Without one, this object exists and does nothing.
+# Upload limits and timeouts are annotations, and each controller has its own.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -11,9 +14,11 @@ metadata:
   {{- end }}
 spec:
   {{- with .Values.ingress.className }}
+  # Which controller is responsible, when there is more than one.
   ingressClassName: {{ . }}
   {{- end }}
   {{- with .Values.ingress.tlsSecretName }}
+  # HTTPS. The Secret holds the certificate: created by hand, or by cert-manager, which looks at the annotations.
   tls:
     - hosts: [{{ $.Values.ingress.host | quote }}]
       secretName: {{ . }}

@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Checks the Helm chart without a cluster: lint, the rendered objects, the refusals, and the Kubernetes schemas.
+# Checks the Helm chart, its examples and the files in kubernetes/ without a cluster: lint, the rendered objects, the
+# refusals, the Kubernetes schemas and the alerts.
 # Usage:  bash tests/helm.sh
-# Needs helm (3 or 4) and Docker. KUBE_VERSIONS="1.30.0 1.35.0" chooses the Kubernetes versions to validate against.
+# Needs helm (3 or 4) and Docker. KUBE_VERSIONS="1.34.0 1.38.0" chooses the Kubernetes versions to validate against.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1 # Git Bash on Windows: leave arguments such as /tmp alone
 
 chart=helm/service
-fixtures=(minimal full persistence job worker)
-read -ra kube_versions <<< "${KUBE_VERSIONS:-1.30.0 1.35.0}"
+# The oldest version that Chart.yaml allows, and the newest.
+read -ra kube_versions <<< "${KUBE_VERSIONS:-1.34.0 1.38.0}"
 kubeconform=ghcr.io/yannh/kubeconform:v0.8.0
-# Gateway API is not part of Kubernetes, so its schema comes from a catalogue, at a fixed commit.
+prometheus=prom/prometheus:v3.17.0
+# Gateway API, cert-manager and others are not part of Kubernetes. Their schemas come from a catalogue, at a fixed commit.
 crd_schemas='https://raw.githubusercontent.com/datreeio/CRDs-catalog/949aa8790a8382b195262b7b0655f7c91989fb62/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 work=$(mktemp -d)
@@ -21,7 +23,7 @@ failed=0
 ok() { passed=$((passed + 1)); echo "ok    $1"; }
 not_ok() { failed=$((failed + 1)); echo "FAIL  $1${2:+: $2}"; }
 
-render() { helm template demo "$chart" --kube-version 1.35.0 "$@"; }
+render() { helm template demo "$chart" --kube-version 1.38.0 "$@"; }
 
 # expect <description> <file> <extended regular expression>...    every expression is in the file
 expect() {
@@ -58,21 +60,67 @@ refuse() {
     fi
 }
 
-for fixture in "${fixtures[@]}"; do
-    if output=$(helm lint "$chart" --strict -f "tests/helm/$fixture.yaml" 2>&1); then ok "lint $fixture"; else not_ok "lint $fixture" "$output"; fi
-    if ! render -f "tests/helm/$fixture.yaml" > "$work/$fixture.yaml" 2> "$work/error"; then
-        not_ok "render $fixture" "$(cat "$work/error")"
+# lint_and_render <name> <helm argument>...    writes $work/<name>.yaml
+rendered=()
+lint_and_render() {
+    local name=$1 output
+    shift
+    if output=$(helm lint "$chart" --strict "$@" 2>&1); then ok "lint $name"; else not_ok "lint $name" "$output"; fi
+    if render "$@" > "$work/$name.yaml" 2> "$work/error"; then
+        rendered+=("$work/$name.yaml")
+    else
+        not_ok "render $name" "$(cat "$work/error")"
     fi
+}
+
+for fixture in minimal full persistence job worker; do
+    lint_and_render "$fixture" -f "tests/helm/$fixture.yaml"
+done
+for file in helm/examples/*/values.yaml; do
+    lint_and_render "example-$(basename "$(dirname "$file")")" -f "$file"
+done
+for environment in staging production; do
+    lint_and_render "example-$environment" -f helm/examples/production/common.yaml \
+        -f "helm/examples/production/$environment.yaml" --set image.tag=1.2.3
 done
 
+# The files in kubernetes/ go to kubeconform as they are. A kustomization.yaml is for kubectl only and has no schema.
+for file in kubernetes/*/*.yaml; do
+    [ "$(basename "$file")" != kustomization.yaml ] || continue
+    { echo '---'; cat "$file"; echo; } >> "$work/kubernetes.yaml"
+done
+rendered+=("$work/kubernetes.yaml")
+
 # The network is slow, not the check: one container for each Kubernetes version, at the same time as the rest.
+# GitHub refuses some of the schema downloads when they come fast. Only those are repeated, with what is there in a cache.
+cache=chart-schemas-$$
+trap 'docker volume rm -f "$cache" > /dev/null 2>&1; rm -rf "$work"' EXIT
+docker image inspect "$kubeconform" > /dev/null 2>&1 || docker pull -q "$kubeconform" > /dev/null
+validate() { # <Kubernetes version>
+    local try
+    for try in 1 2 3 4 5; do
+        ! cat "${rendered[@]}" |
+            docker run --rm -i --user 0 -v "$cache:/cache" "$kubeconform" -strict -summary -n 2 -cache /cache -kubernetes-version "$1" \
+                -schema-location default -schema-location "$crd_schemas" > "$work/kubeconform-$1" 2>&1 || return 0
+        grep -q 'failed downloading schema' "$work/kubeconform-$1" || return 1
+        sleep $((try * 5))
+    done
+    return 1
+}
 pids=()
 for version in "${kube_versions[@]}"; do
-    cat "$work"/{minimal,full,persistence,job,worker}.yaml |
-        docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$version" \
-            -schema-location default -schema-location "$crd_schemas" > "$work/kubeconform-$version" 2>&1 &
+    validate "$version" &
     pids+=($!)
 done
+
+# Prometheus reads the alerts, and gets numbers that must raise them, and others that must not.
+sed '1,/^spec:/d; s/^  //' kubernetes/monitoring/alerts.yaml > "$work/rules.yaml"
+if output=$(tar -c -C "$work" rules.yaml -C "$PWD/tests/helm" alerts.test.yaml |
+    docker run --rm -i --entrypoint sh "$prometheus" -c 'tar -x -C /tmp && promtool test rules /tmp/alerts.test.yaml' 2>&1); then
+    ok "the alerts fire when they should"
+else
+    not_ok "the alerts fire when they should" "$output"
+fi
 
 expect_kinds minimal Deployment Service ServiceAccount
 expect_kinds full ConfigMap Deployment HTTPRoute HorizontalPodAutoscaler Ingress NetworkPolicy PersistentVolumeClaim \
@@ -80,12 +128,17 @@ expect_kinds full ConfigMap Deployment HTTPRoute HorizontalPodAutoscaler Ingress
 expect_kinds persistence Deployment PersistentVolumeClaim Service ServiceAccount
 expect_kinds job CronJob NetworkPolicy ServiceAccount
 expect_kinds worker Deployment PodDisruptionBudget
+expect_kinds example-staging Deployment HTTPRoute NetworkPolicy PodDisruptionBudget Service ServiceAccount
+expect_kinds example-production Deployment HTTPRoute HorizontalPodAutoscaler NetworkPolicy PodDisruptionBudget Service \
+    ServiceAccount
 
 expect "minimal is restricted" "$work/minimal.yaml" 'runAsNonRoot: true' 'readOnlyRootFilesystem: true' \
     'allowPrivilegeEscalation: false' 'type: RuntimeDefault' '^ +- ALL' 'automountServiceAccountToken: false' 'mountPath: /tmp'
 expect "minimal updates without a gap" "$work/minimal.yaml" 'type: RollingUpdate' 'maxUnavailable: 0'
 expect "the port is checked when no path is set" "$work/minimal.yaml" 'tcpSocket:'
 expect "paths become HTTP probes" "$work/full.yaml" 'path: "/ready"' 'path: "/live"'
+expect "the environment adds its own values to the common ones" "$work/example-production.yaml" 'value: production' \
+    'app\.example\.com' 'cidr: 10\.20\.0\.5/32' 'path: "/health/ready"' 'minReplicas: 3'
 expect "the digest is part of the image" "$work/full.yaml" 'app:1\.2\.3@sha256:0123'
 expect "braces in a config file are left alone" "$work/full.yaml" 'app_appsettings\.json: .*\{\{ braces \}\}'
 expect "one-pod storage stops the old pod first" "$work/persistence.yaml" 'type: Recreate'

@@ -1,0 +1,22 @@
+# Everything in this folder as one unit, with the name of the namespace in one place.
+#
+#   kubectl kustomize kubernetes/namespace        # look at it
+#   kubectl apply -k kubernetes/namespace         # do it
+#
+# In your own repository, leave this folder alone and write a small kustomization.yaml for each namespace:
+#
+#   namespace: my-app-staging
+#   resources: [../service-deployment-toolkit/kubernetes/namespace]
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Replaces the namespace in every file.
+namespace: my-app
+
+resources:
+  - namespace.yaml
+  - quota.yaml
+  - limits.yaml
+  - network.yaml
+  - deployer.yaml
+  - readers.yaml

@@ -1,0 +1,17 @@
+# Namespace: the room for one application in one environment. Rights, limits and network rules apply to it.
+# Deleting it deletes everything in it, volume claims with their data included.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: my-app
+  labels:
+    # Pod Security: "restricted" refuses pods that run as root, use the host or want more rights. The chart meets it.
+    pod-security.kubernetes.io/enforce: restricted
+    # The rules of this version of Kubernetes, so that an update of the cluster does not suddenly refuse a pod.
+    # Raise it after the update.
+    pod-security.kubernetes.io/enforce-version: v1.34
+    # Warns today about what the newest rules would refuse.
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    # The Gateway accepts routes only from namespaces with this label: ../gateway/gateway.yaml
+    gateway-access: "true"

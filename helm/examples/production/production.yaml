@@ -1,0 +1,23 @@
+# Only what is different in production. Together with common.yaml.
+
+env:
+  - name: ENVIRONMENT
+    value: production
+
+# Never fewer than three: one can be updated while another one fails, and a third still works.
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+
+httpRoute:
+  hostnames:
+    - app.example.com
+
+networkPolicy:
+  egress:
+    # The database.
+    - to:
+        - ipBlock: { cidr: 10.20.0.5/32 }
+      ports:
+        - { protocol: TCP, port: 5432 }

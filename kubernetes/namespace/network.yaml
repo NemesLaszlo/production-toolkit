@@ -1,0 +1,25 @@
+# NetworkPolicy for all pods of the namespace: closed, except for DNS and the way to neighbours.
+# Policies only ever add up. What an application needs, its own policy opens: networkPolicy in the values of the chart.
+#
+# Enforced only by a network plugin that supports it. On a managed cluster this is often a setting that has to be chosen
+# when the cluster is created. docs/production/kubernetes.md has a command that shows whether it works.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: closed-by-default
+  namespace: my-app
+spec:
+  # Empty: every pod.
+  podSelector: {}
+  policyTypes:
+    # Listed here, and without a rule below: nobody may connect to a pod.
+    - Ingress
+    - Egress
+  egress:
+    # DNS, wherever it runs: as pods in kube-system, or on the node itself (NodeLocal DNSCache).
+    - ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # Pods of the same namespace. Whether they accept the connection is up to their own policy.
+    - to:
+        - podSelector: {}

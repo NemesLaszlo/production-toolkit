@@ -1,0 +1,36 @@
+# ClusterIssuer: tells cert-manager where certificates come from. Here from Let's Encrypt, which is free. It checks that
+# a name is yours by calling it on port 80 (http01), so the name must already lead to the Gateway, from the internet.
+# For names that only your network knows, use dns01 or the authority of your company:
+# https://cert-manager.io/docs/configuration/
+#
+# There are two. Let's Encrypt limits the number of real certificates for a domain, and a mistake in the setup uses them
+# up quickly. "staging" has generous limits, and its certificates are not trusted by any browser.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    # The key of your account at Let's Encrypt. cert-manager creates this Secret.
+    privateKeySecretRef: { name: letsencrypt-staging-account }
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - { name: public, namespace: gateways, kind: Gateway, sectionName: http }
+---
+# The real one.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-production
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef: { name: letsencrypt-production-account }
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - { name: public, namespace: gateways, kind: Gateway, sectionName: http }

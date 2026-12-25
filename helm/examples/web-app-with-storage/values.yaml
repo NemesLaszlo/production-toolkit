@@ -1,0 +1,29 @@
+# A web application that keeps its data in files, for example in SQLite or in a folder with uploads.
+#
+#   helm upgrade --install my-app helm/service -n my-app --create-namespace -f helm/examples/web-app-with-storage/values.yaml --wait
+#
+# The price of a disk: one copy only, and a short gap at every update. When that is not enough, keep the data in a
+# managed database or in object storage, and start from ../web-app.
+
+image:
+  repository: ghcr.io/me/my-app
+  tag: "1.2.3"
+
+# The disk belongs to one node at a time. The chart refuses more.
+replicas: 1
+
+persistence:
+  enabled: true
+  # The application must write here. Everything else in the container is read-only.
+  mountPath: /data
+  size: 10Gi
+  # Empty takes the default of the cluster. "kubectl get storageclass" lists what there is.
+  storageClass: ""
+  # "helm uninstall" leaves the data. A backup is still your task: a claim is no backup.
+  keepOnUninstall: true
+
+# A database wants to finish its last writes.
+terminationGracePeriodSeconds: 60
+
+# Reach it for a first test, without opening it to anybody else:
+#   kubectl port-forward -n my-app service/my-app 8080:80

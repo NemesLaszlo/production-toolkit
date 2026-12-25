@@ -1,4 +1,7 @@
 {{- if .Values.httpRoute.enabled }}
+# HTTPRoute (Gateway API): sends requests from outside to the Service. The successor of Ingress, see ingress.yaml.
+# Two parts, two owners: somebody runs the Gateway with its address and certificate, each application adds its route.
+# Needs the Gateway API and a controller in the cluster.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -10,9 +13,11 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
+  # The Gateway that this route belongs to. It must allow routes from this namespace (allowedRoutes).
   parentRefs:
     {{- toYaml .Values.httpRoute.parentRefs | nindent 4 }}
   {{- with .Values.httpRoute.hostnames }}
+  # Only requests for these names. Without any, the route answers for every name of the Gateway.
   hostnames:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -26,6 +31,7 @@ spec:
           port: {{ .Values.service.port }}
       {{- with .Values.httpRoute.requestTimeout }}
       timeouts:
+        # How long one request may take, until the last byte of the answer. Mind downloads and WebSockets.
         request: {{ . }}
       {{- end }}
 {{- end }}

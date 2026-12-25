@@ -1,4 +1,6 @@
 {{- if .Values.configFiles }}
+# ConfigMap: the files from "configFiles", mounted into the container by _pod.tpl.
+# Not for secrets: everybody who may read the namespace can read this. For secrets, see envFromSecrets in values.yaml.
 apiVersion: v1
 kind: ConfigMap
 metadata:

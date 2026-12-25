@@ -1,0 +1,16 @@
+# The entrance to the cluster as one unit. Needs the Gateway API, a controller and cert-manager first:
+# docs/production/kubernetes.md, step 4.
+#
+#   kubectl apply -k kubernetes/gateway
+#
+# Change before: the host name in gateway.yaml. With a GatewayClass of your cloud, also the class there, and remove
+# gatewayclass.yaml from the list.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - gatewayclass.yaml
+  - issuer.yaml
+  - gateway.yaml
+  - redirect.yaml
