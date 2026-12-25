@@ -22,6 +22,10 @@ and Task-Scheduler-automation; see [Moving from the old repositories](docs/migra
 - Encrypted backups with restic for files and for PostgreSQL, with a tested restore.
 - `pipeline/`: deploy scripts for Linux and Windows that accept nothing but a version, and one that updates several servers in turn.
 - A Helm chart for Kubernetes, with Gateway API and Ingress, and the files that a cluster needs around it.
+- AI features: guides for calls to a model, RAG with Azure AI Search, matching, document workflows, safety and quality, with tested parts to
+  copy in `ai/`.
+- `agents/`: a skeleton for coding agents on GitHub, with gates that no model can change.
+- [Start a new project](docs/new-project.md): the way from an idea to production, and what to copy in each step.
 - Diagrams for every topic, examples and tests.
 - The documentation as a [website](https://nemeslaszlo.github.io/service-deployment-toolkit/) with search.
 

@@ -65,6 +65,8 @@ not available, name opus for the run and record that the second opinion was lost
 | `kubernetes/` | What a cluster needs around the chart: namespace, Gateway, monitoring, secrets |
 | `pipeline/` | Deploy scripts for a server that accept nothing but a version, and `rollout.sh` for several servers |
 | `reverse-proxy/` | Configurations for nginx, Apache and IIS, and HAProxy for several servers |
+| `ai/` | Parts for AI features to copy: `dotnet/` (C#), `search/` (Azure AI Search), `jobs/` (a queue in the database) |
+| `agents/` | A skeleton for coding agents in other repositories: gates, scripts, workflows, templates. Not used by this one |
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
 | `site/` | Builds the website from the Markdown files. The text stays in `docs/`; a new page also gets a line in `site/build.mjs` |
@@ -73,11 +75,13 @@ not available, name opus for the run and record that the second opinion was lost
 ### Commands and checks
 
 ```bash
-docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
 bash tests/linux/run-in-docker.sh debian:13         # also ubuntu:26.04, ubuntu:24.04, rockylinux/rockylinux:10 and :9
 bash tests/helm.sh
 bash tests/reverse-proxy.sh
 bash tests/rollout.sh
+dotnet run --project ai/dotnet/AiParts.Tests
+bash tests/ai/jobs.sh && bash tests/ai/factory.sh
 npm --prefix site ci && npm --prefix site run build      # `run preview` shows it on this computer
 ```
 
@@ -106,6 +110,8 @@ pipeline, or to a machine for tests.
 - No new dependencies on the server: Bash and the usual tools, or Windows PowerShell 5.1. The scripts for Windows work in
   PowerShell 7 too, and every test runs in both. Files in `windows/` stay ASCII.
 - Text in the scripts is meant for the person who has to repair something: what is wrong, and the command that helps.
+- The parts in `ai/` stay short and can be copied one by one. They are no package. What was not tried against a real service is
+  named in its guide.
 - Nothing from a private project: no product names, server names or internal details in examples, tests and docs.
 
 ### Releasing

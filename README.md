@@ -1,9 +1,9 @@
-<img src="site/assets/logo.svg" width="72" height="72" alt="">
+<img src="site/assets/logo.svg" width="118" height="100" alt="A tugboat">
 
 # service-deployment-toolkit
 
-**Deploy any application to production, on Linux, Windows, with Docker or on Kubernetes. One small file or a Helm chart, safe
-updates with a way back, and step by step guides.**
+**Deploy any application to production, on Linux, Windows, with Docker or on Kubernetes, and add AI features that hold up there.
+Scripts, a Helm chart, tested parts to copy, and step by step guides.**
 
 [![CI](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml)
@@ -11,6 +11,15 @@ updates with a way back, and step by step guides.**
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **[Read the documentation as a website](https://nemeslaszlo.github.io/service-deployment-toolkit/)**, with search.
+
+| You want to | Start here |
+|---|---|
+| Begin something new, from the idea to production | [Start a new project](docs/new-project.md) |
+| Put an application into production | [Production guides](docs/production/README.md) |
+| Add AI to an application: RAG, matching, document workflows | [AI in an application](docs/ai/README.md) |
+| Let coding agents work in a repository | [Coding agents](docs/ai/coding-agents.md) |
+
+## In one minute
 
 Describe your application in a `service.conf`:
 
@@ -56,6 +65,8 @@ to an application that people can rely on, on [Linux](docs/production/linux.md),
 - **The next steps, ready to use:** [nginx, Apache and IIS](docs/reverse-proxy.md) with HTTPS in front of the application,
   an [encrypted backup](docs/operations.md#backups), a [script for your pipeline](pipeline), and a
   [Helm chart](docs/kubernetes.md) for the day when one server is not enough.
+- **AI features** that people can trust: [parts to copy](ai) for calls to a model, RAG with Azure AI Search, matching and long jobs, and a
+  [skeleton](agents) for coding agents with gates.
 - **What we learned on the way,** in the [guides](#documentation): what a rollback cannot do, why Docker ignores your
   firewall, how a Windows program is stopped politely.
 
@@ -104,6 +115,25 @@ application and its data. [Every setting, and why](docs/hardening.md).
 
 [![Users reach the Gateway, the HTTPRoute leads to the Service and the Service to the pods. The chart also creates the objects around them](docs/diagrams/kubernetes.png)](docs/kubernetes.md)
 
+## AI features
+
+[![The program prepares the data, the model answers one narrow question in a fixed form, the program checks the answer, and a person accepts it](docs/diagrams/ai-step.png)](docs/ai/README.md)
+
+Code decides what code can decide. The model gets the narrow part that is left, the program checks the answer, and a person
+answers for the result. All of the [AI guides](docs/ai/README.md) follow this one pattern.
+
+[![Search with words and meaning, check each hit in the database, pick the best pieces, let the model answer from them, look up every quote, and show the answer with its sources](docs/diagrams/rag-question.png)](docs/ai/rag.md)
+
+[RAG](docs/ai/rag.md) answers from your own documents. The index finds them, your database decides who may see them, and every quote is
+looked up before somebody reads it.
+
+### Coding agents
+
+[![A ticket gets a label from a person. An agent writes a one-page spec, gates check it, the owners read and merge it. A second label starts the agent that writes code and tests. Gates check it, the usual checks run, and an engineer merges with their name](docs/diagrams/agents-factory.png)](docs/ai/coding-agents.md)
+
+The [skeleton of a software factory](docs/ai/coding-agents.md) on GitHub: the job that runs the model cannot write, the agent cannot change
+what measures it, and a person signs. It is a start. Your company decides the rest, and the guide has the list of these decisions.
+
 ## Quick start
 
 Download the [latest release](https://github.com/NemesLaszlo/service-deployment-toolkit/releases/latest), or clone the
@@ -146,7 +176,9 @@ project as a Git submodule, or keep it once on the server.
 
 | | |
 |---|---|
+| **[Start a new project](docs/new-project.md)** | From the idea to production, with what to copy in each step |
 | **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
+| **[AI in an application](docs/ai/README.md)** | [Calling a model](docs/ai/model-calls.md) · [RAG with Azure AI Search](docs/ai/rag.md) · [Matching](docs/ai/matching.md) · [Document workflows](docs/ai/documents.md) · [Safety](docs/ai/safety.md) · [Quality](docs/ai/quality.md) · [Coding agents](docs/ai/coding-agents.md) |
 | [Hardening](docs/hardening.md) | Every security setting, where it is, and why |
 | [Which way to run it](docs/choosing.md) | Program, container, Compose or Kubernetes. Also: when you do not need this toolkit |
 | [service.conf](docs/configuration.md) | Every key |
@@ -170,6 +202,8 @@ project as a Git submodule, or keep it once on the server.
 | Kubernetes | A kind cluster with 1.37 and the "restricted" Pod Security Standard, and the schemas of 1.34 and 1.38 |
 | Proxies | nginx 1.18 and 1.31, Apache 2.4.52 and the current 2.4, IIS 10. HAProxy 2.8 and 3.4 in front of two servers that stop one after the other |
 | Backup | The database and the files are lost, and come back from the encrypted copy |
+| AI parts | .NET 10 against a server that answers like the model. The job queue in PostgreSQL 19 and SQL Server 2025 with eight workers. The search templates against Microsoft's description of the API, not against a real Azure service |
+| Coding agents | The gates against changes that must not pass, in a temporary repository. Not with a real agent |
 
 Every change runs these tests. Docker Desktop is not among them, because GitHub's Windows machines cannot run it: there,
 only the part that runs and stops the containers was tried by hand, not the installation.

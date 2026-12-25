@@ -17,12 +17,15 @@ The tests install real services. Run them in containers or on a machine for test
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
 | `bash tests/reverse-proxy.sh` | Docker and openssl |
 | `bash tests/rollout.sh` | Bash |
+| `dotnet run --project ai/dotnet/AiParts.Tests` | .NET 10 |
+| `bash tests/ai/jobs.sh`, `bash tests/ai/factory.sh` | Docker, and Git |
+| `python tests/ai/search_test.py search.json` | Python, and the [description of the API](https://raw.githubusercontent.com/Azure/azure-rest-api-specs/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json) as `search.json` |
 | `npm --prefix site ci`, then `npm --prefix site run preview` | Node.js 24. Shows the website with your changes, and names broken links |
 
 The checks of the code:
 
 ```bash
-docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
 pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1'
 ```
 
