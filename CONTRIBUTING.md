@@ -42,4 +42,6 @@ pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettin
 - `AGENTS.md` lists the things that must not change. It also describes the Claude Code setup the maintainer works with;
   you do not need it.
 
-By opening a pull request you agree that your contribution is licensed under the [MIT License](LICENSE).
+The repository is not open source: [all rights are reserved](LICENSE). By opening a pull request you confirm that you wrote the
+change yourself, and you give László Nemes the right to use, change, publish and license it without limits, as a part of this
+repository and elsewhere. You keep the copyright of your change.

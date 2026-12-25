@@ -13,5 +13,3 @@ keywords: [deployment, cronjob, gateway-api, ingress, pod-security]
 maintainers:
   - name: László Nemes
     url: https://github.com/NemesLaszlo
-annotations:
-  artifacthub.io/license: MIT

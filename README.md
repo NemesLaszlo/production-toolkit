@@ -8,7 +8,7 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 [![CI](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/v/release/NemesLaszlo/production-toolkit)](https://github.com/NemesLaszlo/production-toolkit/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License: all rights reserved](https://img.shields.io/badge/license-all_rights_reserved-0b5a4c)](LICENSE)
 
 **[Read the documentation as a website](https://nemeslaszlo.github.io/production-toolkit/)**, with search.
 
@@ -213,4 +213,8 @@ only the part that runs and stops the containers was tried by hand, not the inst
 Bug reports and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Please report a vulnerability
 [privately](SECURITY.md).
 
-[MIT](LICENSE) © László Nemes
+## License
+
+© 2026 László Nemes, [all rights reserved](LICENSE). Everybody can read this repository and learn from it. To use, copy or change
+something, you need permission: [open an issue](https://github.com/NemesLaszlo/production-toolkit/issues) and say what you want to
+use and where. When a guide says "copy", it speaks to people who have this permission.

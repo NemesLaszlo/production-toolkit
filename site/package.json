@@ -1,6 +1,7 @@
 {
   "name": "production-toolkit-site",
   "private": true,
+  "license": "UNLICENSED",
   "description": "Builds the documentation site from the Markdown files of this repository",
   "type": "module",
   "scripts": {
