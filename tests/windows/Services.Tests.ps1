@@ -221,7 +221,12 @@ Start-Sleep 1000
             $result = Install-WithLogin 'wrong'
             $result.Code | Should -Be 2 -Because $result.Output
             $result.Output | Should -BeLike '*does not accept the password*'
+            $result = Install-WithLogin $password
+            $result.Code | Should -Be 2 -Because $result.Output
+            $result.Output | Should -BeLike "*lacks the right 'Log on as a batch job'*"
             (Get-RunState 'sdt-user').ProcessId | Should -Be $id
+            # This group has the right on every Windows.
+            $null = net.exe localgroup ((Get-LocalGroup -SID 'S-1-5-32-559').Name) sdt-user /add
             $result = Install-WithLogin $password
             $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
             Get-Log 'sdt-user' | Should -BeLike '*user: sdt-user*'

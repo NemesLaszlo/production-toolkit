@@ -128,26 +128,31 @@ function Test-PasswordAccount($Plan) {
     return -not ($BuiltinSids.ContainsKey($Plan.Account) -or $Plan.Account -eq "NT SERVICE\$($Plan.Name)" -or $Plan.Account.EndsWith('$'))
 }
 
-# Returns why Windows refuses the password, or nothing. After the old version was stopped, it is too late to find out.
-function Test-Password([pscredential]$Login) {
+# Tries the kind of login that the service will need. Returns why Windows refuses it, or nothing. After the old version was
+# stopped, it is too late to find out.
+function Test-Password([pscredential]$Login, [bool]$Native) {
     $user = $Login.GetNetworkCredential()
     try {
-        $native = Add-Type -PassThru -Name Logon -Namespace Sdt -MemberDefinition @'
+        $logon = Add-Type -PassThru -Name Logon -Namespace Sdt -MemberDefinition @'
 [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
 [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-public static int Try(string user, string domain, string password) {
+public static int Try(string user, string domain, string password, int type) {
     IntPtr token;
-    if (!LogonUser(user, domain, password, 3, 0, out token)) return Marshal.GetLastWin32Error();
+    if (!LogonUser(user, domain, password, type, 0, out token)) return Marshal.GetLastWin32Error();
     CloseHandle(token);
     return 0;
 }
 '@
         $domain = if ($user.UserName.Contains('@')) { $null } elseif ('', '.' -contains $user.Domain) { $env:COMPUTERNAME } else { $user.Domain }
-        $code = $native::Try($user.UserName, $domain, $user.Password)
+        $code = $logon::Try($user.UserName, $domain, $user.Password, $(if ($Native) { 5 } else { 4 })) # LOGON32_LOGON_SERVICE, _BATCH
     } catch { return } # compiled code is not allowed on this computer, so Windows decides later
     # Wrong, not at this time, expired, account disabled, must be changed, account locked. Other codes are not about it.
-    if (1326, 1328, 1330, 1331, 1907, 1909 -contains $code) { return (New-Object System.ComponentModel.Win32Exception $code).Message }
+    if (1326, 1328, 1330, 1331, 1907, 1909 -contains $code) { return "Windows does not accept the password: $((New-Object System.ComponentModel.Win32Exception $code).Message)" }
+    if ($code -eq 1385) {
+        $right = if ($Native) { 'Log on as a service' } else { 'Log on as a batch job' }
+        return "The account lacks the right '$right'. Grant it in secpol.msc, Local Policies, User Rights Assignment, or in a group policy."
+    }
 }
 
 function Assert-Account($Plan, $Old) {
@@ -165,8 +170,8 @@ function Assert-Account($Plan, $Old) {
         }
         $given = try { Get-AccountSid $Credential.UserName } catch { '' }
         if ($given -ne $sid) { Stop-Check "-Credential is for $($Credential.UserName), but ACCOUNT is $($Plan.Account)." }
-        $refusal = Test-Password $Credential
-        if ($refusal) { Stop-Check "Windows does not accept the password of $($Plan.Account): $refusal" }
+        $refusal = Test-Password $Credential $Plan.Native
+        if ($refusal) { Stop-Check "ACCOUNT $($Plan.Account): $refusal" }
     }
     # Putting the old version back would need the password of the old account.
     if ($Old -and $Old.Account -ne $Plan.Account -and (Test-PasswordAccount $Old)) {
@@ -417,6 +422,9 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason) {
         Get-LogTail $Plan.Name | ForEach-Object { Write-Host "  $_" }
     } else {
         Write-Host '  Windows keeps the reason in the event log: Get-WinEvent -LogName Application, System -MaxEvents 20'
+    }
+    if ($Plan.Account.EndsWith('$')) {
+        Write-Host "  A managed account needs the right to log on as a batch job (task) or as a service (native service). Has $($Plan.Account) got it?"
     }
     # Every step is tried, whatever happened to the one before.
     try { Stop-Installed $Plan } catch { Write-Host "  $($_.Exception.Message)" }
