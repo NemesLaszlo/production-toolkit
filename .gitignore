@@ -30,3 +30,8 @@ _Plans/
 # Operating systems
 .DS_Store
 Thumbs.db
+
+# Written on the server
+examples/production/secrets/
+examples/production/backup/dumps/*
+!examples/production/backup/dumps/.gitkeep

@@ -83,8 +83,8 @@ Describe 'service.conf' {
 
 Describe 'Docker' {
     It 'builds the arguments' {
-        $plan = Get-DockerPlan 'PORT=127.0.0.1:8080:80', 'VOLUME=data:/data', 'VOLUME=./app.exe:/app:ro', 'DOCKER_OPTION=--memory=1g', 'ARGUMENT=serve'
-        $plan.Arguments -join ' ' | Should -BeLike "run --name app --label *=app --stop-timeout 30 --log-driver local --security-opt no-new-privileges --publish 127.0.0.1:8080:80 --volume data:/data --volume $work\app.exe:/app:ro --memory=1g nginx:1 serve"
+        $plan = Get-DockerPlan 'PORT=127.0.0.1:8080:80', 'VOLUME=data:/data', 'VOLUME=./app.exe:/app:ro', 'DOCKER_OPTION=--memory=1g', 'DOCKER_OPTION=-eMODE=d', 'ARGUMENT=serve'
+        $plan.Arguments -join ' ' | Should -BeLike "run --name app --label *=app --stop-timeout 30 --log-driver local --security-opt no-new-privileges --publish 127.0.0.1:8080:80 --volume data:/data --volume $work\app.exe:/app:ro --memory=1g -eMODE=d nginx:1 serve"
         $plan.Account | Should -Be 'SYSTEM'
     }
 
@@ -97,6 +97,11 @@ Describe 'Docker' {
         @{ Line = 'VOLUME=site/html:/html'; Message = '*A path starts with*' }
         @{ Line = 'PORT=80'; Message = "PORT '80'*" }
         @{ Line = 'DOCKER_OPTION=--restart=always'; Message = '*the toolkit manages it*' }
+        @{ Line = 'DOCKER_OPTION=-itd'; Message = '*the toolkit manages it*' }
+        @{ Line = 'DOCKER_OPTION=-lservice-deployment-toolkit.service=other'; Message = '*the toolkit manages it*' }
+        @{ Line = 'DOCKER_OPTION=--label-file=x'; Message = '*the toolkit manages it*' }
+        @{ Line = 'ACCOUNT=SYSTEM'; Message = 'ACCOUNT cannot be used with TYPE=docker*' }
+        @{ Line = 'DESCRIPTION=C:\data\'; Message = '*must not end with a backslash*' }
         @{ Line = 'DOCKER_OPTION=memory=1g'; Message = '*must start with a hyphen*' }
     ) {
         { Get-DockerPlan $Line } | Should -Throw $Message

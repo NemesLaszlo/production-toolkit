@@ -68,32 +68,99 @@ function Assert-FolderSafety($Plan) {
     $rights = [System.Security.AccessControl.FileSystemRights]
     $replace = [int]$rights::Delete -bor [int]$rights::DeleteSubdirectoriesAndFiles -bor [int]$rights::ChangePermissions -bor [int]$rights::TakeOwnership
     $write = $replace -bor [int]$rights::WriteData -bor [int]$rights::AppendData -bor 0x40000000 -bor 0x10000000 # GENERIC_WRITE, GENERIC_ALL
-    $problems = @()
-    foreach ($path in @($Plan.Folder) + $Plan.ReadFiles) {
-        foreach ($name in Get-ForeignRight $path $write) { $problems += "  $path  <-  $name" }
+    $paths = @($Plan.Folder) + $Plan.ReadFiles + $Plan.Program
+    $problems = [ordered]@{}
+    foreach ($path in $paths) {
+        foreach ($name in Get-ForeignRight $path $write) { $problems["  $path  <-  $name"] = $path }
     }
-    # With these rights on a folder above, somebody could put another folder in the place of this one.
-    $parent = Split-Path $Plan.Folder -Parent
-    while ($parent -and (Split-Path $parent -Parent)) {
-        foreach ($name in Get-ForeignRight $parent $replace -OnlyThisFolder) { $problems += "  $parent  <-  $name" }
-        $parent = Split-Path $parent -Parent
+    # With these rights on a folder above, somebody could put something else in the place of the file.
+    foreach ($path in $paths) {
+        $parent = Split-Path $path -Parent
+        while ($parent -and (Split-Path $parent -Parent)) {
+            if ($paths -notcontains $parent) {
+                foreach ($name in Get-ForeignRight $parent $replace -OnlyThisFolder) { $problems["  $parent  <-  $name"] = $parent }
+            }
+            $parent = Split-Path $parent -Parent
+        }
     }
-    if ($problems) {
-        Stop-Check (@("Other users can change what this service runs:") + $problems + @(
-                '  A folder directly below C:\ gives every user write access. Move the application below C:\Program Files,'
-                '  or let only administrators change it:'
-                "    icacls `"$($Plan.Folder)`" /inheritance:r /grant:r `"*S-1-5-32-544:(OI)(CI)F`" `"*S-1-5-18:(OI)(CI)F`" /T"
-                "    icacls `"$($Plan.Folder)`" /setowner `"*S-1-5-32-544`" /T") -join "`n")
+    if ($problems.Count -eq 0) { return }
+    $message = @('Other users can change what this service runs:') + @($problems.Keys)
+    if (@($problems.Values | Where-Object { "$_\".StartsWith("$($Plan.Folder)\", [StringComparison]::OrdinalIgnoreCase) })) {
+        $message += @(
+            '  A folder directly below C:\ gives every user write access. Move the application below C:\Program Files,'
+            '  or let only administrators change it:'
+            "    icacls `"$($Plan.Folder)`" /inheritance:r /grant:r `"*S-1-5-32-544:(OI)(CI)F`" `"*S-1-5-18:(OI)(CI)F`" /T"
+            "    icacls `"$($Plan.Folder)`" /setowner `"*S-1-5-32-544`" /T")
+    } else {
+        $message += '  Take these rights away, or use a program below C:\Program Files, where only administrators can write.'
+    }
+    Stop-Check ($message -join "`n")
+}
+
+# The service account can write to these folders, so it could replace one of them with a link. The rights that it gets
+# there would then open the folder behind the link.
+function Assert-NoLink($Plan) {
+    foreach ($path in @(Get-LogFolder $Plan.Name) + $Plan.WritablePaths) {
+        $folder = $path
+        while ($folder) {
+            if (Test-Link $folder) {
+                Stop-Check "$folder is a link to another folder. Name the real folder. If nobody here created the link, the service did: find out why."
+            }
+            # A folder above is only of interest when the account can write there too.
+            $folder = Split-Path $folder -Parent
+            if (-not @($Plan.WritablePaths | Where-Object { "$folder\".StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) })) { break }
+        }
     }
 }
 
-function Assert-Account($Plan) {
-    if ($BuiltinSids.ContainsKey($Plan.Account) -or $Plan.Account -eq "NT SERVICE\$($Plan.Name)") { return }
-    try { $null = Get-AccountSid $Plan.Account } catch {
-        Stop-Check "ACCOUNT $($Plan.Account) does not exist on Windows. For a value that is only meant for Linux, write LINUX_ACCOUNT."
+# Windows itself keeps the passwords of its own accounts and of managed service accounts.
+function Test-PasswordAccount($Plan) {
+    return -not ($BuiltinSids.ContainsKey($Plan.Account) -or $Plan.Account -eq "NT SERVICE\$($Plan.Name)" -or $Plan.Account.EndsWith('$'))
+}
+
+# Returns why Windows refuses the password, or nothing. After the old version was stopped, it is too late to find out.
+function Test-Password([pscredential]$Login) {
+    $user = $Login.GetNetworkCredential()
+    try {
+        $native = Add-Type -PassThru -Name Logon -Namespace Sdt -MemberDefinition @'
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
+[DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+public static int Try(string user, string domain, string password) {
+    IntPtr token;
+    if (!LogonUser(user, domain, password, 3, 0, out token)) return Marshal.GetLastWin32Error();
+    CloseHandle(token);
+    return 0;
+}
+'@
+        $domain = if ($user.UserName.Contains('@')) { $null } elseif ('', '.' -contains $user.Domain) { $env:COMPUTERNAME } else { $user.Domain }
+        $code = $native::Try($user.UserName, $domain, $user.Password)
+    } catch { return } # compiled code is not allowed on this computer, so Windows decides later
+    # Wrong, not at this time, expired, account disabled, must be changed, account locked. Other codes are not about it.
+    if (1326, 1328, 1330, 1331, 1907, 1909 -contains $code) { return (New-Object System.ComponentModel.Win32Exception $code).Message }
+}
+
+function Assert-Account($Plan, $Old) {
+    $sid = ''
+    if ($Plan.Account -ne "NT SERVICE\$($Plan.Name)") {
+        try { $sid = Get-AccountSid $Plan.Account } catch {
+            Stop-Check "ACCOUNT $($Plan.Account) does not exist on Windows. For a value that is only meant for Linux, write LINUX_ACCOUNT."
+        }
     }
-    if (-not $Plan.Account.EndsWith('$') -and -not $Credential) {
-        Stop-Check "ACCOUNT $($Plan.Account) needs its password. Run install.ps1 with: -Credential (Get-Credential '$($Plan.Account)')"
+    if (-not (Test-PasswordAccount $Plan)) {
+        if ($Credential) { Stop-Check "The service runs as $($Plan.Account), which needs no password. Leave -Credential out, or name the other account with ACCOUNT." }
+    } else {
+        if (-not $Credential) {
+            Stop-Check "ACCOUNT $($Plan.Account) needs its password. Run install.ps1 with: -Credential (Get-Credential '$($Plan.Account)')"
+        }
+        $given = try { Get-AccountSid $Credential.UserName } catch { '' }
+        if ($given -ne $sid) { Stop-Check "-Credential is for $($Credential.UserName), but ACCOUNT is $($Plan.Account)." }
+        $refusal = Test-Password $Credential
+        if ($refusal) { Stop-Check "Windows does not accept the password of $($Plan.Account): $refusal" }
+    }
+    # Putting the old version back would need the password of the old account.
+    if ($Old -and $Old.Account -ne $Plan.Account -and (Test-PasswordAccount $Old)) {
+        Stop-Check "ACCOUNT changes from $($Old.Account) to $($Plan.Account). Run uninstall.ps1 first, then install.ps1 again. No data is deleted."
     }
 }
 
@@ -151,13 +218,25 @@ function Invoke-AccessTool([string[]]$Arguments) {
     if ($result.Code -ne 0) { throw "icacls $($Arguments -join ' ') failed: $($result.Error) $($result.Output)" }
 }
 
+# /L: if the path is a link after all, its own rights change and not those of the folder behind it.
 function Grant-Access([string]$Path, [string]$Right, [string]$Sid) {
-    Invoke-AccessTool @($Path, '/grant:r', "*${Sid}:(OI)(CI)$Right")
+    Invoke-AccessTool @($Path, '/grant:r', "*${Sid}:(OI)(CI)$Right", '/L')
+}
+
+# Takes the rights of an account away when the next version runs as another one.
+function Revoke-Access($Plan, $Next) {
+    if ($Plan.Account -eq $Next.Account) { return }
+    try { $sid = Get-AccountSid $Plan.Account } catch { return } # the account is gone
+    if ($sid -eq 'S-1-5-18') { return }
+    foreach ($path in @((Get-InstallFolder $Plan.Name), (Get-LogFolder $Plan.Name)) + $Plan.WritablePaths) {
+        if (Test-Path -LiteralPath $path) { Invoke-AccessTool @($path, '/remove:g', "*$sid", '/L') }
+    }
 }
 
 # The plan can hold variables with passwords, so only administrators and the service account may read the folder.
 function Initialize-Folder($Plan, [string]$Sid) {
     $folder = Get-InstallFolder $Plan.Name
+    Assert-NoLink $Plan # again, because the old version ran until now
     $null = New-Item -ItemType Directory -Path (Get-LogFolder $Plan.Name) -Force
     Invoke-AccessTool @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
     if ($Sid -ne 'S-1-5-18') {
@@ -181,7 +260,13 @@ function Write-Plan($Plan) {
 
 function Get-Trigger($Plan) {
     $schedule = $Plan.Schedule
-    if (-not $schedule) { return New-ScheduledTaskTrigger -AtStartup }
+    if (-not $schedule) {
+        # The second one is for the case that run.ps1 itself was ended. "If the task fails, restart" in the settings does
+        # not help here: it is about tasks that could not be started.
+        New-ScheduledTaskTrigger -AtStartup
+        New-ScheduledTaskTrigger -Once -At ([DateTime]::Now) -RepetitionInterval (New-TimeSpan -Minutes 1)
+        return
+    }
     switch ($schedule.Kind) {
         'daily' { return New-ScheduledTaskTrigger -Daily -At $schedule.Time }
         'weekly' { return New-ScheduledTaskTrigger -Weekly -DaysOfWeek $schedule.Days -At $schedule.Time }
@@ -200,15 +285,13 @@ function Register-Task($Plan, [string]$Sid) {
         ExecutionTimeLimit = [TimeSpan]::Zero; AllowStartIfOnBatteries = $true; DontStopIfGoingOnBatteries = $true
         DontStopOnIdleEnd = $true; StartWhenAvailable = $true; MultipleInstances = 'IgnoreNew'; Priority = 5
     }
-    # run.ps1 restarts the program. This is for the case that run.ps1 itself ends unexpectedly.
-    if (-not $Plan.Schedule) { $settings += @{ RestartCount = 999; RestartInterval = New-TimeSpan -Minutes 1 } }
     $task = @{
         TaskPath = $SdtTaskPath; TaskName = $Plan.Name; Description = $Plan.Description; Force = $true
         Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
         Trigger = Get-Trigger $Plan
         Settings = New-ScheduledTaskSettingsSet @settings
     }
-    if ($Credential) {
+    if (Test-PasswordAccount $Plan) {
         $task += @{ User = $Credential.UserName; Password = $Credential.GetNetworkCredential().Password; RunLevel = 'Highest' }
     } elseif ($Plan.Account.EndsWith('$')) {
         $task.Principal = New-ScheduledTaskPrincipal -UserId $Plan.Account -LogonType Password -RunLevel Highest
@@ -231,7 +314,9 @@ function Set-NativeService($Plan) {
         'S-1-5-20' { 'NT AUTHORITY\NetworkService' }
         default { $Plan.Account }
     }
-    $change = @{ PathName = $command; StartName = $account; StartPassword = $(if ($Credential) { $Credential.GetNetworkCredential().Password } else { '' }) }
+    $change = @{ PathName = $command; StartName = $account }
+    # Only with a password: Windows refuses an empty one.
+    if (Test-PasswordAccount $Plan) { $change.StartPassword = $Credential.GetNetworkCredential().Password }
     $result = Get-CimInstance Win32_Service -Filter "Name='$($Plan.Name)'" | Invoke-CimMethod -MethodName Change -Arguments $change
     if ($result.ReturnValue -ne 0) { throw "Windows did not accept the service, Win32_Service.Change returned $($result.ReturnValue)." }
     $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$($Plan.Name)"
@@ -249,6 +334,7 @@ function Set-NativeService($Plan) {
 # Returns nothing when the service works, or the reason why it does not.
 function Wait-Ready($Plan) {
     $end = [DateTime]::UtcNow.AddSeconds($Plan.HealthTimeout)
+    $started = [System.IO.File]::GetLastWriteTimeUtc((Get-RequestFile $Plan.Name))
     $stable = 0
     $reason = "it did not become ready within $($Plan.HealthTimeout) seconds"
     while ([DateTime]::UtcNow -lt $end) {
@@ -259,7 +345,8 @@ function Wait-Ready($Plan) {
             $running = $status -eq 'Running'
         } else {
             $state = Get-RunState $Plan.Name
-            if (-not $state) { continue }
+            # An older one is from the version before.
+            if (-not $state -or [System.IO.File]::GetLastWriteTimeUtc((Join-Path (Get-LogFolder $Plan.Name) 'state.json')) -lt $started) { continue }
             if ($state.Starts -gt 1 -or 'stopped', 'failed' -contains $state.State) { return 'it stopped right after the start' }
             $running = $state.State -eq 'running'
         }
@@ -292,7 +379,8 @@ function Install-Plan($Plan) {
         Initialize-Folder $Plan $sid
     }
     Write-Plan $Plan
-    Remove-Item -LiteralPath (Join-Path (Get-LogFolder $Plan.Name) 'state.json') -ErrorAction SilentlyContinue
+    # It starts with Start-Installed, and not already with the trigger of the next minute.
+    if (-not $Plan.Native -and -not $Plan.Schedule) { [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'stop') }
     if (-not $Plan.Native) { Register-Task $Plan $sid }
 }
 
@@ -304,44 +392,58 @@ function Uninstall-Plan($Plan) {
     } elseif (Get-ServiceTask $Plan.Name) {
         Unregister-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Plan.Name -Confirm:$false
     }
-    Remove-Item -LiteralPath (Get-InstallFolder $Plan.Name) -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-InstallFolder $Plan.Name
 }
 
-function Install-Service($Plan, $Old) {
-    $wasRunning = $false
-    if ($Old) {
-        $wasRunning = if ($Old.Native) { "$((Get-Service -Name $Old.Name).Status)" -eq 'Running' } else { Test-TaskRunning $Old.Name }
-        Write-Host "Stopping the installed version of $($Plan.Name)"
-        Stop-Installed $Old
-    }
-    $reason = ''
-    try {
-        Install-Plan $Plan
-        if (-not $Plan.Schedule) {
-            Start-Installed $Plan
-            $reason = Wait-Ready $Plan
-        }
-    } catch { $reason = $_.Exception.Message }
-    if (-not $reason) { return $true }
-
-    Write-Host "ERROR: $($Plan.Name) did not come up: $reason."
+function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason) {
+    Write-Host "ERROR: $($Plan.Name) did not come up: $Reason."
     if (-not $Plan.Native) {
         Write-Host 'Its last log lines:'
         Get-LogTail $Plan.Name | ForEach-Object { Write-Host "  $_" }
     } else {
         Write-Host '  Windows keeps the reason in the event log: Get-WinEvent -LogName Application, System -MaxEvents 20'
     }
-    Stop-Installed $Plan
+    # Every step is tried, whatever happened to the one before.
+    try { Stop-Installed $Plan } catch { Write-Host "  $($_.Exception.Message)" }
     if (-not $Old) {
         Uninstall-Plan $Plan
         Write-Host 'It was removed again.'
-        return $false
+        return
     }
     Write-Host 'Putting the previous version back'
-    Install-Plan $Old
-    if ($wasRunning) { Start-Installed $Old }
-    elseif (-not $Old.Schedule) { Write-Host 'It was not running before, so it was not started.' }
-    return $false
+    try {
+        Revoke-Access $Plan $Old
+        Install-Plan $Old
+    } catch { Write-Host "  This did not work completely: $($_.Exception.Message)" }
+    if ($Old.Schedule) { return }
+    if (-not $WasRunning) { Write-Host 'It was not running before, so it was not started.'; return }
+    try { Start-Installed $Old } catch { Write-Host "  It could not be started: $($_.Exception.Message)" }
+}
+
+function Install-Service($Plan, $Old) {
+    $wasRunning = $false
+    if ($Old) { $wasRunning = if ($Old.Native) { "$((Get-Service -Name $Old.Name).Status)" -eq 'Running' } else { Test-TaskRunning $Old.Name } }
+    $reason = 'the installation was interrupted'
+    try {
+        if ($Old) {
+            Write-Host "Stopping the installed version of $($Plan.Name)"
+            # Otherwise the schedule could start it while its files are replaced. The registration switches it on again.
+            if (-not $Old.Native -and (Get-ServiceTask $Old.Name)) { $null = Disable-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Old.Name }
+            Stop-Installed $Old
+            Revoke-Access $Old $Plan
+        }
+        Install-Plan $Plan
+        if ($Plan.Schedule) { $reason = '' } else {
+            Start-Installed $Plan
+            $reason = Wait-Ready $Plan
+        }
+    } catch {
+        $reason = $_.Exception.Message
+    } finally {
+        # Also runs after Ctrl+C.
+        if ($reason) { Restore-Previous $Plan $Old $wasRunning $reason }
+    }
+    return -not $reason
 }
 
 function Show-Result($Plan) {
@@ -390,7 +492,8 @@ try {
     $plan = $plan | ConvertTo-Json -Depth 5 | ConvertFrom-Json
     $old = Get-InstalledPlan $plan.Name
     Assert-Installed $plan $old
-    Assert-Account $plan
+    Assert-Account $plan $old
+    Assert-NoLink $plan
     Assert-FolderSafety $plan
     if ($docker) { Assert-Docker $plan }
     Write-Host "All checks passed for $($plan.Name) ($($plan.Type))."

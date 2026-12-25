@@ -24,6 +24,7 @@ UNIT_DIR=/etc/systemd/system
 # Whoever can change these files decides what the service runs, for Docker with the rights of root.
 check_folder_safety() {
     local path parent unsafe=() foreign=()
+    local -A parents=()
     local paths=("$CONFIG_DIR" "$CONFIG_FILE")
     [ -z "$ENV_FILE" ] || paths+=("$ENV_FILE")
     [ "$TYPE" != program ] || paths+=("$PROGRAM")
@@ -32,13 +33,18 @@ check_folder_safety() {
         # -L: a link always looks writable, its target counts
         [ -z "$(find -L "$path" -maxdepth 0 -perm /022)" ] || unsafe+=("$path")
         [ -z "$(find -L "$path" -maxdepth 0 ! -user 0)" ] || foreign+=("$path")
+        for parent in "$(dirname "$path")" "$(dirname "$(realpath "$path")")"; do
+            while [ "$parent" != / ]; do
+                [ "$parent" == "$CONFIG_DIR" ] || parents[$parent]=1
+                parent=$(dirname "$parent")
+            done
+        done
     done
-    # In a world-writable parent folder, another user could rename the folder and put a new one in its place. The sticky
-    # bit, which /tmp has, prevents that.
-    parent=$(dirname "$CONFIG_DIR")
-    while [ "$parent" != / ]; do
-        [ -z "$(find "$parent" -maxdepth 0 -perm -002 ! -perm -1000)" ] || unsafe+=("$parent")
-        parent=$(dirname "$parent")
+    # Whoever can write to a folder above can rename what is in it and put something else in its place. The sticky bit,
+    # which /tmp has, prevents that. The group root has no other members.
+    for parent in "${!parents[@]}"; do
+        [ -z "$(find -L "$parent" -maxdepth 0 ! -perm -1000 \( -perm -002 -o -perm -020 ! -group 0 \))" ] || unsafe+=("$parent")
+        [ -z "$(find -L "$parent" -maxdepth 0 ! -user 0)" ] || foreign+=("$parent")
     done
     if [ "${#unsafe[@]}" -gt 0 ]; then
         fail "Other users can change what this service runs:" "${unsafe[@]}" \
@@ -68,8 +74,17 @@ account_can() {
     fi
 }
 
+# An account that was there before belongs to something else, such as the user backup of Debian.
+is_own_account() {
+    [ "$(getent passwd "$1" | cut -d: -f5)" == "$ACCOUNT_COMMENT" ] || { is_installed && grep -qx "User=$1" "$UNIT_DIR/$NAME.service"; }
+}
+
 check_program() {
-    if [ -n "${CONF[ACCOUNT]:-}" ]; then
+    if [ -z "${CONF[ACCOUNT]:-}" ]; then
+        ! id "$ACCOUNT" > /dev/null 2>&1 || is_own_account "$ACCOUNT" ||
+            fail "An account named $ACCOUNT already exists, and this toolkit did not create it." \
+                "Choose another NAME, or write ACCOUNT=$ACCOUNT if the service is meant to run as this account."
+    else
         id "$ACCOUNT" > /dev/null 2>&1 || fail "ACCOUNT $ACCOUNT does not exist." \
             "Create it first, or leave ACCOUNT out: the installer then creates the system account $NAME."
     fi
@@ -114,7 +129,10 @@ check_docker() {
 is_installed() { [ -f "$UNIT_DIR/$NAME.service" ] && grep -qF "$MARKER" "$UNIT_DIR/$NAME.service"; }
 
 check_unit_name() {
-    is_installed && return 0
+    if systemctl cat "$NAME.timer" > /dev/null 2>&1 && ! grep -qsF "$MARKER" "$UNIT_DIR/$NAME.timer"; then
+        fail "A timer named $NAME already exists, and this toolkit did not create it." "Choose another NAME in $CONFIG_FILE."
+    fi
+    ! is_installed || return 0
     if systemctl cat "$NAME.service" > /dev/null 2>&1; then
         fail "A service named $NAME already exists, and this toolkit did not create it." "Choose another NAME in $CONFIG_FILE."
     fi
@@ -137,7 +155,7 @@ prepare_account() {
     if ! id "$ACCOUNT" > /dev/null 2>&1; then
         echo "Creating the system account $ACCOUNT"
         useradd --system --user-group --no-create-home --home-dir "/var/lib/$NAME" \
-            --shell "$(type -P nologin || echo /bin/false)" "$ACCOUNT"
+            --comment "$ACCOUNT_COMMENT" --shell "$(type -P nologin || echo /bin/false)" "$ACCOUNT"
     fi
     for path in "${WRITABLE_PATHS[@]}"; do
         install -d -o "$ACCOUNT" -g "$(id -gn "$ACCOUNT")" -- "$path"
@@ -182,9 +200,9 @@ service_property() { systemctl show -p "$1" --value "$NAME.service"; }
 
 # Waits until the service works, and fails when it stops, restarts or never answers.
 wait_until_ready() {
-    local waited=0 stable=0 health=""
+    local end=$((SECONDS + CONF[HEALTH_TIMEOUT])) stable=0 health=""
     REASON="it did not become ready within ${CONF[HEALTH_TIMEOUT]} seconds"
-    while [ "$waited" -le "${CONF[HEALTH_TIMEOUT]}" ]; do
+    while [ "$SECONDS" -le "$end" ]; do
         case "$(service_property ActiveState)" in
             active) ;;
             failed)
@@ -211,62 +229,79 @@ wait_until_ready() {
             [ "$stable" -lt 5 ] || return 0
         fi
         sleep 1
-        waited=$((waited + 1))
     done
     return 1
 }
 
-install_units() {
-    local backup had_service=no had_timer=no was_active=no
-    backup=$(mktemp -d)
-    # shellcheck disable=SC2064
-    trap "rm -rf '$backup'" EXIT
-    if is_installed; then
-        had_service=yes
-        cp -p "$UNIT_DIR/$NAME.service" "$backup/"
-        if [ -f "$UNIT_DIR/$NAME.timer" ]; then
-            had_timer=yes
-            cp -p "$UNIT_DIR/$NAME.timer" "$backup/"
-        fi
-        ! systemctl is-active --quiet "$NAME.service" "$NAME.timer" || was_active=yes
+# Runs at every end of the script, also after an error, Ctrl+C or a lost connection. Between the first change and the
+# moment the new version works, that means: put the old one back.
+# shellcheck disable=SC2329 # the trap below calls it
+on_exit() {
+    local status=$?
+    trap '' INT TERM HUP PIPE
+    set +e
+    if [ "$CHANGING" == yes ]; then
+        status=1
+        restore_previous
     fi
-    render_service > "$backup/new.service"
-    [ -z "$TIMER_LINES" ] || render_timer > "$backup/new.timer"
+    [ -z "$BACKUP" ] || rm -rf "$BACKUP"
+    exit "$status"
+}
 
-    [ "$TYPE" != program ] || prepare_account
-    if [ "$had_service" == yes ]; then
-        echo "Stopping the installed version of $NAME"
-        stop_units
-        remove_units
-    fi
-
-    echo "Writing $UNIT_DIR/$NAME.service"
-    write_unit "$UNIT_DIR/$NAME.service" < "$backup/new.service"
-    [ -z "$TIMER_LINES" ] || write_unit "$UNIT_DIR/$NAME.timer" < "$backup/new.timer"
-
-    REASON="systemd could not start it"
-    if start_units && { [ -n "$TIMER_LINES" ] || wait_until_ready; }; then
-        return 0
-    fi
-
+restore_previous() {
     echo "ERROR: $NAME did not come up: $REASON. Its last log lines:" >&2
-    journalctl -u "$NAME.service" -n 20 --no-pager -o cat >&2 || true
+    journalctl -u "$NAME.service" -n 20 --no-pager -o cat >&2
     stop_units
     remove_units
-    if [ "$had_service" == no ]; then
+    if [ ! -f "$BACKUP/$NAME.service" ]; then
         echo "The service was removed again. Its log stays available: journalctl -u $NAME" >&2
-        exit 1
+        return
     fi
     echo "Putting the previous version back" >&2
-    write_unit "$UNIT_DIR/$NAME.service" < "$backup/$NAME.service"
-    [ "$had_timer" == no ] || write_unit "$UNIT_DIR/$NAME.timer" < "$backup/$NAME.timer"
-    if [ "$was_active" == no ]; then
+    if ! write_unit "$UNIT_DIR/$NAME.service" < "$BACKUP/$NAME.service" ||
+        { [ -f "$BACKUP/$NAME.timer" ] && ! write_unit "$UNIT_DIR/$NAME.timer" < "$BACKUP/$NAME.timer"; }; then
+        echo "It could not be written. Copy $BACKUP/$NAME.* to $UNIT_DIR, then run: sudo systemctl daemon-reload" >&2
+        BACKUP="" # keep the files
+        return
+    fi
+    if [ "$WAS_ACTIVE" == no ]; then
         systemctl daemon-reload
         echo "It was not running before, so it was not started." >&2
     elif ! start_units; then
         echo "The previous version did not start either. See: journalctl -u $NAME" >&2
     fi
-    exit 1
+}
+
+install_units() {
+    CHANGING=no WAS_ACTIVE=no BACKUP=""
+    REASON="a step of the installation failed"
+    trap on_exit EXIT
+    trap 'REASON="the installation was interrupted"; exit 1' INT TERM HUP
+    BACKUP=$(mktemp -d)
+    render_service > "$BACKUP/new"
+    [ -z "$TIMER_LINES" ] || render_timer > "$BACKUP/new-timer"
+    if is_installed; then
+        cp -p "$UNIT_DIR/$NAME.service" "$BACKUP/"
+        [ ! -f "$UNIT_DIR/$NAME.timer" ] || cp -p "$UNIT_DIR/$NAME.timer" "$BACKUP/"
+        ! systemctl is-active --quiet "$NAME.service" "$NAME.timer" || WAS_ACTIVE=yes
+    fi
+    [ "$TYPE" != program ] || prepare_account
+
+    CHANGING=yes
+    if [ -f "$BACKUP/$NAME.service" ]; then
+        echo "Stopping the installed version of $NAME"
+        stop_units
+        remove_units
+    fi
+    echo "Writing $UNIT_DIR/$NAME.service"
+    write_unit "$UNIT_DIR/$NAME.service" < "$BACKUP/new"
+    [ -z "$TIMER_LINES" ] || write_unit "$UNIT_DIR/$NAME.timer" < "$BACKUP/new-timer"
+    if ! start_units; then
+        REASON="systemd could not start it"
+        exit 1
+    fi
+    [ -n "$TIMER_LINES" ] || wait_until_ready || exit 1
+    CHANGING=no
 }
 
 print_result() {

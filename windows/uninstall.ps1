@@ -54,7 +54,7 @@ if ($plan.Native) {
 } elseif (Get-ServiceTask $Name) {
     Unregister-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Name -Confirm:$false
 }
-Remove-Item -LiteralPath (Get-InstallFolder $Name) -Recurse -Force
+Remove-InstallFolder $Name
 
 Write-Host "$Name was removed. Its data was not deleted. When you are sure, delete what is left with:"
 foreach ($path in $plan.WritablePaths) { Write-Host "  Remove-Item -Recurse `"$path`"" }

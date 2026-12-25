@@ -39,7 +39,7 @@ To go back later, write the old version into `service.conf` and install.
 with the same settings run different ones, and going back is impossible: the old settings also say `latest`. The toolkit
 also downloads an image only when it is not on the computer yet, so a tag that was moved is not noticed.
 
-To rule out that a tag is moved, name the digest: `IMAGE=nginx:1.30-alpine@sha256:...`
+To rule out that a tag is moved, name the digest: `IMAGE=nginx:1.31-alpine@sha256:...`
 
 **For a program, give each version a folder of its own.** The rollback brings back the settings, not files that were
 overwritten:

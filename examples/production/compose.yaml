@@ -1,0 +1,87 @@
+# A production setup on one server: an application with its database. docs/production/docker.md explains every step.
+# Miniflux, a small news reader, stands in for your application: it needs PostgreSQL, reads secrets from files and has
+# a health check. Replace the service "app" and keep the rest.
+
+# Used by both services below.
+x-defaults: &defaults
+  # The toolkit restarts the project as a whole. This restarts a single container that crashes.
+  restart: on-failure
+  # Without a limit, the log of a container grows until the disk is full.
+  logging: { driver: local }
+  # No process gets more rights than it started with.
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  app:
+    <<: *defaults
+    # Always a fixed version: an update is a decision, and going back is possible.
+    image: miniflux/miniflux:2.3.7
+    ports:
+      # Only this computer. The reverse proxy makes it public.
+      - "127.0.0.1:18083:8080"
+    networks: [frontend, backend]
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      RUN_MIGRATIONS: "1"
+      CREATE_ADMIN: "1"
+      ADMIN_USERNAME: admin
+      # The path of the secret and not the secret itself, so it does not show up in "docker inspect".
+      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      DATABASE_URL_FILE: /run/secrets/database_url
+    secrets: [admin_password, database_url]
+    # The container cannot change its own files. Whoever breaks in cannot leave anything behind.
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # The most it may use. Without it, one container can take the memory of the whole server.
+    mem_limit: 512m
+    pids_limit: 200
+
+  db:
+    <<: *defaults
+    image: postgres:19.0-alpine
+    # No port: only containers in "backend" reach the database.
+    networks: [backend]
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+    secrets: [database_password]
+    volumes:
+      - database:/var/lib/postgresql
+    # The image starts as root, hands the folder to the user "postgres" and continues as that user.
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER, SETGID, SETUID]
+    # PostgreSQL keeps shared data here. The default of 64 MB is too little for larger queries.
+    shm_size: 256m
+    healthcheck:
+      # Over the network, because during its first start the database already answers locally, and then restarts.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app", "-d", "app"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    # Time to finish the last writes.
+    stop_grace_period: 60s
+    mem_limit: 1g
+
+networks:
+  frontend: {}
+  backend:
+    # No way in or out. A database has no reason to open a connection to the internet.
+    internal: true
+
+volumes:
+  database: {}
+
+# Files next to this one, created on the server and never in Git: ./create-secrets.sh
+secrets:
+  admin_password: { file: ./secrets/admin_password }
+  database_password: { file: ./secrets/database_password }
+  database_url: { file: ./secrets/database_url }

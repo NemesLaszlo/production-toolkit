@@ -114,8 +114,15 @@ test_docker_mistakes_are_refused() {
     refuse 2 "A path starts with ./ or /" print
     docker_conf PORT=80
     refuse 2 "PORT '80'" print
-    docker_conf DOCKER_OPTION=--restart=always
-    refuse 2 "the toolkit manages it" print
+    local option
+    for option in --restart=always -d -itd -lservice-deployment-toolkit.service=other --label-file=x; do
+        docker_conf "DOCKER_OPTION=$option"
+        refuse 2 "the toolkit manages it" print
+    done
+    docker_conf "DOCKER_OPTION=-eMODE=d" "DOCKER_OPTION=--label=mine=1" "DESCRIPTION=C:\\data\\"
+    refuse 2 "must not end with a backslash" print
+    docker_conf "DOCKER_OPTION=-eMODE=d" "DOCKER_OPTION=--label=mine=1"
+    expect '"--label=mine=1"' print
     docker_conf "DOCKER_OPTION=memory=1g"
     refuse 2 "must start with a hyphen" print
 }

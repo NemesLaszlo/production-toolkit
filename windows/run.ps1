@@ -1,4 +1,6 @@
 # Runs one installed service or job. The scheduled task starts this script; you never have to.
+# The task of a service tries to start it again every minute, in case that this script itself was ended. Windows ignores
+# that while it runs, and it ends at once when the service is meant to be stopped.
 #
 # Task Scheduler starts programs but does not look after them. This script does what systemd does on Linux: it writes the
 # output to a log file, restarts a program that ends, waits for Docker, and stops the program properly when it is asked to.
@@ -10,7 +12,8 @@ param([string]$PlanFile = (Join-Path $PSScriptRoot 'service.json'))
 $Plan = Read-Plan $PlanFile
 $LogFolder = Join-Path (Split-Path $PlanFile -Parent) 'logs'
 $LogFile = Join-Path $LogFolder 'service.log'
-$StopFile = Join-Path $LogFolder 'stop.request'
+$StateFile = Join-Path $LogFolder 'state.json'
+$RequestFile = Join-Path (Split-Path $PlanFile -Parent) 'request.txt'
 $MaxLogSize = 10MB
 $OldLogs = 5
 $Starts = 0
@@ -79,10 +82,25 @@ function Write-Note([string]$Text) {
 function Write-State([string]$State, [int]$ProcessId = 0, $ExitCode = $null) {
     $text = [ordered]@{ State = $State; Starts = $script:Starts; ProcessId = $ProcessId; ExitCode = $ExitCode; Time = [DateTime]::Now.ToString('s') } | ConvertTo-Json
     # Somebody can be reading the file at this moment. The next state replaces a missed one.
-    try { [System.IO.File]::WriteAllText((Join-Path $LogFolder 'state.json'), $text) } catch { Write-Verbose "$_" }
+    try { [System.IO.File]::WriteAllText($StateFile, $text) } catch { Write-Verbose "$_" }
 }
 
-function Test-StopRequest { return Test-Path -LiteralPath $StopFile }
+# A stop counts until the next start or the next restart of the computer, and for a job only for the run that it
+# interrupts. $Since is that moment.
+function Test-StopRequest {
+    try {
+        return [System.IO.File]::GetLastWriteTimeUtc($RequestFile) -ge $Since -and [System.IO.File]::ReadAllText($RequestFile) -eq 'stop'
+    } catch { return $false } # no request, or somebody writes it at this moment
+}
+
+# After NO_RESTART_EXIT_CODE, the service waits until somebody starts it or the computer again.
+function Test-GivenUp {
+    try {
+        $time = [System.IO.File]::GetLastWriteTimeUtc($StateFile)
+        if ($time -lt $Since -or $time -lt [System.IO.File]::GetLastWriteTimeUtc($RequestFile)) { return $false }
+        return ([System.IO.File]::ReadAllText($StateFile) | ConvertFrom-Json).State -eq 'failed'
+    } catch { return $false }
+}
 
 # Sleeps, but notices a request to stop.
 function Wait-Second([int]$Seconds) {
@@ -195,7 +213,12 @@ function Invoke-Program {
 # ----------------------------------------------------------------------------------------------------------------------
 
 $ExitCode = 0
-Remove-Item -LiteralPath $StopFile -ErrorAction SilentlyContinue
+if ($Plan.Schedule) {
+    $Since = (Get-Process -Id $PID).StartTime.ToUniversalTime()
+} else {
+    $Since = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
+    if ((Test-StopRequest) -or (Test-GivenUp)) { exit 0 }
+}
 try {
     Add-Type -TypeDefinition $NativeCode
     $Job = [SdtNative]::CreateJob()
@@ -223,10 +246,7 @@ while (-not (Test-StopRequest)) {
     Write-State 'stopped' 0 $ExitCode
     if ($reason -eq 'stop') { break }
     Write-Note "Ended with exit code $ExitCode"
-    if ($Plan.Schedule) {
-        Remove-Item -LiteralPath $StopFile -ErrorAction SilentlyContinue
-        exit $(if ($reason -eq 'timeout') { 124 } else { $ExitCode })
-    }
+    if ($Plan.Schedule) { exit $(if ($reason -eq 'timeout') { 124 } else { $ExitCode }) }
     if ($ExitCode -eq $Plan.NoRestartExitCode) {
         Write-Note "Exit code $ExitCode means a mistake in the configuration, so it is not started again"
         Write-State 'failed' 0 $ExitCode
@@ -235,7 +255,6 @@ while (-not (Test-StopRequest)) {
     Write-Note "Starting again in $($Plan.RestartDelay) seconds"
     Wait-Second $Plan.RestartDelay
 }
-Remove-Item -LiteralPath $StopFile -ErrorAction SilentlyContinue
 Write-Note 'Stopped'
 Write-State 'stopped' 0 $ExitCode
 exit 0

@@ -55,17 +55,18 @@ main() {
     fi
 
     echo "Stopping $name"
-    systemctl stop "$name.timer" 2> /dev/null || true
+    ! grep -qsF "$MARKER" "$UNIT_DIR/$name.timer" || systemctl disable --now "$name.timer" > /dev/null 2>&1 || true
     systemctl stop "$name.service" || echo "WARNING: $name did not stop cleanly. See: journalctl -u $name" >&2
-    systemctl disable "$name.timer" "$name.service" > /dev/null 2>&1 || true
-    rm -f "$unit" "$UNIT_DIR/$name.timer"
+    systemctl disable "$name.service" > /dev/null 2>&1 || true
+    rm -f "$unit"
+    ! grep -qsF "$MARKER" "$UNIT_DIR/$name.timer" || rm -f "$UNIT_DIR/$name.timer"
     systemctl daemon-reload
-    systemctl reset-failed "$name.service" "$name.timer" 2> /dev/null || true
+    systemctl reset-failed "$name.service" 2> /dev/null || true
 
     echo "$name was removed. Its data was not deleted. When you are sure, delete what is left with:"
     if [ -n "$account" ]; then
         [ ! -d "/var/lib/$name" ] || echo "  sudo rm -r /var/lib/$name"
-        [ "$account" != "$name" ] || echo "  sudo userdel $name"
+        [ "$(getent passwd "$account" | cut -d: -f5)" != "$ACCOUNT_COMMENT" ] || echo "  sudo userdel $account"
     fi
     [ -z "${volumes// /}" ] || echo "  sudo docker volume rm ${volumes% }"
     [ -z "$image" ] || echo "  sudo docker rmi $image"

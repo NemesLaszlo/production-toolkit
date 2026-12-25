@@ -6,7 +6,8 @@ BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
     if (-not (Test-Administrator)) { throw 'These tests need administrator rights.' }
-    $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    # The scripts run in the edition of PowerShell that runs the tests. run.ps1 always runs in Windows PowerShell.
+    $exe = (Get-Process -Id $PID).Path
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
     # Below C:\Program Files only administrators can write, which the installer insists on.
     $root = Join-Path $env:ProgramFiles 'sdt tests'
@@ -21,7 +22,7 @@ BeforeAll {
         [System.IO.File]::WriteAllLines("$folder\service.conf", [string[]](@("NAME=$Name") + $Lines))
         return $folder
     }
-    # Runs one of the scripts as a user would, in Windows PowerShell, and returns its exit code and output.
+    # Runs one of the scripts as a user would, and returns its exit code and output.
     function Invoke-Script([string]$Script, [string[]]$Arguments) {
         return Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\windows\$Script.ps1") + $Arguments)
     }
@@ -41,6 +42,7 @@ BeforeAll {
             Start-Sleep -Milliseconds 500
         }
     }
+    function Test-Running([string]$Name) { $state = Get-RunState $Name; return $state -and $state.State -eq 'running' }
     function Get-Log([string]$Name) { return (Get-LogTail $Name 200) -join "`n" }
 
     # A web server that counts its visits, in few lines. HttpListener would need a reservation for the account.
@@ -57,7 +59,7 @@ try {
         Set-Content $file $visits
         $stream = $client.GetStream()
         $null = $stream.Read((New-Object byte[] 4096), 0, 4096)
-        $bytes = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Length: 6`r`nConnection: close`r`n`r`nHello!")
+        $bytes = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: text/plain`r`nContent-Length: 6`r`nConnection: close`r`n`r`nHello!")
         $stream.Write($bytes, 0, $bytes.Length)
         $client.Close()
     }
@@ -106,7 +108,7 @@ Start-Sleep 1000
             $null = Install-App 'sdt-rollback'
             (Get-Content "$folder\service.conf") -replace 'VERSION=1', 'VERSION=2' | Set-Content "$folder\service.conf"
             Install-App 'sdt-rollback' 1 | Should -BeLike '*version 2*Putting the previous version back*'
-            Wait-Until { (Get-RunState 'sdt-rollback').State -eq 'running' }
+            Wait-Until { Test-Running 'sdt-rollback' }
             (Get-InstalledPlan 'sdt-rollback').Environment | Should -Be 'VERSION=1'
         } finally { Remove-App 'sdt-rollback' }
     }
@@ -132,6 +134,74 @@ Start-Sleep 1000
         } finally { Remove-App 'sdt-check' }
     }
 
+    It 'stays stopped until it is started again' {
+        try {
+            $null = New-App 'sdt-stop' @() 'Start-Sleep 1000'
+            $null = Install-App 'sdt-stop'
+            (Invoke-Script 'service' 'stop', 'sdt-stop').Code | Should -Be 0
+            # Longer than the interval in which the task looks after run.ps1
+            Start-Sleep 70
+            (Get-RunState 'sdt-stop').State | Should -Be 'stopped'
+            (Invoke-Script 'service' 'start', 'sdt-stop').Code | Should -Be 0
+            Wait-Until { Test-Running 'sdt-stop' }
+        } finally { Remove-App 'sdt-stop' }
+    }
+
+    It 'does not follow a link that the service put in the place of its folders' {
+        $victim = "$root\victim"
+        try {
+            $null = New-Item -ItemType Directory $victim -Force
+            Set-Content "$victim\keep.txt" 'x'
+            $before = (Get-Acl $victim).Sddl
+            $folder = New-App 'sdt-link' 'WRITABLE_PATH=./data' 'Start-Sleep 1000'
+            $null = Install-App 'sdt-link'
+            $null = Invoke-Script 'service' 'stop', 'sdt-link'
+            $logs = Get-LogFolder 'sdt-link'
+            foreach ($path in "$folder\data", $logs) {
+                Remove-Item $path -Recurse -Force
+                $null = cmd.exe /c mklink /J $path $victim
+                Install-App 'sdt-link' 2 | Should -BeLike '*is a link to another folder*'
+                if ($path -ne $logs) { cmd.exe /c rd $path; $null = New-Item -ItemType Directory $path }
+            }
+            (Invoke-Script 'uninstall' '-Name', 'sdt-link').Code | Should -Be 0
+            Test-Path (Get-InstallFolder 'sdt-link') | Should -BeFalse
+            Get-ChildItem $victim | ForEach-Object Name | Should -Be 'keep.txt'
+            (Get-Acl $victim).Sddl | Should -Be $before
+        } finally { Remove-App 'sdt-link' }
+    }
+
+    It 'runs as a user with a password, and checks the password before it stops anything' {
+        $password = 'Aa1!' + [guid]::NewGuid()
+        try {
+            $null = net.exe user sdt-user $password /add
+            # A script with a credential needs a PowerShell of its own.
+            function Install-WithLogin([string]$Text) {
+                $code = "`$p = ConvertTo-SecureString '$Text' -AsPlainText -Force; " +
+                    "& '$repo\windows\install.ps1' -Config '$root\sdt-user\service.conf' -Credential (New-Object pscredential 'sdt-user', `$p); exit `$LASTEXITCODE"
+                return Invoke-Tool $exe '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $code
+            }
+            $folder = New-App 'sdt-user' 'WRITABLE_PATH=./data' '"user: $env:USERNAME"; Start-Sleep 1000'
+            $null = Install-App 'sdt-user'
+            $id = (Get-RunState 'sdt-user').ProcessId
+            Add-Content "$folder\service.conf" 'ACCOUNT=sdt-user'
+            Install-App 'sdt-user' 2 | Should -BeLike '*needs its password*'
+            $result = Install-WithLogin 'wrong'
+            $result.Code | Should -Be 2 -Because $result.Output
+            $result.Output | Should -BeLike '*does not accept the password*'
+            (Get-RunState 'sdt-user').ProcessId | Should -Be $id
+            $result = Install-WithLogin $password
+            $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+            Get-Log 'sdt-user' | Should -BeLike '*user: sdt-user*'
+            # LOCAL SERVICE, the account before, has lost its rights.
+            foreach ($path in (Get-InstallFolder 'sdt-user'), "$folder\data") {
+                (Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Should -Not -Contain 'S-1-5-19'
+            }
+        } finally {
+            Remove-App 'sdt-user'
+            $null = net.exe user sdt-user /delete
+        }
+    }
+
     It 'comes back when run.ps1 itself is killed' {
         try {
             $null = New-App 'sdt-kill' @() 'Start-Sleep 1000'
@@ -141,7 +211,7 @@ Start-Sleep 1000
             Stop-Process -Id $runner -Force
             Start-Sleep 2
             Get-Process -Id $id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-            Wait-Until { (Get-RunState 'sdt-kill').ProcessId -ne $id } 100
+            Wait-Until { (Test-Running 'sdt-kill') -and (Get-RunState 'sdt-kill').ProcessId -ne $id } 100
         } finally { Remove-App 'sdt-kill' }
     }
 }

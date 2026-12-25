@@ -2,7 +2,7 @@
 # Installs, updates, breaks and removes real services. Needs root, systemd and Docker, and leaves nothing behind.
 # Run it on a machine for tests, such as a CI runner, or in a container with tests/linux/run-in-docker.sh.
 #   sudo tests/linux/services.sh [filter]    for example test_docker_
-# The groups program, update, job, docker and compose do not depend on each other and can run at the same time. The group
+# The groups program, update, job, docker, compose and production do not depend on each other and can run at the same time. The group
 # engine restarts Docker, so it runs alone.
 . "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
@@ -136,6 +136,59 @@ EOT
     expect '"1"' grep ExecStart /etc/systemd/system/sdt-rollback.service
 }
 
+test_update_that_is_interrupted_puts_the_old_version_back() {
+    trap 'remove_app sdt-break' EXIT
+    local dir installer
+    dir=$(app sdt-break TYPE=program COMMAND=./app ARGUMENT=1)
+    script "$dir/app" <<< 'exec sleep 1000'
+    install_app sdt-break > /dev/null
+    # Nothing answers there, so the installer waits.
+    printf '%s\n' HEALTH_URL=http://127.0.0.1:9/ HEALTH_TIMEOUT=300 >> "$dir/service.conf"
+    sed -i 's/ARGUMENT=1/ARGUMENT=2/' "$dir/service.conf"
+    "$INSTALL" --config "$dir/service.conf" > "$dir/output" 2>&1 &
+    installer=$!
+    wait_for 10 grep -q '"2"' /etc/systemd/system/sdt-break.service
+    sleep 2
+    kill -HUP "$installer"
+    ! wait "$installer" || die "the exit code is 0"
+    expect "the installation was interrupted" cat "$dir/output"
+    wait_for 5 active sdt-break
+    expect '"1"' grep ExecStart /etc/systemd/system/sdt-break.service
+}
+
+test_update_leaves_a_foreign_timer_and_account_alone() {
+    trap 'remove_app sdt-names; rm -f /etc/systemd/system/sdt-names.timer; systemctl daemon-reload' EXIT
+    local dir
+    dir=$(app sdt-names TYPE=program COMMAND=./app)
+    script "$dir/app" <<< 'exec sleep 1000'
+    printf '[Timer]\nOnCalendar=yearly\nUnit=other.service\n' > /etc/systemd/system/sdt-names.timer
+    systemctl daemon-reload
+    refuse 2 "A timer named sdt-names already exists" install_app sdt-names
+    [ -f /etc/systemd/system/sdt-names.timer ] || die "the timer is gone"
+    rm /etc/systemd/system/sdt-names.timer
+    systemctl daemon-reload
+    useradd --system sdt-names
+    refuse 2 "An account named sdt-names already exists" install_app sdt-names
+    userdel sdt-names
+    install_app sdt-names > /dev/null
+    # The account that the toolkit created itself is used again.
+    expect "userdel sdt-names" "$UNINSTALL" --name sdt-names
+    expect "sdt-names is running" install_app sdt-names
+}
+
+test_update_refuses_a_folder_above_that_others_can_change() {
+    trap 'rm -rf "$ROOT/shared"; remove_app sdt-above' EXIT
+    local dir
+    dir=$(app sdt-above TYPE=program COMMAND=../shared/bin/app)
+    mkdir -p "$ROOT/shared/bin"
+    script "$ROOT/shared/bin/app" <<< 'exec sleep 1000'
+    chgrp 65534 "$ROOT/shared"
+    chmod 775 "$ROOT/shared"
+    refuse 2 "$ROOT/shared" "$INSTALL" --config "$dir/service.conf" --check
+    chmod 755 "$ROOT/shared"
+    expect "All checks passed" "$INSTALL" --config "$dir/service.conf" --check
+}
+
 test_update_first_install_that_fails_leaves_no_service() {
     trap 'remove_app sdt-first' EXIT
     local dir
@@ -229,7 +282,7 @@ test_docker_example_works_and_keeps_its_volume() {
 test_docker_health_check_of_the_image_decides() {
     trap 'remove_app sdt-health' EXIT
     local dir
-    dir=$(app sdt-health TYPE=docker IMAGE=nginx:1.30-alpine "DOCKER_OPTION=--health-cmd=true" DOCKER_OPTION=--health-interval=1s)
+    dir=$(app sdt-health TYPE=docker IMAGE=nginx:1.31-alpine "DOCKER_OPTION=--health-cmd=true" DOCKER_OPTION=--health-interval=1s)
     expect "sdt-health is running" install_app sdt-health
     sed -i 's/--health-cmd=true/--health-cmd=false/' "$dir/service.conf"
     refuse 1 "reports unhealthy" install_app sdt-health
@@ -239,15 +292,15 @@ test_docker_health_check_of_the_image_decides() {
 
 test_docker_leaves_a_foreign_container_alone() {
     trap 'docker rm -f sdt-other > /dev/null; remove_app sdt-other' EXIT
-    app sdt-other TYPE=docker IMAGE=nginx:1.30-alpine > /dev/null
-    docker run -d --name sdt-other nginx:1.30-alpine > /dev/null
+    app sdt-other TYPE=docker IMAGE=nginx:1.31-alpine > /dev/null
+    docker run -d --name sdt-other nginx:1.31-alpine > /dev/null
     refuse 2 "this toolkit did not create it" install_app sdt-other
     expect true docker inspect -f '{{.State.Running}}' sdt-other
 }
 
 test_engine_restart_brings_the_container_back() {
     trap 'remove_app sdt-engine' EXIT
-    app sdt-engine TYPE=docker IMAGE=nginx:1.30-alpine PORT=127.0.0.1:18090:80 HEALTH_URL=http://127.0.0.1:18090/ > /dev/null
+    app sdt-engine TYPE=docker IMAGE=nginx:1.31-alpine PORT=127.0.0.1:18090:80 HEALTH_URL=http://127.0.0.1:18090/ > /dev/null
     install_app sdt-engine > /dev/null
     systemctl restart docker
     wait_for 40 curl -fsS http://127.0.0.1:18090/
@@ -264,6 +317,47 @@ test_compose_example_works_and_keeps_its_volume() {
     expect "kept" docker exec example-compose-cache-1 redis-cli get key
     expect "example-compose_cache-data" "$UNINSTALL" --config "$ROOT/example-compose/service.conf"
     [ -z "$(docker ps -aq --filter label=com.docker.compose.project=example-compose)" ] || die "containers are left"
+}
+
+# Every step of docs/production/docker.md that does not need the internet.
+test_production_example_survives_the_loss_of_its_data() {
+    trap 'remove_app example-production-offsite; remove_app example-production-backup; remove_app example-production
+        docker volume rm example-production_database sdt-restic > /dev/null 2>&1' EXIT
+    example production example-production
+    local dir="$ROOT/example-production" db=example-production-db-1 dump
+    expect "admin_password created" "$dir/create-secrets.sh"
+    expect "admin_password exists and is kept" "$dir/create-secrets.sh"
+    expect "example-production is running" install_app example-production
+    expect '"username":"admin"' curl -fsS -u "admin:$(cat "$dir/secrets/admin_password")" http://127.0.0.1:18083/v1/me
+    [ -z "$(docker port "$db")" ] || die "the database can be reached from outside"
+    ! grep -qF "$(cat "$dir/secrets/database_password")" <<< "$(docker inspect example-production-app-1 "$db")" || die "docker inspect shows a password"
+    docker exec "$db" psql -qU app -c "CREATE TABLE marker AS SELECT 'kept' AS text"
+
+    "$INSTALL" --config "$dir/backup/service.conf" > /dev/null
+    systemctl start example-production-backup || die "$(log example-production-backup)"
+    dump=$(find "$dir/backup/dumps" -name '*.dump')
+    [ -s "$dump" ] || die "there is no dump"
+    [ "$(stat -c %a "$dump")" == 600 ] || die "others can read the dump"
+
+    printf '%s\n' RESTIC_PASSWORD=test RESTIC_REPOSITORY=/repo > "$dir/offsite/restic.env"
+    chmod 600 "$dir/offsite/restic.env"
+    echo VOLUME=sdt-restic:/repo >> "$dir/offsite/service.conf"
+    "$INSTALL" --config "$dir/offsite/service.conf" > /dev/null
+    systemctl start example-production-offsite || die "$(log example-production-offsite)"
+    log_has example-production-offsite "no errors were found" || die "$(log example-production-offsite)"
+
+    # The disk is lost: only the copy in the other place is left.
+    "$UNINSTALL" --name example-production > /dev/null
+    docker volume rm example-production_database > /dev/null
+    rm "$dump"
+    docker run --rm --env-file "$dir/offsite/restic.env" -v sdt-restic:/repo -v "$dir/restored:/restored" restic/restic:0.20.0 \
+        restore latest --target /restored > /dev/null
+    install_app example-production > /dev/null
+    docker stop example-production-app-1 > /dev/null
+    docker exec -i "$db" pg_restore -U app -d app --clean --if-exists --single-transaction < "$(find "$dir/restored" -name '*.dump')"
+    systemctl restart example-production
+    wait_for 60 curl -fsS http://127.0.0.1:18083/healthcheck
+    expect kept docker exec "$db" psql -tU app -c "SELECT text FROM marker"
 }
 
 test_job_example_writes_a_backup() {
