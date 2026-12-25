@@ -117,6 +117,7 @@ test_program_health_check_does_not_use_a_proxy() {
     trap 'remove_app sdt-proxy' EXIT
     app sdt-proxy TYPE=program COMMAND=python3 ARGUMENT=-m ARGUMENT=http.server ARGUMENT=--bind ARGUMENT=127.0.0.1 ARGUMENT=18093 \
         HEALTH_URL=http://127.0.0.1:18093/ HEALTH_TIMEOUT=10 > /dev/null
+    unset no_proxy NO_PROXY # they would hide a mistake
     export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9
     expect "sdt-proxy is running" install_app sdt-proxy
 }

@@ -142,8 +142,11 @@ Restart Docker after that, so that it trusts a registry of the company.
 when the list has changed:
 
 ```ini
-# service.conf, on Debian and Ubuntu. RHEL family: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+# service.conf. One of these two lines:
+# Debian, Ubuntu
 VOLUME=/etc/ssl/certs/ca-certificates.crt:/etc/company-ca.pem:ro
+# RHEL family
+# VOLUME=/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:/etc/company-ca.pem:ro
 ENV=SSL_CERT_FILE=/etc/company-ca.pem
 ```
 
@@ -238,7 +241,7 @@ When somebody leaves the team, or a password was in a chat, a ticket or Git: cha
 | What | Save it? |
 |---|---|
 | Database | Yes. It often also holds the keys for logins, so a backup is as secret as the passwords |
-| Uploaded files | Yes, **at the same time** as the database: its rows point to these files |
+| Uploaded files | Yes, **after** the database, in the same run: its rows point to these files, and a file too many does no harm. Pause the job that deletes files meanwhile, or stop the application for exact copies |
 | `service.conf`, Compose file, values, configuration of the proxy | In Git |
 | Passwords, keys, certificates | In the vault, not in the same place as the backup |
 | Files that somebody edited on the server, such as templates | Yes. They are easily forgotten |
@@ -248,7 +251,7 @@ The order when everything is lost:
 
 1. **Stop** all copies of the application, so that nobody writes meanwhile.
 2. Install the **same version** that made the backup. An older one may not be able to read it.
-3. Bring back the **database**, then the **files** of the same time.
+3. Bring back the **database**, then the **files** of the same run.
 4. Bring back **settings and keys**. With another signing key, users have to log in again.
 5. **Empty the cache.** It remembers things that no longer exist.
 6. Start **one** copy, look at its log, log in. Then the others.

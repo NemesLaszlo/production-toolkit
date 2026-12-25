@@ -181,7 +181,8 @@ start twice, so a job should do no harm when it does.
    list of its servers, often called target group or backend pool.
 4. Add it to the call of `rollout.sh`, to monitoring and to the collection of logs.
 
-To take one out: remove it from the load balancer first, and stop it after that.
+To take one out: remove it from the load balancer first. Stop it when its open requests have ended, for example after a minute. An
+open WebSocket is closed then, and has to connect again.
 
 **Logs and monitoring.** Every server only knows its own requests. Collect the logs of all of them in one place, with the name of
 the server in each line. Watch the public address **and** each server: when one of two is down, users notice nothing, and you have

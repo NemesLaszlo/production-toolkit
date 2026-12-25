@@ -88,13 +88,15 @@ Describe 'A program as a scheduled task' -Tag Task {
     }
 
     It 'asks HEALTH_URL past the proxy of a company network' {
-        $before = $env:http_proxy
+        $before = $env:http_proxy, $env:no_proxy
         try {
             $env:http_proxy = 'http://127.0.0.1:9'
-            $null = New-App 'sdt-proxy' 'ENV=PORT=18081', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18081/', 'HEALTH_TIMEOUT=30' $script:web
+            $env:no_proxy = $null
+            $folder = New-App 'sdt-proxy' 'ENV=PORT=18081', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18081/', 'HEALTH_TIMEOUT=30' $script:web
             $null = Install-App 'sdt-proxy'
+            [int](Get-Content "$folder\data\visits") | Should -BeGreaterOrEqual 1
         } finally {
-            $env:http_proxy = $before
+            $env:http_proxy, $env:no_proxy = $before
             Remove-App 'sdt-proxy'
         }
     }

@@ -85,7 +85,8 @@ check_balancer() {
     sed -e "s|__SERVER_NAME__|$name|g" -e 's|__CERTIFICATE__|/test/haproxy.pem|' -e 's|__CA__|/test/cert.pem|' -e 's|__HEALTH_PATH__|/health|' \
         -e "s|__SERVER_1__|$id-web1:443|" -e "s|__SERVER_2__|$id-web2:443|" reverse-proxy/haproxy/haproxy.cfg > "$dir/haproxy.cfg"
     # The image starts without root, and Docker lets it open the ports.
-    docker run -d --name "$id" --label "$run" --network "$run" -v "$files/$id:/test:ro" "$image" haproxy -f /test/haproxy.cfg > /dev/null
+    docker run -d --name "$id" --label "$run" --network "$run" --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
+        -v "$files/$id:/test:ro" "$image" haproxy -f /test/haproxy.cfg > /dev/null
     docker run -d --name "$id-client" --label "$run" --network "$run" -v "$tests:/tests:ro" -v "$files/$id:/test:ro" "$python" \
         python /tests/failover.py "$id" "$name" /test/cert.pem > /dev/null
     until [ -n "$(docker logs "$id-client" 2>&1)" ]; do sleep 0.5; done
@@ -98,6 +99,18 @@ check_balancer() {
     docker logs "$id-client" 2>&1 | grep -v '^ready' || true
     docker run --rm --label "$run" --network "$run" -v "$tests:/tests:ro" -v "$files:/test:ro" "$python" \
         python /tests/check.py "$id" "$name" /test/cert.pem || result=1
+    if docker run --rm --label "$run" --network "container:$id" "$python" python -c '
+import http.client, ssl
+connection = http.client.HTTPSConnection("[::1]", timeout=10, context=ssl._create_unverified_context())
+connection.request("GET", "/health")
+plain = http.client.HTTPConnection("[::1]", timeout=10)
+plain.request("GET", "/")
+raise SystemExit((connection.getresponse().status, plain.getresponse().status) != (200, 301))'; then
+        echo "ok    it also answers over IPv6"
+    else
+        echo "FAIL  it does not answer over IPv6"
+        result=1
+    fi
     [ "$result" -eq 0 ] || { docker logs "$id" 2>&1 | tail -n 20; return 1; }
 }
 
