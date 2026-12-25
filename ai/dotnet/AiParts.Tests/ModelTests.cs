@@ -64,13 +64,17 @@ public class ModelTests
     }
 
     [Fact]
-    public async Task Both_forms_of_a_refusal_are_recognised()
+    public async Task Every_form_of_a_refusal_is_recognised()
     {
         using var question = new FakeService((400, """{"error":{"code":"content_filter","message":"The prompt was filtered"}}""", null));
         await Fails(CallProblem.Refused, question);
         using var answer = new FakeService(Reply("", "content_filter"));
         await Fails(CallProblem.Refused, answer);
-        Assert.Equal((1, 1), (question.Requests, answer.Requests));
+        using var policy = new FakeService((400, """{"error":{"code":"invalid_prompt","message":"Your prompt was flagged"}}""", null));
+        await Fails(CallProblem.Refused, policy);
+        using var words = new FakeService(Reply(null, refusal: "I cannot help with that."));
+        await Fails(CallProblem.Refused, words);
+        Assert.Equal((1, 1, 1, 1), (question.Requests, answer.Requests, policy.Requests, words.Requests));
     }
 
     [Fact]
@@ -90,14 +94,24 @@ public class ModelTests
         using var silent = new FakeService((0, "", null));
         await Fails(CallProblem.Unavailable, silent, budget: new CallBudget(4, TimeSpan.FromSeconds(1)));
         using var closed = new CancellationTokenSource(200);
+        CallRecord? record = null;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            ModelCall.AskAsync<Answer>(silent.Client, "title-v1", "s", "d", Quick, cancel: closed.Token));
+            ModelCall.AskAsync<Answer>(silent.Client, "title-v1", "s", "d", Quick, log: r => record = r, cancel: closed.Token));
+        Assert.Equal(CallProblem.Cancelled, record!.Problem);
+    }
+
+    [Fact]
+    public async Task An_attempt_that_hangs_leaves_time_for_the_next_one()
+    {
+        using var service = new FakeService((0, "", null), Reply(Good));
+        await Ask(service, budget: new CallBudget(2, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1)));
+        Assert.Equal(2, service.Requests);
     }
 
     private static readonly CatalogueEntry[] Entries = [new("1", "Garden chair"), new("2", "Office chair"), new("3", "Desk lamp")];
 
-    private static Catalogue NewCatalogue(FakeEmbeddings embeddings) => new(Entries, new VectorIndex<string>(
-        Entries.Select(entry => KeyValuePair.Create(entry.Id, (ReadOnlyMemory<float>)FakeEmbeddings.Vector(entry.Name)))), embeddings);
+    private static Catalogue NewCatalogue(FakeEmbeddings embeddings, Action<Exception>? onProblem = null) => new(Entries, new VectorIndex<string>(
+        Entries.Select(entry => KeyValuePair.Create(entry.Id, (ReadOnlyMemory<float>)FakeEmbeddings.Vector(entry.Name)))), embeddings, onProblem);
 
     [Fact]
     public async Task A_name_from_the_model_becomes_a_real_entry_or_nothing()
@@ -106,19 +120,36 @@ public class ModelTests
         var catalogue = NewCatalogue(new FakeEmbeddings());
         var shown = await catalogue.ShortlistAsync("a chair for the garden", 2, cancel);
         Assert.Equal(["1", "2"], shown.Select(entry => entry.Id));
-        Assert.Equal("2", (await catalogue.ResolveAsync("2", "whatever", shown, cancel: cancel))?.Id);
-        Assert.Null(await catalogue.ResolveAsync("3", "zzz", shown, cancel: cancel)); // it exists, and was not on the list
-        Assert.Equal("3", (await catalogue.ResolveAsync(null, " desk LAMP ", shown, cancel: cancel))?.Id);
-        Assert.Equal("1", (await catalogue.ResolveAsync("99", "chair, garden", shown, cancel: cancel))?.Id);
-        Assert.Null(await catalogue.ResolveAsync(null, "submarine", shown, cancel: cancel));
+        var resolved = await catalogue.ResolveAsync([
+            new("2", "whatever"),
+            new("3", "zzz"), // it exists, and was not on the list
+            new(null, " desk LAMP "),
+            new("99", "chair, garden"),
+            new(null, "submarine"),
+            new(null, null),
+        ], shown, cancel: cancel);
+        Assert.Equal(["2", null, "3", "1", null, null], resolved.Select(entry => entry?.Id));
+    }
+
+    [Fact]
+    public void Only_entries_that_fit_into_the_prompt_count_as_shown()
+    {
+        var (prompt, shown) = Catalogue.ToPrompt(Entries, 32); // the first line has 17 characters, the second one too
+        Assert.Equal("<list>\n1 | Garden chair\n</list>", prompt);
+        Assert.Equal("1", Assert.Single(shown).Id);
     }
 
     [Fact]
     public async Task Without_vectors_the_names_are_compared()
     {
-        var shown = await NewCatalogue(new FakeEmbeddings { Broken = true })
-            .ShortlistAsync("we need a desk lamp", 10, TestContext.Current.CancellationToken);
+        var cancel = TestContext.Current.CancellationToken;
+        var problems = new List<Exception>();
+        var catalogue = NewCatalogue(new FakeEmbeddings { Broken = true }, problems.Add);
+        var shown = await catalogue.ShortlistAsync("we need a desk lamp", 10, cancel);
         Assert.Equal("3", Assert.Single(shown).Id);
+        var resolved = await catalogue.ResolveAsync([new("3", "lamp"), new(null, "Office chair"), new(null, "chair, garden")], shown, cancel: cancel);
+        Assert.Equal(["3", "2", null], resolved.Select(entry => entry?.Id)); // the answer of the model is not lost
+        Assert.Equal(2, problems.Count);
     }
 
     [Fact]
@@ -152,10 +183,10 @@ public class ModelTests
         Assert.Equal((expected, expected), (error.Problem, record!.Problem));
     }
 
-    private static (int, string, string?) Reply(string text, string finish = "stop") => (200, JsonSerializer.Serialize(new
+    private static (int, string, string?) Reply(string? text, string finish = "stop", string? refusal = null) => (200, JsonSerializer.Serialize(new
     {
         id = "1", @object = "chat.completion", created = 1, model = "test-model",
-        choices = new[] { new { index = 0, finish_reason = finish, message = new { role = "assistant", content = text } } },
+        choices = new[] { new { index = 0, finish_reason = finish, message = new { role = "assistant", content = text, refusal } } },
         usage = new { prompt_tokens = 11, completion_tokens = 5, total_tokens = 16 },
     }), null);
 

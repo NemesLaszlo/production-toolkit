@@ -14,6 +14,7 @@ CREATE TABLE ai_jobs (
     attempts     int         NOT NULL DEFAULT 0,
     claimed_by   uuid,                                  -- a new value for every run. An old run cannot save anything after a new one has started
     created_at   timestamptz NOT NULL DEFAULT now(),
+    started_at   timestamptz,
     heartbeat_at timestamptz,
     finished_at  timestamptz,
     problem      text                                   -- a short reason from a fixed list, never the text of a user
@@ -27,7 +28,7 @@ INSERT INTO ai_jobs (id, kind, subject_id, requested_by) VALUES (:id, :kind, :su
 ON CONFLICT (kind, subject_id) WHERE status IN ('queued', 'running') DO NOTHING RETURNING id;
 
 -- claim: SKIP LOCKED lets several workers ask at the same time. The attempt counts now, so a job that kills the process ends too
-UPDATE ai_jobs SET status = 'running', claimed_by = :claim, attempts = attempts + 1, heartbeat_at = now()
+UPDATE ai_jobs SET status = 'running', claimed_by = :claim, attempts = attempts + 1, started_at = now(), heartbeat_at = now()
 WHERE id = (SELECT id FROM ai_jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING id, kind, subject_id, requested_by, attempts;
 
@@ -38,11 +39,22 @@ UPDATE ai_jobs SET heartbeat_at = now(), step = :step WHERE id = :id AND claimed
 UPDATE ai_jobs SET status = :status, problem = :problem, finished_at = now()
 WHERE id = :id AND claimed_by = :claim AND status = 'running' RETURNING id;
 
+-- release: the application is being updated. The job goes back into the queue, and this attempt does not count
+UPDATE ai_jobs SET status = 'queued', claimed_by = NULL, attempts = attempts - 1
+WHERE id = :id AND claimed_by = :claim AND status = 'running' RETURNING id;
+
 -- cancel
 UPDATE ai_jobs SET status = 'cancelled', finished_at = now() WHERE id = :id AND status IN ('queued', 'running') RETURNING id;
+
+-- expire: every minute, before recover. A job that hangs can still have a heartbeat. Choose more time than all its calls may take together
+UPDATE ai_jobs SET status = 'failed', claimed_by = NULL, problem = 'took too long', finished_at = now()
+WHERE status = 'running' AND started_at < now() - interval '30 minutes';
 
 -- recover: every minute, and at the start. A worker without a heartbeat is dead
 UPDATE ai_jobs SET status = CASE WHEN attempts < 3 THEN 'queued' ELSE 'failed' END, claimed_by = NULL,
     problem = CASE WHEN attempts < 3 THEN NULL ELSE 'stopped too often' END,
     finished_at = CASE WHEN attempts < 3 THEN NULL ELSE now() END
 WHERE status = 'running' AND heartbeat_at < now() - interval '2 minutes';
+
+-- clean: every night
+DELETE FROM ai_jobs WHERE finished_at < now() - interval '90 days';

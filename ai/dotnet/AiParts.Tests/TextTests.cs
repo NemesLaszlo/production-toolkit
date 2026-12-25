@@ -48,13 +48,14 @@ public class TextTests
     {
         Assert.Empty(Citations.Check(Documents, [new Citation("D9", "migration took three weeks", ""), new Citation("7f3a", "x", "")]));
         Assert.Equal("Three weeks [D1], cheaply.", Citations.RemoveUnknownMarkers("Three weeks [D1], cheaply [D9].", Documents));
+        Assert.Equal("Three weeks.", Citations.RemoveUnknownMarkers("Three weeks [D[D9]9].", Documents));
     }
 
     [Fact]
     public void A_long_document_does_not_push_out_the_others()
     {
         var found = Enumerable.Range(1, 20).Select(i => new Chunk("long", "Long", $"text {i}")).Append(new Chunk("short", "Short", "the answer"));
-        var picked = PromptContext.Pick(found);
+        var picked = PromptContext.Pick(found, new ContextLimits(Shortest: 5));
         Assert.Equal([3, 1], picked.Select(document => document.Texts.Count));
         Assert.Equal(["D1", "D2"], picked.Select(document => document.Marker));
     }
@@ -68,7 +69,8 @@ public class TextTests
         Assert.Equal(12, picked.Sum(document => document.Texts.Count));
         // Counted as it is sent: < becomes &lt;, so a chunk has 1,602 characters here.
         Assert.Equal(3, PromptContext.Pick(found, new ContextLimits(Characters: 5_000)).Sum(document => document.Texts.Count));
-        Assert.Empty(PromptContext.Pick([new Chunk("a", "A", new string('x', 50)), new Chunk("b", "B", " ")], new ContextLimits(Characters: 0)));
+        Assert.Empty(PromptContext.Pick([new Chunk("a", "A", new string('x', 50)), new Chunk("b", "B", " ")], new ContextLimits(Characters: 0, Shortest: 0)));
+        Assert.Empty(PromptContext.Pick([new Chunk("a", "A", "Chapter 7")]));
     }
 
     [Fact]
@@ -90,6 +92,7 @@ public class TextTests
         Assert.Equal(new Section("mine", true), section.Dismiss());
         Assert.Equal(new Section("draft 3", true), section.Accept());
         Assert.Null(section.FromModel("mine").Proposal); // the model agrees, so there is nothing to decide
+        Assert.Equal("draft 2", new Section("draft 2").FromModel(" ").Text);
     }
 
     [Fact]

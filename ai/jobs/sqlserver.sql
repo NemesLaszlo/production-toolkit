@@ -12,6 +12,7 @@ CREATE TABLE ai_jobs (
     attempts     int              NOT NULL DEFAULT 0,
     claimed_by   uniqueidentifier NULL,
     created_at   datetime2        NOT NULL DEFAULT sysutcdatetime(),
+    started_at   datetime2        NULL,
     heartbeat_at datetime2        NULL,
     finished_at  datetime2        NULL,
     problem      nvarchar(200)    NULL
@@ -24,7 +25,7 @@ INSERT INTO ai_jobs (id, kind, subject_id, requested_by) VALUES (@id, @kind, @su
 
 -- claim
 WITH next AS (SELECT TOP (1) * FROM ai_jobs WITH (ROWLOCK, UPDLOCK, READPAST) WHERE status = 'queued' ORDER BY created_at)
-UPDATE next SET status = 'running', claimed_by = @claim, attempts = attempts + 1, heartbeat_at = sysutcdatetime()
+UPDATE next SET status = 'running', claimed_by = @claim, attempts = attempts + 1, started_at = sysutcdatetime(), heartbeat_at = sysutcdatetime()
 OUTPUT inserted.id, inserted.kind, inserted.subject_id, inserted.requested_by, inserted.attempts;
 
 -- heartbeat
@@ -35,12 +36,23 @@ WHERE id = @id AND claimed_by = @claim AND status = 'running';
 UPDATE ai_jobs SET status = @status, problem = @problem, finished_at = sysutcdatetime() OUTPUT inserted.id
 WHERE id = @id AND claimed_by = @claim AND status = 'running';
 
+-- release
+UPDATE ai_jobs SET status = 'queued', claimed_by = NULL, attempts = attempts - 1 OUTPUT inserted.id
+WHERE id = @id AND claimed_by = @claim AND status = 'running';
+
 -- cancel
 UPDATE ai_jobs SET status = 'cancelled', finished_at = sysutcdatetime() OUTPUT inserted.id
 WHERE id = @id AND status IN ('queued', 'running');
+
+-- expire
+UPDATE ai_jobs SET status = 'failed', claimed_by = NULL, problem = 'took too long', finished_at = sysutcdatetime()
+WHERE status = 'running' AND started_at < dateadd(minute, -30, sysutcdatetime());
 
 -- recover
 UPDATE ai_jobs SET status = CASE WHEN attempts < 3 THEN 'queued' ELSE 'failed' END, claimed_by = NULL,
     problem = CASE WHEN attempts < 3 THEN NULL ELSE 'stopped too often' END,
     finished_at = CASE WHEN attempts < 3 THEN NULL ELSE sysutcdatetime() END
 WHERE status = 'running' AND heartbeat_at < dateadd(minute, -2, sysutcdatetime());
+
+-- clean
+DELETE FROM ai_jobs WHERE finished_at < dateadd(day, -90, sysutcdatetime());

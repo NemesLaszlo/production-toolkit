@@ -5,19 +5,22 @@ using Microsoft.Extensions.AI;
 
 namespace AiParts;
 
-/// <summary>How long a call may take in total, with all attempts and pauses. Somebody waits for it, or a job holds a place.</summary>
-public sealed record CallBudget(int Attempts, TimeSpan Total)
+/// <summary>
+/// How long a call may take in total, with all attempts and pauses. Somebody waits for it, or a job holds a place.
+/// PerAttempt ends an attempt that hangs, so that there is time left for the next one.
+/// </summary>
+public sealed record CallBudget(int Attempts, TimeSpan Total, TimeSpan? PerAttempt = null)
 {
     /// <summary>Somebody looks at the screen: one attempt. A second one would only make them wait longer.</summary>
     public static CallBudget Request { get; } = new(1, TimeSpan.FromSeconds(60));
 
     /// <summary>A job in the background can wait until the service has room again.</summary>
-    public static CallBudget Job { get; } = new(4, TimeSpan.FromMinutes(5));
+    public static CallBudget Job { get; } = new(4, TimeSpan.FromMinutes(6), TimeSpan.FromMinutes(2));
 }
 
 public enum CallProblem
 {
-    /// <summary>The content filter stopped the question or the answer. Trying again gives the same.</summary>
+    /// <summary>The content filter stopped the question or the answer, or the model does not want to. Trying again gives the same.</summary>
     Refused,
     /// <summary>The answer was cut off, is no valid JSON, or breaks a rule of your own.</summary>
     BadAnswer,
@@ -25,6 +28,8 @@ public enum CallProblem
     Unavailable,
     /// <summary>Wrong address, no rights, wrong model. A person has to look.</summary>
     Setup,
+    /// <summary>Only in the log: the person closed the page, or the application stops.</summary>
+    Cancelled,
 }
 
 public sealed class ModelCallException(CallProblem problem, string message, Exception? inner = null) : Exception(message, inner)
@@ -58,7 +63,7 @@ public static class ModelCall
         using var limit = new CancellationTokenSource(budget.Total, time);
         using var both = CancellationTokenSource.CreateLinkedTokenSource(cancel, limit.Token);
         ChatResponse<T>? response = null;
-        ModelCallException? problem = null;
+        CallProblem? problem = null;
         var attempt = 0;
         try
         {
@@ -66,13 +71,15 @@ public static class ModelCall
             {
                 attempt++;
                 TimeSpan pause;
+                using var hanging = new CancellationTokenSource(budget.PerAttempt ?? budget.Total, time);
+                using var one = CancellationTokenSource.CreateLinkedTokenSource(both.Token, hanging.Token);
                 try
                 {
                     response = await client.GetResponseAsync<T>(
-                        [new ChatMessage(ChatRole.System, system), new ChatMessage(ChatRole.User, data)], options, cancellationToken: both.Token);
+                        [new ChatMessage(ChatRole.System, system), new ChatMessage(ChatRole.User, data)], options, cancellationToken: one.Token);
                     return Read(response, check);
                 }
-                catch (Exception error) when (error is not (OperationCanceledException or ModelCallException))
+                catch (Exception error) when (error is not ModelCallException && !both.IsCancellationRequested)
                 {
                     var (kind, wait) = Classify(error);
                     pause = wait ?? TimeSpan.FromSeconds(2 * Math.Pow(2.5, attempt - 1));
@@ -82,28 +89,35 @@ public static class ModelCall
                 await Task.Delay(pause, time, both.Token);
             }
         }
-        catch (OperationCanceledException error) when (!cancel.IsCancellationRequested)
-        {
-            problem = new ModelCallException(CallProblem.Unavailable, $"{step}: no answer within {budget.Total.TotalSeconds:0} seconds.", error);
-            throw problem;
-        }
         catch (ModelCallException error)
         {
-            problem = error;
+            problem = error.Problem;
+            throw;
+        }
+        catch (Exception error) when (!cancel.IsCancellationRequested)
+        {
+            problem = CallProblem.Unavailable;
+            throw new ModelCallException(CallProblem.Unavailable, $"{step}: no answer within {budget.Total.TotalSeconds:0} seconds.", error);
+        }
+        catch (Exception)
+        {
+            problem = CallProblem.Cancelled;
             throw;
         }
         finally
         {
             log?.Invoke(new CallRecord(step, response?.ModelId, attempt, time.GetElapsedTime(start),
-                response?.Usage?.InputTokenCount, response?.Usage?.OutputTokenCount, problem?.Problem));
+                response?.Usage?.InputTokenCount, response?.Usage?.OutputTokenCount, problem));
         }
     }
 
     private static T Read<T>(ChatResponse<T> response, Func<T, string?>? check)
     {
-        // A refusal comes in two forms: as an error for the question, and as an empty answer for the answer.
+        // A refusal comes in three forms: as an error for the question, as an empty answer, and as the words of the model itself.
         if (response.FinishReason == ChatFinishReason.ContentFilter)
             throw new ModelCallException(CallProblem.Refused, "The content filter stopped the answer.");
+        if (response.Messages.SelectMany(message => message.Contents).OfType<ErrorContent>().Any())
+            throw new ModelCallException(CallProblem.Refused, "The model refused to answer.");
         if (response.FinishReason == ChatFinishReason.Length)
             throw new ModelCallException(CallProblem.BadAnswer, "The answer was cut off. Allow a longer one, or ask for less.");
         if (!response.TryGetResult(out var result) || result is null)
@@ -111,16 +125,19 @@ public static class ModelCall
         return check?.Invoke(result) is { } wrong ? throw new ModelCallException(CallProblem.BadAnswer, wrong) : result;
     }
 
+    /// <summary>Error codes that mean: not this text. They are part of the message of the error.</summary>
+    private static readonly string[] Refusals = ["content_filter", "content_policy_violation", "invalid_prompt"];
+
     private static (CallProblem Kind, TimeSpan? Wait) Classify(Exception error)
     {
         var status = error switch
         {
             ClientResultException fromSdk => fromSdk.Status, // 0: no answer at all
             HttpRequestException fromHttp => (int)(fromHttp.StatusCode ?? 0),
-            IOException or TimeoutException => 0,
+            IOException or TimeoutException or OperationCanceledException => 0, // cancelled here means: this attempt took too long
             _ => -1,
         };
-        if (status == 400 && error.Message.Contains("content_filter", StringComparison.OrdinalIgnoreCase)) return (CallProblem.Refused, null);
+        if (status == 400 && Refusals.Any(code => error.Message.Contains(code, StringComparison.OrdinalIgnoreCase))) return (CallProblem.Refused, null);
         if (status is 0 or (int)HttpStatusCode.RequestTimeout or (int)HttpStatusCode.TooManyRequests or >= 500)
             return (CallProblem.Unavailable, RetryAfter(error));
         return (CallProblem.Setup, null);

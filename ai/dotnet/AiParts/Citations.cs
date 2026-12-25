@@ -37,7 +37,12 @@ public static partial class Citations
     public static string RemoveUnknownMarkers(string text, IReadOnlyList<ContextDocument> documents)
     {
         var known = documents.Select(document => document.Marker).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return MarkerInText().Replace(text, match => known.Contains(match.Groups[1].Value) ? match.Value : "");
+        for (var before = ""; before != text;) // again, because [D[D9]9] becomes [D9]
+        {
+            before = text;
+            text = MarkerInText().Replace(text, match => known.Contains(match.Groups[1].Value) ? match.Value : "");
+        }
+        return text;
     }
 
     private static string Bare(string? marker) => (marker ?? "").Trim().Trim('[', ']');

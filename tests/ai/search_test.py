@@ -156,6 +156,8 @@ check("an area cannot change the filter", "ERROR" in stops(lambda: service.ask("
 questions = json.loads((folder / "questions.example.json").read_text(encoding="utf-8"))
 check("one of two questions finds its document", service.measure(questions, 5) == 0.5)
 check("a place too far down does not count", service.measure(questions[:1], 1) == 0)
+service.measure(questions, 5, ranker=False)
+check("it can be measured without the ranker", not {"queryType", "semanticConfiguration"} & set(calls[-1][2]) and "vectorQueries" in calls[-1][2], calls[-1])
 check("a missing role is explained", "Search Index Data Reader" in stops(lambda: service.call("GET", "indexes/denied")))
 
 print(f"{failed} failed")

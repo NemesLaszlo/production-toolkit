@@ -6,8 +6,9 @@ namespace AiParts;
 /// </summary>
 public sealed record Section(string Text = "", bool WrittenByPerson = false, string? Proposal = null)
 {
+    /// <summary>An empty answer changes nothing. A model that has nothing to say does not delete what is there.</summary>
     public Section FromModel(string text) =>
-        !WrittenByPerson ? new Section(text) : this with { Proposal = text == Text ? null : text };
+        string.IsNullOrWhiteSpace(text) ? this : !WrittenByPerson ? new Section(text) : this with { Proposal = text == Text ? null : text };
 
     public Section FromPerson(string text) => new(text, true, Proposal == text ? null : Proposal);
 

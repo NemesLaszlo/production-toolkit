@@ -1,6 +1,6 @@
 {
   "name": "{name}-run",
-  "description": "Looks for new and changed files. Five minutes is the shortest interval. The application can also start it after an upload.",
+  "description": "Looks for new and changed files. Five minutes is the shortest interval. A program with the role Search Service Contributor can also start it after an upload.",
   "dataSourceName": "{name}-files",
   "skillsetName": "{name}-steps",
   "targetIndexName": "{name}",

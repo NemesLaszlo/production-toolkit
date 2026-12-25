@@ -1,6 +1,9 @@
 namespace AiParts;
 
-/// <summary>Points that a model gives can be useless in ways that no error shows. Log these doubts, and watch how often they come.</summary>
+/// <summary>
+/// Points that a model gives can be useless in ways that no error shows. Give it all points of one run together, log the
+/// doubts, and watch how often they come. A text that gave orders to the model looks like this too.
+/// </summary>
 public static class ScoreCheck
 {
     public static IReadOnlyList<string> Doubts(IReadOnlyCollection<(int Points, string Reason)> scores)

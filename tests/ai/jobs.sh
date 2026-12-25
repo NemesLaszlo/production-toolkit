@@ -92,6 +92,18 @@ for _ in 1 2; do
 done
 check "after three attempts it has failed" 1 "$(count "status = 'failed' AND attempts = 3 AND finished_at IS NOT NULL")"
 
+sql <<< "UPDATE ai_jobs SET started_at = $old, attempts = 1 WHERE id = '$(id 4)';" > /dev/null
+statement expire | sql > /dev/null
+check "ten minutes are not too long" 0 "$(count "problem = 'took too long'")"
+sql <<< "UPDATE ai_jobs SET started_at = ${old/10/40} WHERE id = '$(id 4)';" > /dev/null
+statement expire | sql > /dev/null
+check "a job that hangs is stopped, although its worker is alive" 1 "$(count "status = 'failed' AND problem = 'took too long'")"
+sql <<< "UPDATE ai_jobs SET claimed_by = '$mine', attempts = 1 WHERE id = '$(id 5)';" > /dev/null
+check "a job goes back into the queue when the application stops" 1 "$(statement release id="$(id 5)" claim="$mine" | sql | grep -c 0000)"
+check "and the attempt does not count" 1 "$(count "id = '$(id 5)' AND status = 'queued' AND attempts = 0")"
+statement clean | sql > /dev/null
+check "jobs of today are kept" 40 "$(count '1 = 1')"
+
 check "a finished job is saved" 1 "$(statement finish id="$(id 1)" claim="$mine" status=done problem= | sql | grep -c 0000)"
 check "a finished job cannot be cancelled" 0 "$(statement cancel id="$(id 1)" | sql | grep -c 0000 || true)"
 check "a running job can" 1 "$(statement cancel id="$(id 3)" | sql | grep -c 0000)"
