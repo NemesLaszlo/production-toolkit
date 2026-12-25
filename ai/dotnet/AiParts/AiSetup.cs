@@ -94,6 +94,8 @@ public static class AiSetup
         if (string.IsNullOrWhiteSpace(model)) throw Wrong($"{path}:Model", "is missing");
         if (name is null || !settings.Services.TryGetValue(name, out var service)) throw Wrong($"{path}:Service", $"is '{name}', and Ai:Services has no such name");
         if (service.Endpoint is not { IsAbsoluteUri: true }) throw Wrong($"Services:{name}:Endpoint", "is not a full address");
+        if (service.Endpoint is { Scheme: not "https", IsLoopback: false } && service.SignIn != SignIn.Key)
+            throw Wrong($"Services:{name}:Endpoint", "needs https, or everybody on the way can read the sign-in");
         options.Endpoint = service.Endpoint;
         if (service.SignIn != SignIn.Key)
             return new OpenAIClient(new BearerTokenPolicy(Identity(service.SignIn, service.ClientId), "https://ai.azure.com/.default"), options);

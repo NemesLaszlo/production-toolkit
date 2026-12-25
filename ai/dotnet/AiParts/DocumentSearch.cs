@@ -100,7 +100,9 @@ public sealed partial class DocumentSearch(HttpClient http, SearchSettings setti
             using var response = await http.SendAsync(request, cancel);
             if (attempt == 1 && (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable))
             {
-                await Task.Delay(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(1), cancel);
+                var after = response.Headers.RetryAfter;
+                var wait = after?.Delta ?? after?.Date - DateTimeOffset.UtcNow ?? TimeSpan.FromSeconds(1);
+                await Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, cancel);
                 continue;
             }
             if (!response.IsSuccessStatusCode)
@@ -129,6 +131,7 @@ public static class SearchSetup
         var settings = new SearchSettings();
         section.Bind(settings, options => options.ErrorOnUnknownConfiguration = true);
         if (settings.Endpoint is not { IsAbsoluteUri: true }) throw new InvalidOperationException($"The setting {section.Path}:Endpoint is not a full address.");
+        if (settings.Endpoint is { Scheme: not "https", IsLoopback: false }) throw new InvalidOperationException($"The setting {section.Path}:Endpoint needs https, or everybody on the way can read the sign-in.");
         if (string.IsNullOrWhiteSpace(settings.Index)) throw new InvalidOperationException($"The setting {section.Path}:Index is missing.");
         if (settings.Longest < TimeSpan.FromSeconds(1) || settings.Longest > TimeSpan.FromMinutes(2))
             throw new InvalidOperationException($"The setting {section.Path}:Longest has to be between 1 second and 2 minutes, such as 00:00:15.");

@@ -65,8 +65,8 @@ builder.Services.AddKeyedSingleton<IChatClient>("writer", theirClient);
 
 ## Another value for each environment
 
-.NET reads the settings in this order, and the last one wins: `appsettings.json`, `appsettings.Development.json`, user secrets,
-environment variables. Two underscores in a variable stand for one level.
+.NET reads the settings in this order, and the last one wins: `appsettings.json`, `appsettings.ENVIRONMENT.json`, user secrets (only in
+`Development`), environment variables, the command line. Two underscores in a variable stand for one level.
 Services and models are read once, at the start: restart the application after a change.
 
 ```bash
@@ -86,7 +86,7 @@ every deployment.
 
 ## What is not in the settings
 
-- **The prompt, the temperature and the longest answer** are in the code, next to each other. They are tested together, and a change of one
+- **The prompt, the temperature and the longest answer** belong into the code, next to each other. Test them together, and a change of one
   is a new version (`summary-v2`).
 - **The number of dimensions** is there, but it belongs to your index. Another number needs a [new index](rag.md#into-the-index).
 
@@ -95,7 +95,7 @@ every deployment.
 Every feature has a switch, and it works without a new version. In the example it is `Features:Summary`. A file is read again while the
 application runs, an environment variable only when it starts.
 
-The example also stops one person after 20 calls in a minute. ASP.NET Core counts this in the memory of each copy: enough against a script
+The example also stops one person after 20 calls in a minute. It has no sign-in, so there everybody is the same person: add yours. ASP.NET Core counts this in the memory of each copy: enough against a script
 that runs wild. A limit that has to be exact, such as an amount of money for each customer, is counted in the database.
 
 ## The other settings
@@ -103,6 +103,6 @@ that runs wild. A limit that has to be exact, such as an amount of money for eac
 | Section | Class | What |
 |---|---|---|
 | `Jobs` | `JobSettings` | `Workers` (2), `Paused`, `Poll` (`00:00:02`), `Heartbeat` (`00:00:10`) for the [job worker](model-calls.md#longer-than-a-few-seconds-a-job) |
-| `Search` | `SearchSettings` | `Endpoint`, `Index`, `SignIn`, `Ranker`, `Longest` (`00:00:15`) for the [search](rag.md#a-question) |
+| `Search` | `SearchSettings` | `Endpoint`, `Index`, `SignIn`, `ClientId`, `Ranker`, `Longest` (`00:00:15`) for the [search](rag.md#a-question) |
 
 Write a time with colons. In .NET, `"10"` alone means ten days.

@@ -57,7 +57,7 @@ check() { # check <name> <expected> <actual>
 id() { printf '00000000-0000-0000-0000-%012d' "$1"; }
 rows() { # rows <block> [name=value ...]: how many ids come back. An error of the database ends the test
     local answer
-    answer=$(statement "$@" | sql)
+    answer=$(statement "$@" | sql) || { echo "an error of the database"; return; }
     { grep -c '^0000' || true; } <<< "$answer"
 }
 count() { sql <<< "SELECT count(*) FROM ai_jobs WHERE $1;" | tr -d '[:space:]'; }

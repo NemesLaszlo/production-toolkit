@@ -57,9 +57,10 @@ var ai = app.MapGroup("").RequireRateLimiting("ai").AddEndpointFilter(async (con
 // Somebody waits: one call, and an answer that says what they can do.
 ai.MapPost("/summary", async (Mail mail, [FromKeyedServices("writer")] IChatClient model, ILogger<Mail> logger, CancellationToken cancel) =>
 {
+    if (mail.Problem is { } problem) return problem;
     try
     {
-        return Results.Ok(await Summaries.WriteAsync(model, mail.Text, CallBudget.Request, logger, cancel));
+        return Results.Ok(await Summaries.WriteAsync(model, mail.Text!, CallBudget.Request, logger, cancel));
     }
     catch (ModelCallException error)
     {
@@ -76,11 +77,11 @@ ai.MapPost("/summary", async (Mail mail, [FromKeyedServices("writer")] IChatClie
 // It takes longer: write it down, answer at once, and show the progress.
 if (!string.IsNullOrEmpty(database))
 {
-    ai.MapPost("/jobs", async (Mail mail, ClaimsPrincipal person, DbDataSource data, JobTable queue, CancellationToken cancel) =>
+    ai.MapPost("/jobs", async (Mail mail, ClaimsPrincipal person, JobTable queue, CancellationToken cancel) =>
     {
+        if (mail.Problem is { } problem) return problem;
         var id = Guid.NewGuid();
-        await SummaryJob.SaveMailAsync(data, id, mail.Text, cancel);
-        await queue.EnqueueAsync(id, SummaryJob.Kind, id.ToString(), Name(person), cancel);
+        await queue.EnqueueAsync(id, SummaryJob.Kind, id.ToString(), Name(person), (transaction, stop) => SummaryJob.SaveMailAsync(transaction, id, mail.Text!, stop), cancel);
         return Results.Accepted($"/jobs/{id}", new { id });
     });
 

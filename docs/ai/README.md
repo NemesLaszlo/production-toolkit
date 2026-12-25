@@ -44,11 +44,13 @@ the same as a job, a switch and a limit for each person. Start with a copy of it
 | `PromptContext.cs`, `Citations.cs` | `PromptText.cs` |
 | `Catalogue.cs` | `PromptText.cs`, `VectorIndex.cs` and the package `Microsoft.Extensions.AI` |
 | `ModelCall.cs` | the package `Microsoft.Extensions.AI.OpenAI`, because it knows the errors of this client |
-| `AiSetup.cs` | the packages `Microsoft.Extensions.AI.OpenAI` and `Azure.Identity` |
+| `AiSetup.cs` | the packages `Microsoft.Extensions.AI.OpenAI`, `Azure.Identity` and `Microsoft.Extensions.Configuration.Binder` |
 | `EmbeddingBatches.cs` | `PromptText.cs` and the package `Microsoft.Extensions.AI.OpenAI` |
 | `JobTable.cs` | a file of [`ai/jobs`](../../ai/jobs), and the ADO.NET package of your database: `Npgsql` or `Microsoft.Data.SqlClient` |
 | `JobWorker.cs` | `JobTable.cs`, `ModelCall.cs`, and the line `EmbeddedResource` of [`AiParts.csproj`](../../ai/dotnet/AiParts/AiParts.csproj), which puts the statements into your program |
 | `DocumentSearch.cs` | `PromptContext.cs`, `AiSetup.cs` |
+
+`JobWorker.cs`, `DocumentSearch.cs` and `AiSetup.cs` also use `Microsoft.Extensions.Hosting`. ASP.NET Core has it already.
 
 The ideas do not depend on C# or Azure. `Microsoft.Extensions.AI` has one interface for the models of all providers, so only
 `AiSetup.cs` and `DocumentSearch.cs` know Azure. A provider with another client library also needs its errors in `Classify` in `ModelCall.cs`.

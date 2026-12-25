@@ -88,7 +88,7 @@ public sealed class SummaryJob([FromKeyedServices("writer")] IChatClient model) 
 
 The whole class is in the [example](../../ai/dotnet/Example/Summaries.cs). What the worker does:
 
-1. **Enqueue** when the person clicks. There is one open job for each document, so a second click finds the first one.
+1. **Enqueue** when the person clicks, and save in the same transaction what the job needs. There is one open job for each document, so a second click finds the first one.
 2. **Claim** in a loop, in every copy of the application. Several workers can ask at once, and each gets another job.
 3. **Heartbeat** every ten seconds or so, with the step for the progress on the screen. No row comes back when the job was
    cancelled, or when another worker has it now: stop.
@@ -125,5 +125,5 @@ them take time. [`EmbeddingBatches.cs`](../../ai/dotnet/AiParts/EmbeddingBatches
 var changed = entries.Where(entry => saved.GetValueOrDefault(entry.Id) != EmbeddingBatches.Hash("my-embeddings", 1536, entry.Text));
 await foreach (var (id, vector) in EmbeddingBatches.CreateAsync(embeddings, changed.Select(entry => KeyValuePair.Create(entry.Id, entry.Text)),
     onRefused: (id, error) => logger.LogWarning(error, "No vector for {Id}", id), cancel: cancel))
-    await SaveAsync(id, vector); // at once, so a stop costs nothing that is paid for
+    await SaveAsync(id, vector, hash: ...); // the vector and its hash, at once: a stop costs one group and not all of them
 ```

@@ -95,7 +95,7 @@ public sealed class JobTests : IAsyncLifetime
     private async Task<Guid> EnqueueAsync(string subject = "doc-1", string kind = "work")
     {
         var id = Guid.NewGuid();
-        Assert.True(await _queue.EnqueueAsync(id, kind, subject, "anna", Cancel));
+        Assert.True(await _queue.EnqueueAsync(id, kind, subject, "anna", cancel: Cancel));
         return id;
     }
 
@@ -123,14 +123,16 @@ public sealed class JobTests : IAsyncLifetime
     public async Task A_job_is_done_and_its_result_is_saved_with_it()
     {
         var id = await EnqueueAsync();
-        Assert.False(await _queue.EnqueueAsync(Guid.NewGuid(), "work", "doc-1", "ben", Cancel)); // a second click
+        var second = Guid.NewGuid();
+        Assert.False(await _queue.EnqueueAsync(second, "work", "doc-1", "ben", Save(second), Cancel)); // a second click saves nothing
+        Assert.Equal(0, await SqlAsync("SELECT count(*) FROM results"));
         _handler.Do = (job, _, _) => Task.FromResult(new JobResult(Save: Save(job.Id)));
         await using var host = NewHost();
         await host.StartAsync();
         Assert.Equal(("done", null, "anna"), (await WaitAsync(id, "done")) is var state ? (state.Status, state.Problem, state.RequestedBy) : default);
         Assert.Equal(1, await SqlAsync("SELECT count(*) FROM results"));
         Assert.Equal(0, await _queue.RunningAsync(Cancel));
-        Assert.True(await _queue.EnqueueAsync(Guid.NewGuid(), "work", "doc-1", "ben", Cancel)); // now it is possible again
+        Assert.True(await _queue.EnqueueAsync(Guid.NewGuid(), "work", "doc-1", "ben", cancel: Cancel)); // now it is possible again
     }
 
     [Fact]

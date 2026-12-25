@@ -9,7 +9,8 @@ namespace AiParts;
 /// <summary>Vectors for thousands of texts. Save them with <see cref="Hash"/>, and next time only the texts that changed are done.</summary>
 public static class EmbeddingBatches
 {
-    /// <summary>Save it next to the vector. It changes with the text, the model and the number of dimensions, so vectors of two models never mix.</summary>
+    /// <summary>Save it next to the vector. It changes with the text, the model and the number of dimensions, so vectors of two models never mix.
+    /// If you change how long a text may be, make all vectors again.</summary>
     public static string Hash(string model, int dimensions, string text) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{model}\n{dimensions}\n{text}")));
 
@@ -28,13 +29,15 @@ public static class EmbeddingBatches
         IEmbeddingGenerator<string, Embedding<float>> embeddings, IEnumerable<KeyValuePair<TKey, string>> texts,
         Action<TKey, Exception>? onRefused = null, int group = 100, int longest = 8_000, [EnumeratorCancellation] CancellationToken cancel = default)
     {
-        var open = new Stack<KeyValuePair<TKey, string>[]>(texts
+        using var groups = texts
             .Select(text => KeyValuePair.Create(text.Key, PromptText.Clean(text.Value, longest)))
             .Where(text => !string.IsNullOrWhiteSpace(text.Value))
-            .Chunk(group).Reverse());
+            .Chunk(group).GetEnumerator();
+        var open = new Stack<KeyValuePair<TKey, string>[]>(); // the halves of a group that was refused
         var (works, refusals) = (false, 0);
-        while (open.TryPop(out var some))
+        while (open.Count > 0 || groups.MoveNext())
         {
+            if (!open.TryPop(out var some)) some = groups.Current;
             GeneratedEmbeddings<Embedding<float>> vectors;
             try
             {

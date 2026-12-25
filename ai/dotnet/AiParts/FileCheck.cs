@@ -24,6 +24,7 @@ public static class FileCheck
     public static string? Problem(string fileName, Stream content, FileLimits? limits = null)
     {
         limits ??= new FileLimits();
+        content.Position = 0;
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
         if (!Extensions.Contains(extension)) return $"Files with the ending '{extension}' are not possible. Possible are {string.Join(", ", Extensions)}.";
         if (content.Length == 0) return "The file is empty.";

@@ -39,9 +39,16 @@ public sealed partial class JobTable
     /// <summary>Creates the table. In a real application this belongs into your migrations.</summary>
     public Task SetupAsync(CancellationToken cancel = default) => RunAsync("setup", cancel);
 
-    /// <summary>False when there is an open job for this subject already.</summary>
-    public async Task<bool> EnqueueAsync(Guid id, string kind, string subjectId, string requestedBy, CancellationToken cancel = default) =>
-        await RunAsync("enqueue", cancel, ("id", id), ("kind", kind), ("subject_id", subjectId), ("requested_by", requestedBy)) is not null;
+    /// <summary>False when there is an open job for this subject already. Then nothing was saved.</summary>
+    /// <param name="id">A new one: Guid.NewGuid().</param>
+    /// <param name="kind">The name of the handler.</param>
+    /// <param name="subjectId">What it works on, such as a document.</param>
+    /// <param name="requestedBy">The person.</param>
+    /// <param name="save">What the job needs, in the same transaction: never a job without its data, or data without a job.</param>
+    /// <param name="cancel">Stops it.</param>
+    public Task<bool> EnqueueAsync(
+        Guid id, string kind, string subjectId, string requestedBy, Func<DbTransaction, CancellationToken, Task>? save = null, CancellationToken cancel = default) =>
+        TogetherAsync("enqueue", save, cancel, ("id", id), ("kind", kind), ("subject_id", subjectId), ("requested_by", requestedBy));
 
     public async Task<JobState?> GetAsync(Guid id, CancellationToken cancel = default)
     {
@@ -82,11 +89,15 @@ public sealed partial class JobTable
     /// <param name="problem">Null when it went well, otherwise a word from a fixed list. Never a text of a user.</param>
     /// <param name="save">Writes the result. Use the connection of this transaction.</param>
     /// <param name="cancel">Stops it.</param>
-    public async Task<bool> FinishAsync(Job job, string? problem, Func<DbTransaction, CancellationToken, Task>? save = null, CancellationToken cancel = default)
+    public Task<bool> FinishAsync(Job job, string? problem, Func<DbTransaction, CancellationToken, Task>? save = null, CancellationToken cancel = default) =>
+        TogetherAsync("finish", save, cancel, ("id", job.Id), ("claim", job.Claim), ("status", problem is null ? "done" : "failed"), ("problem", Short(problem)));
+
+    private async Task<bool> TogetherAsync(
+        string name, Func<DbTransaction, CancellationToken, Task>? save, CancellationToken cancel, params (string Name, object? Value)[] parameters)
     {
         await using var connection = await _database.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
-        await using var command = Command("finish", transaction, ("id", job.Id), ("claim", job.Claim), ("status", problem is null ? "done" : "failed"), ("problem", Short(problem)));
+        await using var command = Command(name, transaction, parameters);
         if (await command.ExecuteScalarAsync(cancel) is null) return false;
         if (save is not null) await save(transaction, cancel);
         await transaction.CommitAsync(cancel);

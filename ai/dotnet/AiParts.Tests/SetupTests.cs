@@ -61,12 +61,13 @@ public class SetupTests
     [InlineData("Ai:Chat:writer:Service", "azure", "Ai:Chat:writer:Service is 'azure'")]
     [InlineData("Ai:Chat:writer:Model", "", "Ai:Chat:writer:Model is missing")]
     [InlineData("Ai:Services:local:Key", "", "Ai__Services__local__Key")]
+    [InlineData("Ai:Services:local:SignIn", "AzureCli", "needs https", "http://models.example.com/v1/")]
     [InlineData("Ai:Services:local:Endpoint", "api.example.com", "Ai:Services:local:Endpoint is not a full address")]
     [InlineData("Ai:Embeddings:search:Dimensions", "0", "Ai:Embeddings:search:Dimensions is missing")]
     [InlineData("Ai:Chat:writer:Modle", "x", "Modle")]
-    public void A_wrong_setting_stops_the_start_and_names_itself(string key, string value, string message)
+    public void A_wrong_setting_stops_the_start_and_names_itself(string key, string value, string message, string address = "http://127.0.0.1:1/v1/")
     {
-        var error = Assert.Throws<InvalidOperationException>(() => Build(Good(), new() { [key] = value }));
+        var error = Assert.Throws<InvalidOperationException>(() => Build(Good(address), new() { [key] = value }));
         Assert.Contains(message, error.ToString());
         Assert.DoesNotContain("secret-key", error.ToString());
     }
