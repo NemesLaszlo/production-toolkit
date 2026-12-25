@@ -19,7 +19,7 @@ cp -R "$root/agents/github" .github
 cp "$root/agents/templates/spec.md" docs/specs/TEMPLATE.md
 cp "$root/agents/templates/knowledge.md" docs/kb/TEMPLATE.md
 
-printf '# Copies\n\nKeywords: replicas, scheduled job\n\nThere are three copies.\n' > docs/kb/copies.md
+printf '# Copies\n\nKeywords: %s, replicas, scheduled job\n\nThere are three copies.\n' "customer's" > docs/kb/copies.md
 printf '# Money\n\nKeywords: invoice\n\nAmounts are in cents.\n' > docs/kb/money.md
 echo 'RULE: be kind' > AGENTS.md
 echo 'one' > src/app.txt
@@ -54,6 +54,7 @@ spec '1. It exports. Checked by: test'; gate "a spec" 0 spec "are open"
 spec '1. It exports. Checked by: test
 2. It is fast.'; gate "a point without a check" 1 spec "2. It is fast."
 spec 'It exports.'; gate "a spec without points" 1 spec "no numbered list"
+spec '1. It exports. Checked by: test'; sed -i 's/## Done means/## Done means nothing/' docs/specs/12-export.md; gate "a heading that only looks like it" 1 spec "no numbered list"
 spec '1. It exports. Checked by: test'; echo two >> src/app.txt; gate "a spec that changes code" 1 spec "src/app.txt"
 spec '1. a. Checked by: b'; cp docs/specs/12-export.md docs/specs/12-other.md; gate "two specs for one ticket" 1 spec "exactly one"
 spec '1. a. Checked by: b'; cp docs/specs/12-export.md docs/specs/13-other.md; gate "the spec of another ticket" 1 spec "docs/specs/13-other.md"

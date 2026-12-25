@@ -40,17 +40,25 @@ for (const dialog of [zoom, search]) {
 }
 $$('[data-zoom]').forEach((button) => button.addEventListener('click', () => {
   const image = $('img', button).cloneNode();
+  image.tabIndex = 0;
   $('.zoom-area', zoom).replaceChildren(image);
   zoom.classList.remove('is-large');
   zoom.showModal();
 }));
 // The whole diagram first. A click makes it large, with the place under the finger in the middle.
+$('.zoom-area').addEventListener('keydown', (event) => {
+  if (event.target.tagName !== 'IMG' || !['Enter', ' '].includes(event.key)) return;
+  event.preventDefault();
+  const { left, top, width, height } = event.target.getBoundingClientRect();
+  event.target.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: left + width / 2, clientY: top + height / 2 }));
+});
 $('.zoom-area').addEventListener('click', ({ target: image, currentTarget: area, clientX, clientY }) => {
   if (image === area) return zoom.close();
   const before = image.getBoundingClientRect();
   const [x, y] = [(clientX - before.left) / before.width, (clientY - before.top) / before.height];
   image.style.width = zoom.classList.toggle('is-large') ? `${Math.max(before.width * 2.2, 900)}px` : '';
-  area.scrollTo(x * image.offsetWidth - area.clientWidth / 2, y * image.offsetHeight - area.clientHeight / 2);
+  const [after, frame] = [image.getBoundingClientRect(), area.getBoundingClientRect()];
+  area.scrollBy(after.left + x * after.width - frame.left - area.clientWidth / 2, after.top + y * after.height - frame.top - area.clientHeight / 2);
 });
 
 // ---- the section that is being read ----

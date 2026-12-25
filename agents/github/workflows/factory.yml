@@ -29,6 +29,7 @@ jobs:
       contents: read
       pull-requests: read # to count the open ones
     steps:
+      # Two labels in the same second can both pass. This protects the people who read, it is no exact number.
       - name: Is somebody still reading the last ones?
         env:
           GH_TOKEN: ${{ github.token }}

@@ -45,7 +45,7 @@ case "$station" in
         if [ -z "$specs" ] || [ "$(wc -l <<< "$specs")" -ne 1 ]; then
             finding "There must be exactly one docs/specs/$ISSUE_NUMBER-<name>.md." "$specs"
         else
-            criteria=$(git show ":$specs" | awk '/^## /{ on = /^## Done means/ } on && /^[0-9]+\./')
+            criteria=$(git show ":$specs" | awk '/^## /{ on = /^## Done means[[:space:]]*$/ } on && /^[0-9]+\./')
             [ -n "$criteria" ] || finding "The spec has no numbered list under \"## Done means\"." ""
             unchecked=$(grep -v 'Checked by: *[^ ]' <<< "$criteria" || true)
             [ -z "$unchecked" ] || finding "These lines do not say how they are checked (\"Checked by: ...\")." "$unchecked"

@@ -35,8 +35,9 @@ tools="Read,Grep,Glob,Edit,Write"
 [ "$station" = build ] && tools="$tools,Bash(factory/check.sh)"
 
 # --bare: no settings, hooks or servers of the machine. dontAsk: what is not allowed here is refused, and nobody is asked.
+# The variable keeps the key away from the commands that the agent starts: tests are code, and the agent wrote them.
 # The last message of the agent becomes the text of the pull request.
-printf '%s' "$work" | claude --bare -p \
+printf '%s' "$work" | CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude --bare -p \
     --append-system-prompt "$instructions" \
     --permission-mode dontAsk --allowedTools "$tools" \
     --max-turns 80 --max-budget-usd 10 > "$output"
