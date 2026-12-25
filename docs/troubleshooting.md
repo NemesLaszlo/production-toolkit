@@ -77,7 +77,7 @@ cd /opt/my-app && sudo -u my-app ./my-app
 
 | What you see | Reason and remedy |
 |---|---|
-| "already exists, and this toolkit did not create it" | Something else has the name. The toolkit never touches it. From one of the [old repositories](migration.md)? Uninstall it with its own script first |
+| "already exists, and this toolkit did not create it" | Something else has the name. The toolkit never touches it. |
 | "did not answer within 60 seconds" | Try the address on the server: `curl -v http://127.0.0.1:8080/health`. Does the start only take longer? Raise `HEALTH_TIMEOUT` |
 | `$'\r': command not found` | A Windows program changed the line endings of the scripts. `sed -i 's/\r$//' linux/*.sh` |
 | A change in `compose.yaml` has no effect | The service runs with the copy from the last installation. Install again |

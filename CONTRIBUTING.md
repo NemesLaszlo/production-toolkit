@@ -17,12 +17,15 @@ The tests install real services. Run them in containers or on a machine for test
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
 | `bash tests/reverse-proxy.sh` | Docker and openssl |
 | `bash tests/rollout.sh` | Bash |
+| `dotnet run --project ai/dotnet/AiParts.Tests` | .NET 10 |
+| `bash tests/ai/jobs.sh`, `bash tests/ai/factory.sh` | Docker and .NET 10, and Git |
+| `python3 tests/ai/search_test.py search.json` | Python, and the [description of the API](https://raw.githubusercontent.com/Azure/azure-rest-api-specs/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json) as `search.json` |
 | `npm --prefix site ci`, then `npm --prefix site run preview` | Node.js 24. Shows the website with your changes, and names broken links |
 
 The checks of the code:
 
 ```bash
-docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
 pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1'
 ```
 
@@ -33,10 +36,12 @@ pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettin
   in `docs/configuration.md`.
 - No new dependencies on the server: Bash and the usual tools of a distribution, or Windows PowerShell 5.1. The scripts
   for Windows stay ASCII.
-- Update the docs, and add a line under *Unreleased* in `CHANGELOG.md` when users will notice the change.
+- Update the docs, and add a line under the date in `CHANGELOG.md` when users will notice the change.
 - The diagrams are made with [draw.io](https://www.drawio.com). Change the `.drawio` file and export it again as PNG, at
   200 % with a border of 10.
 - `AGENTS.md` lists the things that must not change. It also describes the Claude Code setup the maintainer works with;
   you do not need it.
 
-By opening a pull request you agree that your contribution is licensed under the [MIT License](LICENSE).
+The repository is not open source: [all rights are reserved](LICENSE). By opening a pull request you confirm that you own the
+rights to your change, or that their owner allows this, and you give László Nemes the right to use, change, publish and license it without limits, as a part of this
+repository and elsewhere. The copyright of the change stays where it is.

@@ -23,7 +23,7 @@ $Starts = 0
 $NativeCode = @'
 using System;
 using System.Runtime.InteropServices;
-public static class SdtNative {
+public static class PtkNative {
     [StructLayout(LayoutKind.Sequential)]
     struct BasicLimits {
         public long ProcessTime, JobTime; public uint Flags; public UIntPtr MinimumSet, MaximumSet;
@@ -137,9 +137,9 @@ function Start-Program {
     }
     $docker = Get-DockerEnvironment $Plan
     foreach ($name in $docker.Keys) { $info.EnvironmentVariables[$name] = $docker[$name] }
-    if ($CanControl) { [SdtNative]::HearCtrlC() }
+    if ($CanControl) { [PtkNative]::HearCtrlC() }
     $process = [System.Diagnostics.Process]::Start($info)
-    if ($CanControl) { $null = [SdtNative]::AddToJob($Job, $process.Handle) }
+    if ($CanControl) { $null = [PtkNative]::AddToJob($Job, $process.Handle) }
     return $process
 }
 
@@ -147,7 +147,7 @@ function Start-Program {
 function Stop-Program($Process) {
     Write-Note "Stopping, with a limit of $($Plan.StopTimeout) seconds"
     if ($Plan.Type -ne 'program') { Remove-OwnContainer $Plan }
-    elseif ($CanControl) { $null = [SdtNative]::SendCtrlC() }
+    elseif ($CanControl) { $null = [PtkNative]::SendCtrlC() }
     return [DateTime]::UtcNow.AddSeconds($Plan.StopTimeout)
 }
 
@@ -221,7 +221,7 @@ if ($Plan.Schedule) {
 }
 try {
     Add-Type -TypeDefinition $NativeCode
-    $Job = [SdtNative]::CreateJob()
+    $Job = [PtkNative]::CreateJob()
     $CanControl = $true
 } catch {
     # Some companies do not allow compiled code in PowerShell. Everything but the polite stop works without it.

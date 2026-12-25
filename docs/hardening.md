@@ -91,7 +91,7 @@ choose it with care.
 | `LOCAL SERVICE` for a task | Few rights on this computer, nobody on the network. **It is shared**: two applications with this account can read each other's data. In a domain, give each its own [group managed service account](windows.md#accounts) |
 | `NT SERVICE\<name>` for a native service | An account of its own, without a password that somebody could learn |
 | Only reading in the folder of the application | The installer grants reading there and writing in each `WRITABLE_PATH`, nothing else |
-| `C:\Program Files\service-deployment-toolkit\<name>` | The settings, and the script that runs the program. Only administrators can change them, because whoever can decides what runs |
+| `C:\Program Files\production-toolkit\<name>` | The settings, and the script that runs the program. Only administrators can change them, because whoever can decides what runs |
 | Folders that others can change are refused | A new folder below `C:\` lets every user write. Installing from there would give each of them the service |
 | Links are refused | The service can write to its data folder and could replace it by a link to another place. The installer does not follow it |
 | `ENV_FILE` | The installer tells you when others can read it, and prints the command that changes it |
@@ -175,14 +175,14 @@ policy opens it, a quota, and a pipeline account that can only change this names
 **See for yourself:** `kubectl auth can-i --list --as=system:serviceaccount:my-app:my-app -n my-app`, and
 [step 7](production/kubernetes.md#7-check-the-network-rules) of the production guide for the network.
 
-## The toolkit and its releases
+## The toolkit itself
 
 | | Why |
 |---|---|
 | Checks before the first change | Folders, links, accounts, containers and services of others: when something is wrong, nothing has happened yet |
 | `service.conf` is read as text | A line in it cannot run a command |
 | The actions of the pipeline are pinned to a commit | A tag that somebody moves does not change what runs with the rights of this repository |
-| Checksums and attestations for each release | You can check [which commit and workflow](security.md#the-toolkit-itself) built a download |
+| Servers take a fixed commit | Its number [belongs to exactly these files](security.md#the-toolkit-itself), and every server has the same ones |
 
 The tests look at the result and not only at the files: they start the examples and check the user, the capabilities,
 the read-only file system and the rating of systemd. In a kind cluster, they check that Kubernetes accepts the chart

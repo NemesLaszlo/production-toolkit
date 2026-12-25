@@ -39,3 +39,10 @@ examples/production/backup/dumps/*
 # The documentation site
 site/node_modules/
 site/dist/
+
+# .NET build output, and your own settings
+ai/dotnet/*/bin/
+ai/dotnet/*/obj/
+ai/search/settings.json
+ai/search/questions.json
+__pycache__/

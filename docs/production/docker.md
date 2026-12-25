@@ -58,7 +58,7 @@ getent group docker                                # nothing after the last colo
 ## 2 The files
 
 ```bash
-sudo cp -r /opt/service-deployment-toolkit/examples/production /opt/my-app
+sudo cp -r /opt/production-toolkit/examples/production /opt/my-app
 cd /opt/my-app && ls
 ```
 
@@ -102,7 +102,7 @@ sudo stat -c '%U %a %n' secrets        # root 700 secrets
 ## 4 Install
 
 ```bash
-cd /opt/service-deployment-toolkit
+cd /opt/production-toolkit
 sudo ./linux/install.sh --config /opt/my-app/service.conf
 ```
 
@@ -142,7 +142,7 @@ cd /opt/my-app/offsite
 sudo install -m 600 restic.env.example restic.env
 sudoedit restic.env                                      # the place, the keys, and a long password
 
-cd /opt/service-deployment-toolkit
+cd /opt/production-toolkit
 sudo ./linux/install.sh --config /opt/my-app/backup/service.conf
 sudo ./linux/install.sh --config /opt/my-app/offsite/service.conf
 sudo systemctl start example-production-backup           # both right now, one after the other
@@ -180,7 +180,7 @@ sudo cp -a restored/data/secrets .
 Install the service, which starts with an empty database. Stop the application, load the newest dump, start it again:
 
 ```bash
-sudo /opt/service-deployment-toolkit/linux/install.sh --config /opt/my-app/service.conf
+sudo /opt/production-toolkit/linux/install.sh --config /opt/my-app/service.conf
 sudo docker stop example-production-app-1
 sudo sh -c 'docker exec -i example-production-db-1 pg_restore -U app -d app --clean --if-exists --single-transaction \
   < "$(ls -t restored/data/dumps/*.dump | head -1)"'
@@ -220,7 +220,7 @@ has the new version then: change it back as well. Best keep the file in Git.
 
 ```bash
 sudoedit /opt/my-app/compose.yaml
-sudo /opt/service-deployment-toolkit/linux/install.sh --config /opt/my-app/service.conf
+sudo /opt/production-toolkit/linux/install.sh --config /opt/my-app/service.conf
 ```
 
 From a pipeline, [step 10 of the Linux guide](linux.md#10-update-from-a-pipeline) does it with `deploy.sh`, which also

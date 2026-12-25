@@ -53,7 +53,7 @@ For a program:
 - every `WRITABLE_PATH`, which then belongs to the account.
 
 For Docker, the unit runs `docker run` in the foreground, so that systemd knows when the container ends and the output
-lands in the journal. See [Docker](docker.md). A Compose file is copied to `/etc/service-deployment-toolkit/my-app.yaml`, and the
+lands in the journal. See [Docker](docker.md). A Compose file is copied to `/etc/production-toolkit/my-app.yaml`, and the
 service runs with this copy.
 
 What the sandbox around a program does, and how to loosen one part of it: [Hardening](hardening.md#programs-on-linux).

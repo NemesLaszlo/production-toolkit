@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The names of the tests are sentences_with_underscores -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <!-- The client of SQL Server asks for an older version with a known hole -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <ProjectReference Include="..\AiParts\AiParts.csproj" />
+    <!-- Builds the example too, and gives its settings to the tests -->
+    <ProjectReference Include="..\Example\Example.csproj" ReferenceOutputAssembly="false" />
+    <None Include="..\Example\appsettings*.json" LinkBase="ExampleSettings" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\search\indexer.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

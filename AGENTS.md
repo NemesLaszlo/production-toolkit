@@ -13,7 +13,7 @@ toolkit needs. Contributors do not have to use it; `CONTRIBUTING.md` is enough f
 | Review | `review-code` | Scope resolved with git, depth by size and risk, every finding refuted with quoted evidence, fixes re-reviewed until clean. |
 | Finish | `finish-work` | Docs moved, checks with their numbers, a report with proposed commit messages. |
 
-Also: `investigate` (root cause before fixing a bug you do not understand), `security-scan` (before a release),
+Also: `investigate` (root cause before fixing a bug you do not understand), `security-scan` (before a larger change lands),
 `unslop` (every text a person will read).
 
 A change is **small** when it touches a few files and none of the keys of `service.conf`, the installation order,
@@ -65,6 +65,8 @@ not available, name opus for the run and record that the second opinion was lost
 | `kubernetes/` | What a cluster needs around the chart: namespace, Gateway, monitoring, secrets |
 | `pipeline/` | Deploy scripts for a server that accept nothing but a version, and `rollout.sh` for several servers |
 | `reverse-proxy/` | Configurations for nginx, Apache and IIS, and HAProxy for several servers |
+| `ai/` | Parts for AI features to copy: `dotnet/` (C#, with an example application), `search/` (Azure AI Search), `jobs/` (a queue in the database) |
+| `agents/` | A skeleton for coding agents in other repositories: gates, scripts, workflows, templates. Not used by this one |
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
 | `site/` | Builds the website from the Markdown files of the repository. A new page also gets a line in `site/build.mjs` |
@@ -73,11 +75,14 @@ not available, name opus for the run and record that the second opinion was lost
 ### Commands and checks
 
 ```bash
-docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
 bash tests/linux/run-in-docker.sh debian:13         # also ubuntu:26.04, ubuntu:24.04, rockylinux/rockylinux:10 and :9
 bash tests/helm.sh
 bash tests/reverse-proxy.sh
 bash tests/rollout.sh
+dotnet run --project ai/dotnet/AiParts.Tests
+bash tests/ai/jobs.sh && bash tests/ai/factory.sh
+python3 tests/ai/search_test.py search.json          # the file is linked in CONTRIBUTING.md
 npm --prefix site ci && npm --prefix site run build      # `run preview` shows it on this computer
 ```
 
@@ -92,24 +97,25 @@ pipeline, or to a machine for tests.
 ### Hard invariants and one-way doors
 
 - A `service.conf` that worked keeps working: keys are added, never renamed or removed, and a default does not change
-  without a major version. The same goes for the values of the chart.
+  without the owner's decision. The same goes for the values of the chart.
 - `service.conf` is parsed, never sourced or executed.
 - Every check comes before the first change. Exit codes: 0 done, 1 rolled back, 2 nothing changed.
 - The examples show the strict way: no root, no capabilities, a read-only file system, a fixed version, `127.0.0.1`. A
   setting that is loosened has a comment that says why, and `docs/hardening.md` stays complete.
 - Never delete data. Never stop, change or remove a service, task or container without the marker or label of the
   toolkit.
-- The marker line in units, the label `service-deployment-toolkit.service`, the task folder and
-  `%ProgramFiles%\service-deployment-toolkit` stay: they are how installed services are found again.
+- The marker line in units, the label `production-toolkit.service`, the task folder and
+  `%ProgramFiles%\production-toolkit` stay: they are how installed services are found again.
 - An installed Linux service does not need the toolkit to run.
 - The website has one package for Markdown and one for its font, and loads nothing from other servers.
 - No new dependencies on the server: Bash and the usual tools, or Windows PowerShell 5.1. The scripts for Windows work in
   PowerShell 7 too, and every test runs in both. Files in `windows/` stay ASCII.
 - Text in the scripts is meant for the person who has to repair something: what is wrong, and the command that helps.
+- The parts in `ai/` stay short and can be copied one by one. They are no package. What was not tried against a real service is
+  named in its guide.
 - Nothing from a private project: no product names, server names or internal details in examples, tests and docs.
 
-### Releasing
+### Versions
 
-Set `version` in `helm/service/Chart.yaml`, move the Unreleased lines in `CHANGELOG.md` under the new version, commit,
-then push the tag `v<version>`. `release.yml` runs the checks of `ci.yml`, packs the toolkit and the chart, and creates
-the GitHub release with checksums and attestations. A tag is the owner's to push.
+There are no releases. `main` is what counts, and a server takes a fixed commit. A change that users notice gets a line in
+`CHANGELOG.md` under its date, and `version` in `helm/service/Chart.yaml` goes up when the chart changes.

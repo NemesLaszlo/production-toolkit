@@ -104,7 +104,7 @@ Commit messages, PR text, comments and docs you touch follow the `/unslop` check
 - Suggest future improvements or extensions when relevant
 - If you see opportunities to refactor existing code you encounter, mention them
 
-## Project notes (service-deployment-toolkit)
+## Project notes (production-toolkit)
 
 - The examples are test fixtures: `tests/linux/services.sh` and the pipeline install them.
 - `tests/linux/run-in-docker.sh` runs real systemd and Docker in throwaway machines. Never run `services.sh` or

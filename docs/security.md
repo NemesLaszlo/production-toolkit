@@ -70,10 +70,8 @@ The [production guides](production/README.md) have the commands, and a proof for
 
 ## The toolkit itself
 
-Each release has checksums and a signed statement of which commit and workflow built it. To check a download:
-
-```bash
-gh attestation verify service-deployment-toolkit-1.0.0.tar.gz --repo NemesLaszlo/service-deployment-toolkit
-```
+Use a fixed commit on every server, as in step 3 of the production guides. The archive comes from GitHub over HTTPS. Do you want to check
+it as well? Then use `git clone` and `git checkout COMMIT` instead: the number is calculated from the files, and Git calculates it again.
+Read the changes before you take a newer one.
 
 Please report a vulnerability [privately](../SECURITY.md).

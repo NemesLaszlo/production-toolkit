@@ -1,0 +1,9 @@
+{
+  "search": "https://my-search.search.windows.net",
+  "openai": "https://my-openai.openai.azure.com",
+  "storage": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-group/providers/Microsoft.Storage/storageAccounts/mystorage",
+  "container": "documents",
+  "name": "documents-v1",
+  "embedding": "text-embedding-3-large",
+  "dimensions": 1536
+}

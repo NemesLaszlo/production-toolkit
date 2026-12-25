@@ -77,30 +77,25 @@ Get-HotFix | Sort-Object InstalledOn | Select-Object -Last 3
 
 ## 3 The toolkit
 
-Download a release and check that it is the one that was published. Then put it where only administrators can change it:
+Take a fixed commit and not "the newest": then every server has the same files, and you know which ones. On your computer,
+`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one, the first 40 characters. Read what you install, because it
+runs with all rights, and put it where only administrators can change it:
 
 ```powershell
-$version = '1.0.0'
-$name = "service-deployment-toolkit-$version"
-$base = "https://github.com/NemesLaszlo/service-deployment-toolkit/releases/download/v$version"
-curl.exe -fsSLO "$base/$name.zip"
-curl.exe -fsSLO "$base/SHA256SUMS"
-if ((Get-FileHash "$name.zip").Hash -eq ((Select-String -Path SHA256SUMS -Pattern "$name.zip").Line -split ' ')[0]) {
-    Expand-Archive "$name.zip" $env:TEMP -Force
-    Move-Item "$env:TEMP\$name" 'C:\Program Files\ServiceToolkit'
-    Get-ChildItem 'C:\Program Files\ServiceToolkit' -Recurse | Unblock-File
-} else { throw 'The download is damaged. Nothing was unpacked.' }
+$commit = '0123456789abcdef0123456789abcdef01234567'    # all 40 characters
+curl.exe -fsSL -o toolkit.zip "https://github.com/NemesLaszlo/production-toolkit/archive/$commit.zip"
+Expand-Archive toolkit.zip $env:TEMP -Force
+if (Test-Path 'C:\Program Files\ToolkitScripts') { Move-Item 'C:\Program Files\ToolkitScripts' "C:\Program Files\ToolkitScripts-until-$(Get-Date -Format yyyy-MM-dd-HHmm)" }
+Move-Item "$env:TEMP\production-toolkit-$commit" 'C:\Program Files\ToolkitScripts'
+Get-ChildItem 'C:\Program Files\ToolkitScripts' -Recurse | Unblock-File
 ```
 
-The checksum finds a damaged download. To see also who built it, run this on a computer with the GitHub CLI:
-`gh attestation verify "$name.zip" --repo NemesLaszlo/service-deployment-toolkit`.
+Take another folder than `C:\Program Files\production-toolkit`: that is where the installed services are.
 
-Take another folder than `C:\Program Files\service-deployment-toolkit`: that is where the installed services are.
-
-**It worked when** the comparison says `True`, and this answers without an error:
+**It worked when** this answers without an error:
 
 ```powershell
-& 'C:\Program Files\ServiceToolkit\windows\service.ps1' list
+& 'C:\Program Files\ToolkitScripts\windows\service.ps1' list
 ```
 
 If Windows refuses to run scripts: `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine`.
@@ -152,7 +147,7 @@ ACCOUNT=EXAMPLE\my-app$
 **It worked when** the check finds nothing. It changes nothing either:
 
 ```powershell
-cd 'C:\Program Files\ServiceToolkit'
+cd 'C:\Program Files\ToolkitScripts'
 .\windows\install.ps1 -Config 'C:\Program Files\MyApp\service.conf' -Check      # after step 5, which creates my-app.env
 ```
 
@@ -179,7 +174,7 @@ Keep the original in the password manager of your team, and never in Git. More: 
 ## 6 Install
 
 ```powershell
-cd 'C:\Program Files\ServiceToolkit'
+cd 'C:\Program Files\ToolkitScripts'
 .\windows\install.ps1 -Config 'C:\Program Files\MyApp\service.conf'
 ```
 
@@ -228,7 +223,7 @@ the last two lines are enough.
 
 ```powershell
 .\wacs.exe --source manual --host app.example.com --store certificatestore --certificatestore My `
-  --installation script --script 'C:\Program Files\ServiceToolkit\reverse-proxy\iis\setup.ps1' `
+  --installation script --script 'C:\Program Files\ToolkitScripts\reverse-proxy\iis\setup.ps1' `
   --scriptparameters "-ServerName app.example.com -Upstream 127.0.0.1:8080 -Thumbprint {CertThumbprint}" `
   --accepttos --emailaddress you@example.com
 ```
@@ -258,7 +253,7 @@ $null = New-Item -ItemType Directory 'C:\Program Files\restic' -Force      # res
 $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 [Environment]::SetEnvironmentVariable('Path', "$path;C:\Program Files\restic", 'Machine')
 
-Copy-Item 'C:\Program Files\ServiceToolkit\examples\files-backup' 'C:\Program Files\MyApp-backup' -Recurse
+Copy-Item 'C:\Program Files\ToolkitScripts\examples\files-backup' 'C:\Program Files\MyApp-backup' -Recurse
 cd 'C:\Program Files\MyApp-backup'
 Copy-Item restic.env.example restic.env
 icacls restic.env /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F'
@@ -276,14 +271,14 @@ In `service.conf`, change `NAME` to `my-app-backup`, `--host example` in both pl
 - **SQL Server** has its own backup. Let it write one first (`BACKUP DATABASE`), and back up the file.
 
 ```powershell
-& 'C:\Program Files\ServiceToolkit\windows\install.ps1' -Config service.conf
-& 'C:\Program Files\ServiceToolkit\windows\service.ps1' start my-app-backup      # a run right now
+& 'C:\Program Files\ToolkitScripts\windows\install.ps1' -Config service.conf
+& 'C:\Program Files\ToolkitScripts\windows\service.ps1' start my-app-backup      # a run right now
 ```
 
 **It worked when** the run ended well, and the files come back **on another computer**, with nothing but `restic.env`:
 
 ```powershell
-& 'C:\Program Files\ServiceToolkit\windows\service.ps1' status my-app-backup     # last exit code 0
+& 'C:\Program Files\ToolkitScripts\windows\service.ps1' status my-app-backup     # last exit code 0
 Get-Content restic.env | Where-Object { $_ -match '^[A-Z]' } |                   # on the other computer
     ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
 restic restore latest --target restored
@@ -304,7 +299,7 @@ Three questions, and somebody who gets a message when the answer is bad:
 
 Restarts hide problems: `service.ps1 status my-app` counts them, and the number should not grow.
 
-**Logs** are in `C:\Program Files\service-deployment-toolkit\my-app\logs\service.log`, 60 MB at most. Let the agent of your
+**Logs** are in `C:\Program Files\production-toolkit\my-app\logs\service.log`, 60 MB at most. Let the agent of your
 log system read this file and the event log, because an intruder deletes both.
 
 **It worked when** a failure on purpose reaches a person. Tell the others before you do it:
@@ -326,7 +321,7 @@ installer. When the new version does not come up, the old one runs again, and `s
 SSH server of Windows, with a key that may start only this script:
 
 ```powershell
-Copy-Item 'C:\Program Files\ServiceToolkit\pipeline\deploy.ps1' 'C:\Program Files\MyApp\'
+Copy-Item 'C:\Program Files\ToolkitScripts\pipeline\deploy.ps1' 'C:\Program Files\MyApp\'
 
 Set-Service sshd -StartupType Automatic      # before Windows Server 2025: Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 Start-Service sshd

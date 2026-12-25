@@ -5,7 +5,7 @@ const $$ = (selector, from = document) => [...from.querySelectorAll(selector)];
 // ---- theme. theme.js sets it before the page is drawn ----
 $('[data-theme-toggle]').addEventListener('click', () => {
   const dark = document.documentElement.classList.toggle('dark');
-  try { localStorage.setItem('sdt-theme', dark ? 'dark' : 'light'); } catch { /* without storage it lasts for this page */ }
+  try { localStorage.setItem('ptk-theme', dark ? 'dark' : 'light'); } catch { /* without storage it lasts for this page */ }
 });
 
 // ---- list of pages ----
@@ -39,12 +39,27 @@ for (const dialog of [zoom, search]) {
   dialog.addEventListener('click', (event) => { if (event.target === dialog || event.target.closest('[data-close]')) dialog.close(); });
 }
 $$('[data-zoom]').forEach((button) => button.addEventListener('click', () => {
-  $('img', zoom)?.remove();
   const image = $('img', button).cloneNode();
-  image.addEventListener('click', () => zoom.close());
-  zoom.append(image);
+  image.tabIndex = 0;
+  $('.zoom-area', zoom).replaceChildren(image);
+  zoom.classList.remove('is-large');
   zoom.showModal();
 }));
+// The whole diagram first. A click makes it large, with the place under the finger in the middle.
+$('.zoom-area').addEventListener('keydown', (event) => {
+  if (event.target.tagName !== 'IMG' || !['Enter', ' '].includes(event.key)) return;
+  event.preventDefault();
+  const { left, top, width, height } = event.target.getBoundingClientRect();
+  event.target.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: left + width / 2, clientY: top + height / 2 }));
+});
+$('.zoom-area').addEventListener('click', ({ target: image, currentTarget: area, clientX, clientY }) => {
+  if (image === area) return zoom.close();
+  const before = image.getBoundingClientRect();
+  const [x, y] = [(clientX - before.left) / before.width, (clientY - before.top) / before.height];
+  image.style.width = zoom.classList.toggle('is-large') ? `${Math.max(before.width * 2.2, 900)}px` : '';
+  const [after, frame] = [image.getBoundingClientRect(), area.getBoundingClientRect()];
+  area.scrollBy(after.left + x * after.width - frame.left - area.clientWidth / 2, after.top + y * after.height - frame.top - area.clientHeight / 2);
+});
 
 // ---- the section that is being read ----
 const tocLinks = $$('.toc a, .toc-inline a');

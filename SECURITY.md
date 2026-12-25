@@ -1,7 +1,7 @@
 # Security
 
 Please report a vulnerability privately, through
-[Report a vulnerability](https://github.com/NemesLaszlo/service-deployment-toolkit/security/advisories/new) on the
+[Report a vulnerability](https://github.com/NemesLaszlo/production-toolkit/security/advisories/new) on the
 Security tab, not in a public issue. Leave real passwords, names of servers and data out of the report.
 
 Fixes go into the latest version.

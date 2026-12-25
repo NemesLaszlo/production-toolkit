@@ -22,7 +22,7 @@ asks (`AGENTS.md`, How a change lands).
 1. **Scope:** list this change's files per repo, from the plan, the review pack or `git status`. Files in those
    repos that are not this change's stay out of everything below; say they exist.
 2. **Docs in the same change.** Check each moved with it: comments and help texts of changed scripts, `AGENTS.md` when a
-   rule or command changed, `README.md` and `docs/`, a line under Unreleased in `CHANGELOG.md`, and the
+   rule or command changed, `README.md` and `docs/`, a line under the date in `CHANGELOG.md`, and the
    plan's Progress log when the work departed from it.
 3. **Checks**, from `AGENTS.md`, Commands and checks, for every repo the change touches, one at a time (builds in
    parallel collide): shellcheck and PSScriptAnalyzer with their finding count, the tests with their pass count, then the contract steps the
@@ -37,7 +37,7 @@ asks (`AGENTS.md`, How a change lands).
 6. **Report**, per repo:
    - what changed and why, in two or three lines;
    - the checks with their numbers, the review verdict with the findings fixed and any left with the reason;
-   - what is not verified, and anything the owner must do (a version to bump, a repository setting, a release tag);
+   - what is not verified, and anything the owner must do (a version to bump, a repository setting);
    - the proposed commit message(s): a subject in the imperative that says what changed (it can carry the reason:
      "Refuse a root with a dot segment, so no path reaches outside it"), a body that says why and what a reader of
      the history needs, no plan, task or finding ids, no attribution lines. One commit per coherent change, its tests

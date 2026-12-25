@@ -1,4 +1,4 @@
-# service-deployment-toolkit
+# production-toolkit
 
 @AGENTS.md
 
@@ -35,4 +35,4 @@ review questions. This file holds only what Claude Code needs on top of them.
 | Review | `review-code` | fresh reviewers; fixes by the builder that owns each file |
 | Finish | `finish-work` | main context |
 | Any | `investigate` | DeepDive, whose handoff goes to Clean Code Architect |
-| Before a release | `security-scan` | Security Vulnerability Scanner |
+| Before a larger change lands | `security-scan` | Security Vulnerability Scanner |

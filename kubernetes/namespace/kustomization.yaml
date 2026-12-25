@@ -6,7 +6,7 @@
 # In your own repository, leave this folder alone and write a small kustomization.yaml for each namespace:
 #
 #   namespace: my-app-staging
-#   resources: [../service-deployment-toolkit/kubernetes/namespace]
+#   resources: [../production-toolkit/kubernetes/namespace]
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

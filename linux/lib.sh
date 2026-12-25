@@ -2,13 +2,13 @@
 # Shared by install.sh and uninstall.sh: reads service.conf, checks it, and renders the systemd units.
 # Nothing in this file changes the system.
 
-readonly MARKER="# Managed by service-deployment-toolkit"
-readonly LABEL="service-deployment-toolkit.service"
+readonly MARKER="# Managed by production-toolkit"
+readonly LABEL="production-toolkit.service"
 # The description of a system account that install.sh created
 # shellcheck disable=SC2034 # install.sh and uninstall.sh use it
-readonly ACCOUNT_COMMENT="service-deployment-toolkit"
+readonly ACCOUNT_COMMENT="production-toolkit"
 # The Compose files of installed projects. A service runs with what was installed, and not with a file that somebody edits.
-readonly COMPOSE_DIR=/etc/service-deployment-toolkit
+readonly COMPOSE_DIR=/etc/production-toolkit
 
 readonly SINGLE_KEYS=" NAME DESCRIPTION TYPE COMMAND ACCOUNT NATIVE_SERVICE ALLOW_LOW_PORTS IMAGE COMPOSE_FILE\
  ENV_FILE SCHEDULE JOB_TIMEOUT STOP_TIMEOUT RESTART_DELAY NO_RESTART_EXIT_CODE HEALTH_URL HEALTH_TIMEOUT HARDENING "

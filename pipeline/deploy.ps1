@@ -10,7 +10,7 @@ param(
     [string]$Version = $env:SSH_ORIGINAL_COMMAND,
     # What stands in front of the version, in service.conf or compose.yaml. For an image: ghcr.io/me/my-app:
     [string]$Before = 'releases/',
-    [string]$Toolkit = 'C:\Program Files\ServiceToolkit',
+    [string]$Toolkit = 'C:\Program Files\ToolkitScripts',
     # The script starts itself with this, see below.
     [switch]$Worker
 )

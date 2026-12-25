@@ -6,12 +6,10 @@ version: 1.0.0
 # Since 1.34, the wait before the stop (preStopSeconds) is a stable part of Kubernetes. "-0" admits the versions of the
 # clouds, such as v1.34.2-gke.100.
 kubeVersion: ">=1.34.0-0"
-home: https://github.com/NemesLaszlo/service-deployment-toolkit
+home: https://github.com/NemesLaszlo/production-toolkit
 sources:
-  - https://github.com/NemesLaszlo/service-deployment-toolkit
+  - https://github.com/NemesLaszlo/production-toolkit
 keywords: [deployment, cronjob, gateway-api, ingress, pod-security]
 maintainers:
   - name: László Nemes
     url: https://github.com/NemesLaszlo
-annotations:
-  artifacthub.io/license: MIT

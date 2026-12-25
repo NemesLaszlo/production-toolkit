@@ -110,7 +110,7 @@ Describe 'Docker' {
         @{ Line = 'PORT=80'; Message = "PORT '80'*" }
         @{ Line = 'DOCKER_OPTION=--restart=always'; Message = '*the toolkit manages it*' }
         @{ Line = 'DOCKER_OPTION=-itd'; Message = '*the toolkit manages it*' }
-        @{ Line = 'DOCKER_OPTION=-lservice-deployment-toolkit.service=other'; Message = '*the toolkit manages it*' }
+        @{ Line = 'DOCKER_OPTION=-lproduction-toolkit.service=other'; Message = '*the toolkit manages it*' }
         @{ Line = 'DOCKER_OPTION=--label-file=x'; Message = '*the toolkit manages it*' }
         @{ Line = 'ACCOUNT=SYSTEM'; Message = 'ACCOUNT cannot be used with TYPE=docker*' }
         @{ Line = 'DESCRIPTION=C:\data\'; Message = '*must not end with a backslash*' }

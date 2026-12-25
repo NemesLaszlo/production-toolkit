@@ -1,6 +1,6 @@
 name: Site
 
-# The documentation site: https://nemeslaszlo.github.io/service-deployment-toolkit/
+# The documentation site: https://nemeslaszlo.github.io/production-toolkit/
 # A pull request only builds it, which finds broken links between the pages. A change on main also publishes it.
 on:
   push:

@@ -10,7 +10,7 @@ BeforeAll {
     $exe = (Get-Process -Id $PID).Path
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
     # Below C:\Program Files only administrators can write, which the installer insists on.
-    $root = Join-Path $env:ProgramFiles 'sdt tests'
+    $root = Join-Path $env:ProgramFiles 'ptk tests'
 
     function New-App([string]$Name, [string[]]$Lines, [string]$Code) {
         $folder = Join-Path $root $Name
@@ -72,19 +72,19 @@ AfterAll { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 Describe 'A program as a scheduled task' -Tag Task {
     It 'runs with few rights, stops cleanly and keeps its data' {
         try {
-            $folder = New-App 'sdt-web' 'ENV=PORT=18080', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18080/' $script:web
-            Install-App 'sdt-web' | Should -BeLike '*sdt-web is running*'
-            Get-Log 'sdt-web' | Should -BeLike '*user: S-1-5-19*'
-            (Invoke-Script 'service' 'status', 'sdt-web').Output | Should -BeLike '*running*'
-            (Invoke-Script 'service' 'restart', 'sdt-web').Code | Should -Be 0
+            $folder = New-App 'ptk-web' 'ENV=PORT=18080', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18080/' $script:web
+            Install-App 'ptk-web' | Should -BeLike '*ptk-web is running*'
+            Get-Log 'ptk-web' | Should -BeLike '*user: S-1-5-19*'
+            (Invoke-Script 'service' 'status', 'ptk-web').Output | Should -BeLike '*running*'
+            (Invoke-Script 'service' 'restart', 'ptk-web').Code | Should -Be 0
             Wait-Until { try { (Invoke-WebRequest http://127.0.0.1:18080/ -UseBasicParsing).Content -eq 'Hello!' } catch { $false } }
-            Get-Log 'sdt-web' | Should -BeLike '*stopped cleanly*'
+            Get-Log 'ptk-web' | Should -BeLike '*stopped cleanly*'
             [int](Get-Content "$folder\data\visits") | Should -BeGreaterOrEqual 2
             (Invoke-Script 'uninstall' '-Config', "$folder\service.conf").Output | Should -BeLike '*was removed*'
-            Get-ServiceTask 'sdt-web' | Should -BeNullOrEmpty
-            Test-Path (Get-InstallFolder 'sdt-web') | Should -BeFalse
+            Get-ServiceTask 'ptk-web' | Should -BeNullOrEmpty
+            Test-Path (Get-InstallFolder 'ptk-web') | Should -BeFalse
             Test-Path "$folder\data\visits" | Should -BeTrue
-        } finally { Remove-App 'sdt-web' }
+        } finally { Remove-App 'ptk-web' }
     }
 
     It 'asks HEALTH_URL past the proxy of a company network' {
@@ -92,45 +92,45 @@ Describe 'A program as a scheduled task' -Tag Task {
         try {
             $env:http_proxy = 'http://127.0.0.1:9'
             $env:no_proxy = $null
-            $folder = New-App 'sdt-proxy' 'ENV=PORT=18081', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18081/', 'HEALTH_TIMEOUT=30' $script:web
-            $null = Install-App 'sdt-proxy'
+            $folder = New-App 'ptk-proxy' 'ENV=PORT=18081', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18081/', 'HEALTH_TIMEOUT=30' $script:web
+            $null = Install-App 'ptk-proxy'
             [int](Get-Content "$folder\data\visits") | Should -BeGreaterOrEqual 1
         } finally {
             $env:http_proxy, $env:no_proxy = $before
-            Remove-App 'sdt-proxy'
+            Remove-App 'ptk-proxy'
         }
     }
 
     It 'cannot change itself, and other users cannot read its settings' {
         try {
-            $null = New-App 'sdt-write' 'WRITABLE_PATH=./data', 'ENV=SECRET=x' @'
-foreach ($file in "$PSScriptRoot\app.ps1", "$env:ProgramFiles\service-deployment-toolkit\sdt-write\service.json", "$env:ProgramFiles\service-deployment-toolkit\sdt-write\run.ps1", "$PSScriptRoot\data\file") {
+            $null = New-App 'ptk-write' 'WRITABLE_PATH=./data', 'ENV=SECRET=x' @'
+foreach ($file in "$PSScriptRoot\app.ps1", "$env:ProgramFiles\production-toolkit\ptk-write\service.json", "$env:ProgramFiles\production-toolkit\ptk-write\run.ps1", "$PSScriptRoot\data\file") {
     try { Add-Content $file '#' -ErrorAction Stop; "writable: $file" } catch { "protected: $file" }
 }
 Start-Sleep 1000
 '@
-            $null = Install-App 'sdt-write'
-            $log = Get-Log 'sdt-write'
+            $null = Install-App 'ptk-write'
+            $log = Get-Log 'ptk-write'
             $log | Should -BeLike '*protected: *app.ps1*protected: *service.json*protected: *run.ps1*writable: *data\file*'
-            (Get-Acl (Get-InstallFolder 'sdt-write')).Access.IdentityReference.Value | Should -Not -Contain 'BUILTIN\Users'
-        } finally { Remove-App 'sdt-write' }
+            (Get-Acl (Get-InstallFolder 'ptk-write')).Access.IdentityReference.Value | Should -Not -Contain 'BUILTIN\Users'
+        } finally { Remove-App 'ptk-write' }
     }
 
     It 'puts the old version back when the new one does not start' {
         try {
-            $folder = New-App 'sdt-rollback' 'ENV=VERSION=1' '"version $env:VERSION"; if ($env:VERSION -ne 1) { exit 3 }; Start-Sleep 1000'
-            $null = Install-App 'sdt-rollback'
+            $folder = New-App 'ptk-rollback' 'ENV=VERSION=1' '"version $env:VERSION"; if ($env:VERSION -ne 1) { exit 3 }; Start-Sleep 1000'
+            $null = Install-App 'ptk-rollback'
             (Get-Content "$folder\service.conf") -replace 'VERSION=1', 'VERSION=2' | Set-Content "$folder\service.conf"
-            Install-App 'sdt-rollback' 1 | Should -BeLike '*version 2*Putting the previous version back*'
-            Wait-Until { Test-Running 'sdt-rollback' }
-            (Get-InstalledPlan 'sdt-rollback').Environment | Should -Be 'VERSION=1'
-        } finally { Remove-App 'sdt-rollback' }
+            Install-App 'ptk-rollback' 1 | Should -BeLike '*version 2*Putting the previous version back*'
+            Wait-Until { Test-Running 'ptk-rollback' }
+            (Get-InstalledPlan 'ptk-rollback').Environment | Should -Be 'VERSION=1'
+        } finally { Remove-App 'ptk-rollback' }
     }
 
     It 'is updated by a pipeline that can only choose the version' {
         $command = $sshd = $null
         try {
-            $folder = New-App 'sdt-deploy' 'ENV=VERSION=releases/1.0.0' '"version $env:VERSION"; if ($env:VERSION -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
+            $folder = New-App 'ptk-deploy' 'ENV=VERSION=releases/1.0.0' '"version $env:VERSION"; if ($env:VERSION -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
             Copy-Item "$repo\pipeline\deploy.ps1" $folder
             $deploy = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$folder\deploy.ps1", '-Toolkit', $repo)
             foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 2, '1.1.0')) {
@@ -138,8 +138,8 @@ Start-Sleep 1000
                 $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
                 Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$($step[2])"
             }
-            Wait-Until { Test-Running 'sdt-deploy' }
-            (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+            Wait-Until { Test-Running 'ptk-deploy' }
+            (Get-InstalledPlan 'ptk-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
 
             # Over SSH, with a key that may only run this script. The steps of docs/production/windows.md
             $sshd = Get-Service sshd
@@ -171,8 +171,8 @@ Start-Sleep 1000
             $result.Code | Should -Be 2
             Wait-Until { (Get-Content "$folder\deploy.log" -Raw) -like '*ended with exit code 0*' } 90
             Get-Content "$folder\service.conf" | Should -Contain 'ENV=VERSION=releases/1.1.0'
-            (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
-            Wait-Until { Test-Running 'sdt-deploy' }
+            (Get-InstalledPlan 'ptk-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+            Wait-Until { Test-Running 'ptk-deploy' }
 
             # Nothing would be replaced, and the old version would be reported as the new one.
             foreach ($version in 'v1.0.0', '1.0', '1.0.0-rc.1', '1.0.0@sha256:0') {
@@ -187,42 +187,42 @@ Start-Sleep 1000
             if ($command) { Remove-Item $keys -Force -ErrorAction SilentlyContinue }
             if ($sshd -and $sshd.Status -ne 'Running') { Stop-Service sshd }
             if ($sshd) { Set-Service sshd -StartupType $sshd.StartType }
-            Remove-App 'sdt-deploy'
+            Remove-App 'ptk-deploy'
         }
     }
 
     It 'leaves nothing behind when the first installation fails' {
         try {
-            $null = New-App 'sdt-first' @() '"I am broken"; exit 5'
-            Install-App 'sdt-first' 1 | Should -BeLike '*I am broken*It was removed again*'
-            Get-ServiceTask 'sdt-first' | Should -BeNullOrEmpty
-            Test-Path (Get-InstallFolder 'sdt-first') | Should -BeFalse
-        } finally { Remove-App 'sdt-first' }
+            $null = New-App 'ptk-first' @() '"I am broken"; exit 5'
+            Install-App 'ptk-first' 1 | Should -BeLike '*I am broken*It was removed again*'
+            Get-ServiceTask 'ptk-first' | Should -BeNullOrEmpty
+            Test-Path (Get-InstallFolder 'ptk-first') | Should -BeFalse
+        } finally { Remove-App 'ptk-first' }
     }
 
     It 'refuses a folder that other users can change, and lets the old version run' {
         try {
-            $folder = New-App 'sdt-check' @() 'Start-Sleep 1000'
-            $null = Install-App 'sdt-check'
-            $id = (Get-RunState 'sdt-check').ProcessId
+            $folder = New-App 'ptk-check' @() 'Start-Sleep 1000'
+            $null = Install-App 'ptk-check'
+            $id = (Get-RunState 'ptk-check').ProcessId
             $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)M'
-            Install-App 'sdt-check' 2 | Should -BeLike '*Other users can change what this service runs*'
-            (Get-RunState 'sdt-check').ProcessId | Should -Be $id
+            Install-App 'ptk-check' 2 | Should -BeLike '*Other users can change what this service runs*'
+            (Get-RunState 'ptk-check').ProcessId | Should -Be $id
             Get-Process -Id $id | Should -Not -BeNullOrEmpty
-        } finally { Remove-App 'sdt-check' }
+        } finally { Remove-App 'ptk-check' }
     }
 
     It 'stays stopped until it is started again' {
         try {
-            $null = New-App 'sdt-stop' @() 'Start-Sleep 1000'
-            $null = Install-App 'sdt-stop'
-            (Invoke-Script 'service' 'stop', 'sdt-stop').Code | Should -Be 0
+            $null = New-App 'ptk-stop' @() 'Start-Sleep 1000'
+            $null = Install-App 'ptk-stop'
+            (Invoke-Script 'service' 'stop', 'ptk-stop').Code | Should -Be 0
             # Longer than the interval in which the task looks after run.ps1
             Start-Sleep 70
-            (Get-RunState 'sdt-stop').State | Should -Be 'stopped'
-            (Invoke-Script 'service' 'start', 'sdt-stop').Code | Should -Be 0
-            Wait-Until { Test-Running 'sdt-stop' }
-        } finally { Remove-App 'sdt-stop' }
+            (Get-RunState 'ptk-stop').State | Should -Be 'stopped'
+            (Invoke-Script 'service' 'start', 'ptk-stop').Code | Should -Be 0
+            Wait-Until { Test-Running 'ptk-stop' }
+        } finally { Remove-App 'ptk-stop' }
     }
 
     It 'does not follow a link that the service put in the place of its folders' {
@@ -231,84 +231,84 @@ Start-Sleep 1000
             $null = New-Item -ItemType Directory $victim -Force
             Set-Content "$victim\keep.txt" 'x'
             $before = (Get-Acl $victim).Sddl
-            $folder = New-App 'sdt-link' 'WRITABLE_PATH=./data' 'Start-Sleep 1000'
-            $null = Install-App 'sdt-link'
-            $null = Invoke-Script 'service' 'stop', 'sdt-link'
-            $logs = Get-LogFolder 'sdt-link'
+            $folder = New-App 'ptk-link' 'WRITABLE_PATH=./data' 'Start-Sleep 1000'
+            $null = Install-App 'ptk-link'
+            $null = Invoke-Script 'service' 'stop', 'ptk-link'
+            $logs = Get-LogFolder 'ptk-link'
             foreach ($path in "$folder\data", $logs) {
                 Remove-Item $path -Recurse -Force
                 $null = cmd.exe /c mklink /J $path $victim
-                Install-App 'sdt-link' 2 | Should -BeLike '*is a link to another folder*'
+                Install-App 'ptk-link' 2 | Should -BeLike '*is a link to another folder*'
                 if ($path -ne $logs) { cmd.exe /c rd $path; $null = New-Item -ItemType Directory $path }
             }
-            (Invoke-Script 'uninstall' '-Name', 'sdt-link').Code | Should -Be 0
-            Test-Path (Get-InstallFolder 'sdt-link') | Should -BeFalse
+            (Invoke-Script 'uninstall' '-Name', 'ptk-link').Code | Should -Be 0
+            Test-Path (Get-InstallFolder 'ptk-link') | Should -BeFalse
             Get-ChildItem $victim | ForEach-Object Name | Should -Be 'keep.txt'
             (Get-Acl $victim).Sddl | Should -Be $before
-        } finally { Remove-App 'sdt-link' }
+        } finally { Remove-App 'ptk-link' }
     }
 
     It 'runs as a user with a password, and checks the password before it stops anything' {
         $password = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 10) # net.exe asks questions about longer ones
         try {
-            $null = net.exe user sdt-user $password /add
+            $null = net.exe user ptk-user $password /add
             # A script with a credential needs a PowerShell of its own.
             function Install-WithLogin([string]$Text) {
                 $code = "`$p = ConvertTo-SecureString '$Text' -AsPlainText -Force; " +
-                    "& '$repo\windows\install.ps1' -Config '$root\sdt-user\service.conf' -Credential (New-Object pscredential 'sdt-user', `$p); exit `$LASTEXITCODE"
+                    "& '$repo\windows\install.ps1' -Config '$root\ptk-user\service.conf' -Credential (New-Object pscredential 'ptk-user', `$p); exit `$LASTEXITCODE"
                 return Invoke-Tool $exe '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $code
             }
-            $folder = New-App 'sdt-user' 'WRITABLE_PATH=./data' '"user: $env:USERNAME"; Start-Sleep 1000'
-            $null = Install-App 'sdt-user'
-            $id = (Get-RunState 'sdt-user').ProcessId
-            Add-Content "$folder\service.conf" 'ACCOUNT=sdt-user'
-            Install-App 'sdt-user' 2 | Should -BeLike '*needs its password*'
+            $folder = New-App 'ptk-user' 'WRITABLE_PATH=./data' '"user: $env:USERNAME"; Start-Sleep 1000'
+            $null = Install-App 'ptk-user'
+            $id = (Get-RunState 'ptk-user').ProcessId
+            Add-Content "$folder\service.conf" 'ACCOUNT=ptk-user'
+            Install-App 'ptk-user' 2 | Should -BeLike '*needs its password*'
             $result = Install-WithLogin 'wrong'
             $result.Code | Should -Be 2 -Because $result.Output
             $result.Output | Should -BeLike '*does not accept the password*'
             $result = Install-WithLogin $password
             $result.Code | Should -Be 2 -Because $result.Output
             $result.Output | Should -BeLike "*lacks the right 'Log on as a batch job'*"
-            (Get-RunState 'sdt-user').ProcessId | Should -Be $id
+            (Get-RunState 'ptk-user').ProcessId | Should -Be $id
             # This group has the right on every Windows.
-            $null = net.exe localgroup ((Get-LocalGroup -SID 'S-1-5-32-559').Name) sdt-user /add
+            $null = net.exe localgroup ((Get-LocalGroup -SID 'S-1-5-32-559').Name) ptk-user /add
             $result = Install-WithLogin $password
             $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-            Get-Log 'sdt-user' | Should -BeLike '*user: sdt-user*'
+            Get-Log 'ptk-user' | Should -BeLike '*user: ptk-user*'
             # LOCAL SERVICE, the account before, has lost its rights.
-            foreach ($path in (Get-InstallFolder 'sdt-user'), "$folder\data") {
+            foreach ($path in (Get-InstallFolder 'ptk-user'), "$folder\data") {
                 (Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Should -Not -Contain 'S-1-5-19'
             }
         } finally {
-            Remove-App 'sdt-user'
-            $null = net.exe user sdt-user /delete
+            Remove-App 'ptk-user'
+            $null = net.exe user ptk-user /delete
         }
     }
 
     It 'comes back when run.ps1 itself is killed' {
         try {
-            $null = New-App 'sdt-kill' @() 'Start-Sleep 1000'
-            $null = Install-App 'sdt-kill'
-            $id = (Get-RunState 'sdt-kill').ProcessId
+            $null = New-App 'ptk-kill' @() 'Start-Sleep 1000'
+            $null = Install-App 'ptk-kill'
+            $id = (Get-RunState 'ptk-kill').ProcessId
             $runner = (Get-CimInstance Win32_Process -Filter "ProcessId=$id").ParentProcessId
             Stop-Process -Id $runner -Force
             Start-Sleep 2
             Get-Process -Id $id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-            Wait-Until { (Test-Running 'sdt-kill') -and (Get-RunState 'sdt-kill').ProcessId -ne $id } 100
-        } finally { Remove-App 'sdt-kill' }
+            Wait-Until { (Test-Running 'ptk-kill') -and (Get-RunState 'ptk-kill').ProcessId -ne $id } 100
+        } finally { Remove-App 'ptk-kill' }
     }
 }
 
 Describe 'A scheduled job' -Tag Job {
     It 'runs on schedule and on demand' {
         try {
-            $folder = New-App 'sdt-job' 'SCHEDULE=every 1m', 'WRITABLE_PATH=./data' 'Add-Content "$PSScriptRoot\data\runs" x'
-            Install-App 'sdt-job' | Should -BeLike '*Next run*'
+            $folder = New-App 'ptk-job' 'SCHEDULE=every 1m', 'WRITABLE_PATH=./data' 'Add-Content "$PSScriptRoot\data\runs" x'
+            Install-App 'ptk-job' | Should -BeLike '*Next run*'
             Test-Path "$folder\data\runs" | Should -BeFalse
-            (Invoke-Script 'service' 'start', 'sdt-job').Code | Should -Be 0
+            (Invoke-Script 'service' 'start', 'ptk-job').Code | Should -Be 0
             Wait-Until { Test-Path "$folder\data\runs" }
             Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
-        } finally { Remove-App 'sdt-job' }
+        } finally { Remove-App 'ptk-job' }
     }
 
     It 'backs up files in the example, and gets them back' {
@@ -341,22 +341,22 @@ Describe 'A scheduled job' -Tag Job {
 
     It 'has the triggers of its schedule' {
         try {
-            $folder = New-App 'sdt-plan' 'SCHEDULE=weekly Mon,Thu 03:00' 'exit 0'
-            $null = Install-App 'sdt-plan'
-            $trigger = (Get-ServiceTask 'sdt-plan').Triggers[0]
+            $folder = New-App 'ptk-plan' 'SCHEDULE=weekly Mon,Thu 03:00' 'exit 0'
+            $null = Install-App 'ptk-plan'
+            $trigger = (Get-ServiceTask 'ptk-plan').Triggers[0]
             $trigger.DaysOfWeek | Should -Be 18 # Monday 2, Thursday 16
             $trigger.StartBoundary | Should -BeLike '*T03:00:00*'
             (Get-Content "$folder\service.conf") -replace 'weekly.*', 'daily 04:30' | Set-Content "$folder\service.conf"
-            $null = Install-App 'sdt-plan'
-            (Get-ServiceTask 'sdt-plan').Triggers[0].StartBoundary | Should -BeLike '*T04:30:00*'
-        } finally { Remove-App 'sdt-plan' }
+            $null = Install-App 'ptk-plan'
+            (Get-ServiceTask 'ptk-plan').Triggers[0].StartBoundary | Should -BeLike '*T04:30:00*'
+        } finally { Remove-App 'ptk-plan' }
     }
 }
 
 Describe 'A native Windows service' -Tag Native {
     BeforeAll {
         # A real service, compiled with what every Windows brings along. It logs what it sees.
-        $source = "$env:TEMP\sdt-service.cs"
+        $source = "$env:TEMP\ptk-service.cs"
         Set-Content $source @'
 using System; using System.IO; using System.ServiceProcess;
 class App : ServiceBase {
@@ -378,40 +378,40 @@ class App : ServiceBase {
 
     It 'runs under its own account, with a quoted path, arguments and variables' {
         try {
-            $folder = New-NativeApp 'sdt-native' 'ARGUMENT=a b', 'ARGUMENT=say "hi"', 'ENV=TEXT=50% x'
-            Install-App 'sdt-native' | Should -BeLike '*sdt-native is running*'
-            Get-Content "$folder\data\seen" | Should -Be 'NT SERVICE\sdt-native|a b|say "hi"|50% x'
-            $service = Get-CimInstance Win32_Service -Filter "Name='sdt-native'"
+            $folder = New-NativeApp 'ptk-native' 'ARGUMENT=a b', 'ARGUMENT=say "hi"', 'ENV=TEXT=50% x'
+            Install-App 'ptk-native' | Should -BeLike '*ptk-native is running*'
+            Get-Content "$folder\data\seen" | Should -Be 'NT SERVICE\ptk-native|a b|say "hi"|50% x'
+            $service = Get-CimInstance Win32_Service -Filter "Name='ptk-native'"
             $service.PathName | Should -BeLike "`"$folder\app.exe`" *"
             $service.StartMode | Should -Be 'Auto'
             Stop-Process -Id $service.ProcessId -Force
-            Wait-Until { $new = Get-CimInstance Win32_Service -Filter "Name='sdt-native'"; $new.State -eq 'Running' -and $new.ProcessId -ne $service.ProcessId } 30
-            (Invoke-Script 'uninstall' '-Name', 'sdt-native').Output | Should -BeLike '*was removed*'
-            Get-Service 'sdt-native' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+            Wait-Until { $new = Get-CimInstance Win32_Service -Filter "Name='ptk-native'"; $new.State -eq 'Running' -and $new.ProcessId -ne $service.ProcessId } 30
+            (Invoke-Script 'uninstall' '-Name', 'ptk-native').Output | Should -BeLike '*was removed*'
+            Get-Service 'ptk-native' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
             Test-Path "$folder\data\seen" | Should -BeTrue
-        } finally { Remove-App 'sdt-native' }
+        } finally { Remove-App 'ptk-native' }
     }
 
     It 'puts the old version back when the new one does not start' {
         try {
-            $folder = New-NativeApp 'sdt-nback' 'ENV=TEXT=1'
-            $null = Install-App 'sdt-nback'
+            $folder = New-NativeApp 'ptk-nback' 'ENV=TEXT=1'
+            $null = Install-App 'ptk-nback'
             Add-Content "$folder\service.conf" 'ENV=BROKEN=1'
-            Install-App 'sdt-nback' 1 | Should -BeLike '*Putting the previous version back*'
-            (Get-Service 'sdt-nback').Status | Should -Be 'Running'
-        } finally { Remove-App 'sdt-nback' }
+            Install-App 'ptk-nback' 1 | Should -BeLike '*Putting the previous version back*'
+            (Get-Service 'ptk-nback').Status | Should -Be 'Running'
+        } finally { Remove-App 'ptk-nback' }
     }
 
     It 'leaves the service of somebody else alone' {
         try {
-            $null = New-Service 'sdt-foreign' "$env:SystemRoot\System32\svchost.exe"
-            $null = New-NativeApp 'sdt-foreign' @()
-            Install-App 'sdt-foreign' 2 | Should -BeLike '*did not create it*'
-            (Invoke-Script 'uninstall' '-Name', 'sdt-foreign').Code | Should -Be 2
-            Get-Service 'sdt-foreign' | Should -Not -BeNullOrEmpty
+            $null = New-Service 'ptk-foreign' "$env:SystemRoot\System32\svchost.exe"
+            $null = New-NativeApp 'ptk-foreign' @()
+            Install-App 'ptk-foreign' 2 | Should -BeLike '*did not create it*'
+            (Invoke-Script 'uninstall' '-Name', 'ptk-foreign').Code | Should -Be 2
+            Get-Service 'ptk-foreign' | Should -Not -BeNullOrEmpty
         } finally {
-            $null = sc.exe delete sdt-foreign
-            Remove-App 'sdt-foreign'
+            $null = sc.exe delete ptk-foreign
+            Remove-App 'ptk-foreign'
         }
     }
 }
@@ -426,52 +426,52 @@ Describe 'Docker as a scheduled task' -Tag Docker {
 
     It 'runs a container, brings it back and keeps its volume' {
         try {
-            $null = New-App 'sdt-docker' 'TYPE=docker', "IMAGE=$image", 'VOLUME=sdt-docker-data:C:\data', 'DOCKER_OPTION=--user=ContainerAdministrator',
+            $null = New-App 'ptk-docker' 'TYPE=docker', "IMAGE=$image", 'VOLUME=ptk-docker-data:C:\data', 'DOCKER_OPTION=--user=ContainerAdministrator',
                 'ARGUMENT=cmd', 'ARGUMENT=/c', 'ARGUMENT=echo started>>C:\data\starts & echo hello from the container & ping -t 127.0.0.1 >nul' ''
-            Install-App 'sdt-docker' | Should -BeLike '*sdt-docker is running*'
-            Get-Log 'sdt-docker' | Should -BeLike '*hello from the container*'
-            $first = docker ps -q --filter name=sdt-docker
+            Install-App 'ptk-docker' | Should -BeLike '*ptk-docker is running*'
+            Get-Log 'ptk-docker' | Should -BeLike '*hello from the container*'
+            $first = docker ps -q --filter name=ptk-docker
             # The death of the docker command must not leave a container behind that blocks the restart.
-            Stop-Process -Id (Get-RunState 'sdt-docker').ProcessId -Force
-            Wait-Until { $id = docker ps -q --filter name=sdt-docker; $id -and $id -ne $first } 60
-            (Invoke-Script 'uninstall' '-Name', 'sdt-docker').Output | Should -BeLike '*docker volume rm sdt-docker-data*'
-            docker ps -aq --filter name=sdt-docker | Should -BeNullOrEmpty
-            docker volume ls -q | Should -Contain 'sdt-docker-data'
+            Stop-Process -Id (Get-RunState 'ptk-docker').ProcessId -Force
+            Wait-Until { $id = docker ps -q --filter name=ptk-docker; $id -and $id -ne $first } 60
+            (Invoke-Script 'uninstall' '-Name', 'ptk-docker').Output | Should -BeLike '*docker volume rm ptk-docker-data*'
+            docker ps -aq --filter name=ptk-docker | Should -BeNullOrEmpty
+            docker volume ls -q | Should -Contain 'ptk-docker-data'
         } finally {
-            Remove-App 'sdt-docker'
-            $null = docker volume rm sdt-docker-data
+            Remove-App 'ptk-docker'
+            $null = docker volume rm ptk-docker-data
         }
     }
 
     It 'leaves the container of somebody else alone' {
         try {
-            $null = docker run -d --name sdt-other $image ping -t 127.0.0.1
-            $null = New-App 'sdt-other' 'TYPE=docker', "IMAGE=$image" ''
-            Install-App 'sdt-other' 2 | Should -BeLike '*this toolkit did not create it*'
-            docker inspect -f '{{.State.Running}}' sdt-other | Should -Be 'true'
+            $null = docker run -d --name ptk-other $image ping -t 127.0.0.1
+            $null = New-App 'ptk-other' 'TYPE=docker', "IMAGE=$image" ''
+            Install-App 'ptk-other' 2 | Should -BeLike '*this toolkit did not create it*'
+            docker inspect -f '{{.State.Running}}' ptk-other | Should -Be 'true'
         } finally {
-            $null = docker rm -f sdt-other
-            Remove-App 'sdt-other'
+            $null = docker rm -f ptk-other
+            Remove-App 'ptk-other'
         }
     }
 
     It 'runs a Compose project' {
         try {
-            $folder = New-App 'sdt-compose' 'TYPE=compose', 'ENV_FILE=./project.env' ''
+            $folder = New-App 'ptk-compose' 'TYPE=compose', 'ENV_FILE=./project.env' ''
             Set-Content "$folder\project.env" 'TEXT=from the file'
             Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c `"echo text `${TEXT} & ping -t 127.0.0.1 >nul`""
-            Install-App 'sdt-compose' | Should -BeLike '*sdt-compose is running*'
-            Get-Log 'sdt-compose' | Should -BeLike '*text from the file*'
+            Install-App 'ptk-compose' | Should -BeLike '*ptk-compose is running*'
+            Get-Log 'ptk-compose' | Should -BeLike '*text from the file*'
             # An update that fails brings the old file back, although the one on the disk still holds the mistake.
             Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c exit 3"
-            Install-App 'sdt-compose' 1 | Should -BeLike '*Putting the previous version back*'
-            Wait-Until { Test-Running 'sdt-compose' }
-            Wait-Until { docker ps -q --filter label=com.docker.compose.project=sdt-compose } 60
-            Get-Content "$(Get-InstallFolder 'sdt-compose')\compose.yaml" -Raw | Should -BeLike '*ping -t*'
+            Install-App 'ptk-compose' 1 | Should -BeLike '*Putting the previous version back*'
+            Wait-Until { Test-Running 'ptk-compose' }
+            Wait-Until { docker ps -q --filter label=com.docker.compose.project=ptk-compose } 60
+            Get-Content "$(Get-InstallFolder 'ptk-compose')\compose.yaml" -Raw | Should -BeLike '*ping -t*'
             # The files of the application are gone, also the one with the settings. The containers still have to stop.
             Remove-Item "$folder\compose.yaml", "$folder\project.env"
-            (Invoke-Script 'uninstall' '-Name', 'sdt-compose').Code | Should -Be 0
-            docker ps -aq --filter label=com.docker.compose.project=sdt-compose | Should -BeNullOrEmpty
-        } finally { Remove-App 'sdt-compose' }
+            (Invoke-Script 'uninstall' '-Name', 'ptk-compose').Code | Should -Be 0
+            docker ps -aq --filter label=com.docker.compose.project=ptk-compose | Should -BeNullOrEmpty
+        } finally { Remove-App 'ptk-compose' }
     }
 }

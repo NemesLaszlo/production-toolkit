@@ -105,24 +105,20 @@ systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*'
 
 ## 3 The toolkit
 
-Download a release and check that it is the one that was built from the public source. Then put it where only root can
-change it, because it runs as root:
+Take a fixed commit and not "the newest": then every server has the same files, and you know which ones. On your computer,
+`git ls-remote https://github.com/NemesLaszlo/production-toolkit main` prints the newest one, the first 40 characters. Read what you install, because it
+runs as root, and put it where only root can change it:
 
 ```bash
-VERSION=1.0.0
-NAME=service-deployment-toolkit-$VERSION
-BASE=https://github.com/NemesLaszlo/service-deployment-toolkit/releases/download/v$VERSION
-curl -fsSLO "$BASE/$NAME.tar.gz" && curl -fsSLO "$BASE/SHA256SUMS"
-sha256sum --check --ignore-missing SHA256SUMS
-
-sudo tar -xzf "$NAME.tar.gz" -C /opt --no-same-owner
-sudo ln -sfn "/opt/$NAME" /opt/service-deployment-toolkit
+COMMIT=0123456789abcdef0123456789abcdef01234567    # all 40 characters
+curl -fsSL -o toolkit.tar.gz "https://github.com/NemesLaszlo/production-toolkit/archive/$COMMIT.tar.gz"
+sudo tar -xzf toolkit.tar.gz -C /opt --no-same-owner
+sudo ln -sfn "/opt/production-toolkit-$COMMIT" /opt/production-toolkit
 ```
 
-The checksum finds a damaged download. To see also who built it, run this on a computer with the GitHub CLI:
-`gh attestation verify "$NAME.tar.gz" --repo NemesLaszlo/service-deployment-toolkit`.
+A newer toolkit gets a folder of its own, and the link shows which one is used.
 
-**It worked when** the checksum says `OK`, and `/opt/service-deployment-toolkit/linux/install.sh --help` answers.
+**It worked when** `/opt/production-toolkit/linux/install.sh --help` answers.
 
 ## 4 The application
 
@@ -156,7 +152,7 @@ An application in a container is set up in the same way, with `TYPE=docker`. For
 **It worked when** the check finds nothing. It changes nothing either:
 
 ```bash
-cd /opt/service-deployment-toolkit
+cd /opt/production-toolkit
 sudo ./linux/install.sh --config /opt/my-app/service.conf --check     # after step 5, which creates the file my-app.env
 ```
 
@@ -182,7 +178,7 @@ stat -c '%U %a' /opt/my-app/my-app.env             # root 600
 ## 6 Install
 
 ```bash
-cd /opt/service-deployment-toolkit
+cd /opt/production-toolkit
 sudo ./linux/install.sh --config /opt/my-app/service.conf
 ```
 
@@ -229,7 +225,7 @@ another place, is encrypted, and is one more `service.conf`:
 
 ```bash
 sudo apt-get install -y restic                     # RHEL family: sudo dnf install -y epel-release, then restic with dnf
-sudo cp -r /opt/service-deployment-toolkit/examples/files-backup /opt/my-app-backup
+sudo cp -r /opt/production-toolkit/examples/files-backup /opt/my-app-backup
 cd /opt/my-app-backup
 sudo install -m 600 restic.env.example restic.env
 sudoedit restic.env                                # the place, the keys, and a long password
@@ -247,7 +243,7 @@ can read the backup, and you cannot either.
 Object storage can refuse to delete for some weeks (object lock), or keep old versions.
 
 ```bash
-sudo /opt/service-deployment-toolkit/linux/install.sh --config /opt/my-app-backup/service.conf
+sudo /opt/production-toolkit/linux/install.sh --config /opt/my-app-backup/service.conf
 sudo systemctl start my-app-backup                 # a run right now
 ```
 
@@ -296,7 +292,7 @@ and nothing else: a compromised pipeline then does not mean a compromised server
 runs the installer. When the new version does not come up, the old one runs again, and `service.conf` names it again.
 
 ```bash
-sudo install -m 755 /opt/service-deployment-toolkit/pipeline/deploy.sh /opt/my-app/deploy.sh
+sudo install -m 755 /opt/production-toolkit/pipeline/deploy.sh /opt/my-app/deploy.sh
 sudoedit /opt/my-app/deploy.sh                     # BEFORE=releases/
 
 sudo useradd --system --create-home --shell /bin/bash deploy

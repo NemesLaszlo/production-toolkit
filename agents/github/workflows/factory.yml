@@ -1,0 +1,109 @@
+name: Factory
+
+# A person puts a label on a ticket, and an agent makes a pull request:
+#   factory:spec    writes docs/specs/<number>-<name>.md
+#   factory:build   makes the change that a merged spec describes
+# The job with the model cannot write to the repository. The job that can write runs no model.
+#
+# A skeleton, not a finished product. Your company and your team decide the rest: who may set a label, which code may go to
+# which model, who approves, what the agent can reach. The list is in docs/ai/coding-agents.md of the toolkit.
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: factory-${{ github.event.issue.number }}
+
+env:
+  STATION: ${{ github.event.label.name == 'factory:spec' && 'spec' || 'build' }}
+  ISSUE_NUMBER: ${{ github.event.issue.number }}
+
+jobs:
+  agent:
+    if: github.event.label.name == 'factory:spec' || github.event.label.name == 'factory:build'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read # to count the open ones
+    steps:
+      # Two labels in the same second can both pass. This protects the people who read, it is no exact number.
+      - name: Is somebody still reading the last ones?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIMIT: ${{ vars.FACTORY_OPEN_PULL_REQUESTS || 2 }}
+        run: |
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json headRefName --jq '[.[] | select(.headRefName | startswith("factory/"))] | length')
+          if [ "$open" -ge "$LIMIT" ]; then
+            echo "::error::$open pull requests of the factory wait for a review. Finish one of them, and set the label again."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the agent finds no token in .git/config
+      # Install here what your project needs, such as actions/setup-dotnet or actions/setup-node.
+      - name: Install the agent
+        run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - name: Agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.FACTORY_ANTHROPIC_API_KEY }} # a key of its own, with a spending limit
+          ISSUE_TITLE: ${{ github.event.issue.title }} # as data. Inside "run" a title could contain commands
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: factory/run-agent.sh "$STATION"
+      - name: Gates
+        run: |
+          git add -A
+          factory/gates.sh "$STATION" "$GITHUB_SHA"
+      - name: Build and test
+        if: env.STATION == 'build'
+        run: factory/check.sh
+      - name: Hand over a patch
+        run: git diff --cached --binary "$GITHUB_SHA" > "$RUNNER_TEMP/change.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() # a run that failed is the one that somebody wants to read
+        with:
+          name: change
+          path: |
+            ${{ runner.temp }}/change.patch
+            ${{ runner.temp }}/agent_output.md
+
+  pull-request:
+    needs: agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      # A GitHub App of your own. The checks of a pull request that is opened with GITHUB_TOKEN wait for a person.
+      # The app needs "Contents" and "Pull requests" (read and write), and must not have "Workflows".
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: change
+          path: ${{ runner.temp }}
+      - name: Check again, with the gates from before the change
+        run: |
+          cp factory/gates.sh "$RUNNER_TEMP/gates.sh"
+          git apply --index "$RUNNER_TEMP/change.patch"
+          bash "$RUNNER_TEMP/gates.sh" "$STATION" "$GITHUB_SHA"
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          branch="factory/$STATION-$ISSUE_NUMBER"
+          git config user.name factory
+          git config user.email factory@users.noreply.github.com
+          git switch -c "$branch"
+          git commit -q -m "Factory: $STATION for #$ISSUE_NUMBER"
+          git push -u origin "$branch" # refused when the branch exists: close the old pull request and delete it first
+          [ "$STATION" = build ] && link=Closes || link=For
+          printf '\n\n%s #%s\n' "$link" "$ISSUE_NUMBER" >> "$RUNNER_TEMP/agent_output.md"
+          gh pr create --head "$branch" --title "Factory: $STATION for #$ISSUE_NUMBER" --body-file "$RUNNER_TEMP/agent_output.md"

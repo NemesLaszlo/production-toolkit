@@ -1,0 +1,36 @@
+{
+  "name": "{name}-steps",
+  "description": "Cuts the text into pieces, makes a vector of each, and writes one entry for each piece.",
+  "skills": [
+    {
+      "@odata.type": "#Microsoft.Skills.Text.SplitSkill",
+      "name": "split", "context": "/document",
+      "textSplitMode": "pages", "maximumPageLength": 2000, "pageOverlapLength": 500,
+      "inputs": [{ "name": "text", "source": "/document/content" }],
+      "outputs": [{ "name": "textItems", "targetName": "pages" }]
+    },
+    {
+      "@odata.type": "#Microsoft.Skills.Text.AzureOpenAIEmbeddingSkill",
+      "name": "embed", "context": "/document/pages/*",
+      "resourceUri": "{openai}", "deploymentId": "{embedding}", "modelName": "{embedding}", "dimensions": "{dimensions}",
+      "inputs": [{ "name": "text", "source": "/document/pages/*" }],
+      "outputs": [{ "name": "embedding", "targetName": "vector" }]
+    }
+  ],
+  "indexProjections": {
+    "selectors": [
+      {
+        "targetIndexName": "{name}", "parentKeyFieldName": "parentId", "sourceContext": "/document/pages/*",
+        "mappings": [
+          { "name": "chunk", "source": "/document/pages/*" },
+          { "name": "vector", "source": "/document/pages/*/vector" },
+          { "name": "title", "source": "/document/metadata_storage_name" },
+          { "name": "documentId", "source": "/document/documentId" },
+          { "name": "area", "source": "/document/area" },
+          { "name": "version", "source": "/document/version" }
+        ]
+      }
+    ],
+    "parameters": { "projectionMode": "skipIndexingParentDocuments" }
+  }
+}

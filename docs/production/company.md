@@ -185,7 +185,7 @@ an image that was deleted or changed elsewhere is still there, and a scanner see
 
 | What | How |
 |---|---|
-| This toolkit | Download the release and check it on a computer with internet, as in step 3 of the guides. Then copy the archive |
+| This toolkit | Download the archive of a commit on a computer with internet, as in step 3 of the guides, and copy it |
 | Images | Copy them to your registry, and write its name into `IMAGE`, the Compose file or `image.repository` |
 | Images, without a registry | `docker save`, copy, `docker load`. The installers download only what is not there yet |
 | Updates of the system | A mirror for `apt` or `dnf`, WSUS for Windows |
