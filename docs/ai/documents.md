@@ -16,13 +16,16 @@ questionnaire, documents for a customer.
 | **1. Intake** | | Reads mails and files with limits for size, number and depth. Keeps the originals unchanged. | Uploads, or pastes a mail |
 | **2. Card** | Fills sections: customer, goal, dates, requirements, risks. Each with the place where it stands. | Checks dates and numbers. Empty stays empty. | Corrects |
 | **3. Recommendation** | Similar work, missing skills, questions that are open | [Searches](rag.md) and [matches](matching.md) | |
-| **4. Go or no go** | | Counts the votes, and checks the rights again at that moment | Two people from different teams |
+| **4. Go or no go** | | Shows the request as it was sent, asks one after the other, and checks the rights again at that moment | Two people from different teams: yes, no, or "please change this" |
 | **5. Draft** | Answers, texts for slides, a letter, in the language of the request | Fills the files of the customer and your templates | Edits |
 | **6. Approve** | | Creates the final files. A change afterwards cancels the approval. | Reads the files that will be sent |
 | **7. Send** | | Never sends anything by itself | Sends it |
 | **8. Close** | | Keeps the result with everything that led to it | Won or lost, and why |
 
 Questions to the customer are normal. The answers are one more document, and stations 2 and 3 run again.
+
+**While people decide, nothing changes.** The sections are locked from the moment when somebody sends them for a decision. "Please change
+this" opens them again. Nobody decides about their own request.
 
 ## The model never overwrites a person
 
@@ -38,15 +41,25 @@ notice it as well.
 
 - **No source, no answer.** The model may say "needs an answer". This is a good result, and has its own colour on the screen. A
   certificate that you do not have, written into an offer, is much worse than an empty cell.
-- **Only documents that are approved for customers** are searched here. That is a tick on the document, set by a person, and the
-  [check in the database](rag.md#who-may-see-what) looks at it for every hit.
-- **Fill in the file of the customer**, cell by cell, and change nothing else in it. They compare ten offers and want theirs back.
+- **Only documents that are approved for customers** are searched here. A person sets that tick, for **one version** of the document. A
+  new version starts without it. The [check in the database](rag.md#who-may-see-what) looks at it for every hit.
+- **Know whose document proves what.** The files of the customer say what they want. Only your own documents say what you can do.
+- **The model never writes a price, a number of days or a date** that is a promise. These places stay open for a person.
+- **Fill in the file of the customer**, cell by cell. They compare ten offers and want theirs back. If the file was replaced since you
+  read the questions, stop: the cells may have moved.
+- **Clean what leaves the house.** Comments, names of authors, tracked changes and macros go out of the copy that you send.
 - **Answers that were approved** are the best source for the next time. Save them with the date, and look at them once a year.
 
 ## Slides, PDF, letter
 
 The model writes text for the places of a template. The program puts it in. The model never designs a slide, and never writes the code
 that does. So everything looks like your company, and a text that is too long is an error that the program finds.
+
+## A model that changes a record
+
+A CV for one certain project, a product text for another country: the model gets a record and returns a better one. Do not save what comes
+back. Copy the original, and take over only the texts that the model was asked for, entry by entry with its id. Names, dates, employers and
+numbers stay as they were. An entry that was not in the original is dropped. Then show both next to each other.
 
 ## What belongs to every station
 

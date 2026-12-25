@@ -13,6 +13,7 @@ the result, and what must not.
 | What | How to check | When |
 |---|---|---|
 | Everything around the model: limits, ids, quotes, errors | Normal tests with a fake model. [Ours](../../ai/dotnet/AiParts.Tests) take three seconds. | Every commit |
+| Has somebody changed a prompt without a new number? | A test with a hash of each prompt. It fails until the number is changed too. | Every commit |
 | Does the search find the right document? | [`search.py measure`](../../ai/search/search.py) with your questions | After a change of the index, and every night |
 | Is the answer right? | The real model with your cases. Check facts with code: this date, this entry, no more than five points. | After a change of the prompt or the model |
 | Does it read well? | A person reads ten of them | Before a release |

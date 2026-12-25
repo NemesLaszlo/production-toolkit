@@ -38,6 +38,7 @@ text, or allow only links and pictures of your own.
 - **Form:** a type with a schema, limits for length and number.
 - **Ids:** only those that the model got. See [matching](matching.md).
 - **Quotes:** looked up. See [RAG](rag.md#a-question).
+- **Links:** only those that were in the text that the model got.
 - **Never run it:** not as HTML, SQL, a command, a path or an address.
 - **Say that it is from a model.** For many applications in the EU this is also the law.
 
@@ -45,7 +46,7 @@ text, or allow only links and pictures of your own.
 
 - Whoever approves sees the source next to the text. Without it they can only believe, and after a week they press the button without
   reading.
-- Two people for a decision that is expensive. The second one sees it without the opinion of the first.
+- Two people for a decision that is expensive, from different teams. Nobody approves their own work.
 - Rights are checked when the button is pressed, not when the page was opened.
 
 ## Data

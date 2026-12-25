@@ -29,16 +29,24 @@ var summary = await ModelCall.AskAsync<Summary>(
 | The answer has a type. The model gets a JSON schema. | Nobody reads values out of a text with a regular expression. |
 | One time limit for all attempts and all pauses together. | Three attempts of two minutes each are six minutes for the person who waits. |
 | One attempt when somebody waits, four in a job. | The second attempt mostly meets the same full service. A person can press the button again. |
-| It waits as long as `Retry-After` says, otherwise 2, 5 and 12 seconds. | Asking earlier makes a full service fuller. |
+| In a job, one attempt ends after two minutes. | An attempt that hangs would use up the time of the others. |
+| It waits as long as `Retry-After` says, otherwise 2, 5 and 12.5 seconds. | Asking earlier makes a full service fuller. |
 | The client library does not retry. | It does by default, and then your 4 attempts become 16. |
 | Wrong rights or a wrong name are not tried again. | They need a person, and trying again hides that. |
-| A refusal has two forms: an error for the question, and an empty text for the answer. | Whoever knows only the first shows an empty box. |
+| A refusal has three forms: an error for the question, an empty answer, and a refusal in the words of the model. | Whoever knows only the first shows an empty box. |
 | An answer that was cut off is an error. | Half an answer can look like a whole one. |
 | The person closed the page: stop. | The model costs money until you tell it. |
 | The log has step, model, attempts, time, tokens and problem, and no text. | You need the numbers every week. Texts of users do not belong in a log. |
 
 `ModelCallException.Problem` has four values. Give each one a sentence that helps: "The service is busy, try again in a minute"
 is different from "This text was refused".
+
+**After a refusal**, the same question gives the same result. A job can try once more with less: only the main text, without the
+documents around it, because often one of them was the reason. If that is refused too, show a fixed sentence. Never fill the gap
+with a text that looks like an answer.
+
+**Reasoning models** count their thinking as output. A limit for the length that is fine for the answer alone cuts it off, so set it
+higher, and look at the tokens in the log. A filter that removes secrets from logs can remove these numbers as well. Look once.
 
 ## Signing in without a key
 
@@ -64,12 +72,19 @@ some thousand jobs a day you need no other service.
 3. **Heartbeat** every ten seconds or so, with the step for the progress on the screen. No row comes back when the job was
    cancelled, or when another worker has it now: stop.
 4. **Finish** in the same transaction as the result. If no row comes back, roll back.
-5. **Recover** every minute and at the start. Jobs of dead workers go back into the queue, three times at most.
+5. **Expire and recover** every minute and at the start. Jobs of dead workers go back into the queue, and after three runs they have
+   failed. A job that runs for too long is stopped too, because one that hangs can still send its heartbeat. Its limit has to be
+   longer than all its calls together. Write a test for that, or somebody changes one of the two numbers.
+6. **Release** when the application stops, for example for an update. The job goes back into the queue, and the next version does it.
 
-Three things that are easy to forget:
+What is easy to forget:
 
 - **Check the rights again when the job starts.** There can be hours between the click and the start.
-- **Save "failed" also while the application is shutting down.** What cancels the work must not cancel this last write.
+- **Write the last status also while the application is shutting down.** What cancels the work must not cancel this write.
+- **A part can fail.** If a step that is not essential fails, save the result and say in it what is missing. Ten minutes of work are not
+  thrown away because one of five parts is not there.
+- **A switch that takes no new jobs** and lets the running ones finish. With the number of running jobs in the
+  [health page](../operations.md), you see when it is a good moment for an update.
 - **Count limits in the table**, such as "two open jobs for each person". A counter in memory is wrong with the second server.
 
 ## Embeddings
@@ -77,6 +92,9 @@ Three things that are easy to forget:
 An embedding is a list of numbers for a text. Similar texts have similar numbers. One costs almost nothing, but ten thousand of
 them take time:
 
-- Send them in groups of about 100. When a group fails, cut it in half and try both halves, until the one bad text is alone.
+- Send them in groups of about 100. When a group is refused, cut it in half and try both halves, until the one bad text is alone.
+  When the service is full, wait and send the same group again. Two halves would be more calls for a service that has no room.
+- A model for embeddings has a longest text too. Put the part that matters most first and cut the rest, for example after 8,000 letters.
+- Give a short name its context: "Java, programming language" is a better text than "Java".
 - Save the name of the model and a hash of the text next to each vector. Then only texts that changed are done again, and vectors of
   two models are never compared. Such a comparison gives numbers, and they mean nothing.

@@ -9,17 +9,19 @@ sound right.
 ![Every entry of the catalogue gets a vector once. For each text the 200 nearest entries go to the model. Its choice counts when the id was on the list, or when its name is near a real entry. Everything else is left out](../diagrams/matching-catalogue.png)
 
 ```csharp
-var shown = await catalogue.ShortlistAsync(text, count: 200, cancel);
-var answer = await ModelCall.AskAsync<Choice>(model, "skills-v4", system, PromptText.Fence("list", Lines(shown), 20_000) + "\n" +
-    PromptText.Fence("text", text, 20_000), CallBudget.Job, cancel: cancel);
-foreach (var item in answer.Items)
-    if (await catalogue.ResolveAsync(item.Id, item.Name, shown, cancel: cancel) is { } entry)
-        result.Add(entry);
+public sealed record Choice(Suggestion[] Items); // each with an id and a name
+
+var nearest = await catalogue.ShortlistAsync(text, count: 200, cancel);
+var (list, shown) = Catalogue.ToPrompt(nearest, maxLength: 20_000);
+var answer = await ModelCall.AskAsync<Choice>(model, "skills-v4", system,
+    data: list + "\n" + PromptText.Fence("text", text, maxLength: 20_000), CallBudget.Job, cancel: cancel);
+var entries = await catalogue.ResolveAsync(answer.Items, shown, cancel: cancel); // null for each one that was left out
 ```
 
 **The model suggests, the program decides which entry that is** ([`Catalogue.cs`](../../ai/dotnet/AiParts/Catalogue.cs)):
 
 - An id counts only when it was on the list that the model got. An id that exists and was not shown is a guess.
+  `ToPrompt` drops whole entries when the list gets too long, and `shown` has only those that are left.
 - Otherwise the name is compared with all entries. Near enough is an entry, everything else is left out. 0.6 is a starting value.
   Try it with a hundred real names, and look at those just above and just below.
 - **Nothing is created automatically.** Names that were left out are worth a list: if one comes up every week, the catalogue has a gap,
@@ -29,22 +31,28 @@ foreach (var item in answer.Items)
 milliseconds ([`VectorIndex.cs`](../../ai/dotnet/AiParts/VectorIndex.cs)). Save them in the database that you have. An own service is
 worth it with millions of entries, or when many applications share them.
 
-**When the vectors are not available**, the short list compares words. It gets worse, and nothing breaks.
+**When the vectors are not available**, the short list compares words, and only ids and equal names count in the answer. It gets worse,
+and nothing breaks. Log the error that `onProblem` gets. Otherwise nobody notices that it has been worse for a month.
 
 ## People for a task
 
-![A formula gives points to everybody. The best 25 go to the model without names, in small groups. It gives reasons and points, and a person decides. If the model fails, the order of the formula is still there](../diagrams/matching-people.png)
+![A formula gives points to everybody. The best 25 go to the model without names. It gives reasons and points, and a person decides. If the model fails, the order of the formula is still there](../diagrams/matching-people.png)
 
 1. **A formula first.** For example 2 points for each skill that is needed, 1 for each that would be nice, times a factor for the
    level. Everybody gets a number, always the same one, and it can be explained.
-2. **The best 25 go to the model**, in groups of five or so. It reads what a formula cannot: similar experience, a project of the same
-   kind. It returns points **and a reason** for each person.
-3. **A group that fails is marked**, and the others count. The formula still has an order for everybody.
-4. **A person decides**, and sees both numbers and the reason.
+2. **The best 25 go to the model.** Keep some of the 25 places for people who get no points and have long experience: the formula knows
+   only what is in the catalogue. The model reads the rest: similar work, a project of the same kind. It returns points **and a reason** for
+   each person.
+3. **One call for all of them, if they fit.** Points from two calls are hard to compare. If you need groups, give each one the same scale
+   with examples, mark a group that fails, and count the others. The formula still has an order for everybody.
+4. **Check the answer:** only people who were in this call, each one once, points between 0 and 100.
+5. **Do not show the model its last answer.** It would repeat it. If you want a second opinion, ask as if it was the first time.
+6. **A person decides**, and sees both numbers and the reason.
 
 **Look for scores that say nothing.** Models like to give everybody 85. [`ScoreCheck.cs`](../../ai/dotnet/AiParts/ScoreCheck.cs) notices
-when most points are the same, all are very high, or every reason is identical. It only writes to the log. The user still gets the
-result, and you learn that the prompt needs work.
+when most points are the same, all are very high, or every reason is identical. Give it the points of everybody together. It
+only writes to the log. The user still gets the result, and you learn that the prompt needs work, or that a CV has given orders to the
+model.
 
 ## When it is about people
 

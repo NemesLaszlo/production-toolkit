@@ -38,7 +38,8 @@ namespace, and make it yours. It is no package on purpose: your next feature wil
 |---|---|
 | `PromptText.cs`, `Section.cs`, `ScoreCheck.cs`, `VectorIndex.cs` | nothing |
 | `PromptContext.cs`, `Citations.cs` | `PromptText.cs` |
-| `ModelCall.cs`, `Catalogue.cs` | the package `Microsoft.Extensions.AI`, and `VectorIndex.cs` for the catalogue |
+| `Catalogue.cs` | `PromptText.cs`, `VectorIndex.cs` and the package `Microsoft.Extensions.AI` |
+| `ModelCall.cs` | the package `Microsoft.Extensions.AI.OpenAI`, because it knows the errors of this client |
 | `AzureOpenAi.cs` | the packages `Microsoft.Extensions.AI.OpenAI` and `Azure.Identity` |
 
 The ideas do not depend on C# or Azure. `Microsoft.Extensions.AI` has one interface for the models of all providers, so only

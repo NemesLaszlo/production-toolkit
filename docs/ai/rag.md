@@ -32,8 +32,9 @@ The files are in [`ai/search`](../../ai/search): index, data source, skillset, i
    | Application | Storage account | Storage Blob Data Contributor |
    | You, for `search.py` | Search service | Search Service Contributor and Search Index Data Reader |
 
-   With this the application can search and upload, and cannot change the index. If it also removes the pieces of deleted
-   documents, it needs Search Index Data Contributor.
+   With this the application can search and upload, and cannot change the index. To remove the pieces of deleted documents it needs
+   Search Index Data Contributor. To start the indexer right after an upload, or to read what it did, it needs Search Service
+   Contributor, which can also delete the index. Better give that role to a small job of its own.
 
 3. Copy `settings.example.json` to `settings.json`, fill it in, and run:
 
@@ -49,16 +50,44 @@ The files are in [`ai/search`](../../ai/search): index, data source, skillset, i
 **An index with another form gets a new name**, such as `documents-v2`. Build it next to the old one, compare both with
 `search.py measure`, switch the application, and delete the old one a week later. There is always a way back.
 
+### Before a file goes in
+
+- **Look at the content, not at the name.** The first bytes say what a file is. Refuse files with a password or macros, and archives that
+  become a thousand times larger.
+- **Accept the same kinds of files as the indexer**, the list in `indexer.json`. A file that it skips stays "uploaded" forever.
+- **Each price level has a largest file and a longest text.** Look both up for yours. Limit the upload, and show "only the first part is
+  used" when a text is longer.
+
+### What went wrong with a file
+
+`search.py status` shows it, and so does the API of the indexer. Three traps:
+
+- Only a run that started **after** the upload proves that a file has no text. And a document that has pieces did not fail.
+- To read one file again, write its metadata again. **Do not reset the indexer.** That pays for the vectors of all files once more.
+- An empty metadata value arrives as no value. Write a fixed word such as `none`.
+
+Show people a reason from a fixed list. The message of the service has paths in it.
+
 ## A question
 
 ![Search with words and meaning, check each hit in the database, pick the best pieces, let the model answer from them, look up every quote, and show the answer with its sources](../diagrams/rag-question.png)
 
 **Search in three ways at once** (`query.json`). Words find names and numbers. Vectors find the same thing said differently. The
-semantic ranker reads the best 50 again and sorts them. Each one alone misses something.
+semantic ranker reads the best 50 again and sorts them.
+
+**The ranker has to earn its place.** It is made for a short question. When the question was a page of text, such as a section of a
+request, we saw it put files that were almost empty at the top, and words with vectors alone were better. Measure both with your
+questions, and remove `queryType` and `semanticConfiguration` from the query if it does not help:
+
+```bash
+python ai/search/search.py measure questions.json
+python ai/search/search.py measure questions.json --no-ranker
+```
 
 **Limit the prompt in your program**, and not in the query. [`PromptContext.cs`](../../ai/dotnet/AiParts/PromptContext.cs) takes at
 most 12 pieces, 3 of one document, 8 documents and 24,000 letters, and starts with the best piece of each document. Otherwise one
-long document fills everything.
+long document fills everything. Pieces under 100 letters are dropped, because a page with only a title is near every question. So the
+query asks for 30, and not for 12.
 
 **The model sees D1 and D2, never a real id.** So it cannot name a document that it did not get.
 
@@ -74,9 +103,12 @@ var text = Citations.RemoveUnknownMarkers(answer.Text, documents);
 ```
 
 **Every quote is looked up** by [`Citations.cs`](../../ai/dotnet/AiParts/Citations.cs). If the words are in the text that the model
-got, show the source as a quote, otherwise as "in other words". An invented document disappears.
+got, show the source as a quote, otherwise as "in other words". An invented document disappears. Do the same with every text of the
+model that you save or show, also with a title or a reason.
 
-**When the search fails**, answer without documents and say so, or do not answer. Never hide it.
+**There are three results, and not two:** something was found, nothing was found, and the search failed. Show the third one: answer
+without documents and say so, or do not answer. A wrong setting must not look like an empty library. Give the search a time limit of
+its own, such as 15 seconds with all attempts and the check in the database.
 
 ## Who may see what
 
@@ -101,13 +133,17 @@ filter. Leave options alone that replace the filter for one part of a query, suc
 The indexer notices new and changed files by itself. It does not notice deleted ones. Either your application removes their pieces,
 or you switch on soft delete in the storage and in the data source.
 
+**Erasing is more than deleting.** When somebody has the right to have a text erased, its words are also in earlier answers. Take the
+document out of the search first, then the pieces and the file, then its quotes in saved answers. What the model said in its own words
+stays. Tell people that.
+
 A scanned PDF has no text. The indexer gives a warning, and nobody ever finds the document. Show this in your application:
 "uploaded, but without text". Reading text from pictures (OCR) is a skill that you can add before the one that cuts.
 
 ## Three switches
 
 Give each its own setting: **use documents** for answers, **show sources**, and **upload**. On a bad day you switch off the part that
-is broken, and not the whole feature.
+is broken, and not the whole feature. They are in the database, because a setting that needs a restart does not help on a bad day.
 
 ## Costs
 
