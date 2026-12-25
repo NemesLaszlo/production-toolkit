@@ -47,12 +47,12 @@ $$('[data-zoom]').forEach((button) => button.addEventListener('click', () => {
 }));
 
 // ---- the section that is being read ----
-const tocLinks = new Map($$('.toc a').map((link) => [link.hash.slice(1), link]));
+const tocLinks = $$('.toc a, .toc-inline a');
 const headings = $$('.prose h2[id], .prose h3[id]');
-if (tocLinks.size) {
+if (tocLinks.length) {
   const mark = () => {
     const current = headings.findLast((heading) => heading.getBoundingClientRect().top < 130) ?? headings[0];
-    tocLinks.forEach((link, id) => link.classList.toggle('is-active', id === current.id));
+    tocLinks.forEach((link) => link.classList.toggle('is-active', link.hash === `#${current.id}`));
   };
   addEventListener('scroll', mark, { passive: true });
   mark();

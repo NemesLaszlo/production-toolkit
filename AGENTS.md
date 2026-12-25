@@ -67,7 +67,7 @@ not available, name opus for the run and record that the second opinion was lost
 | `reverse-proxy/` | Configurations for nginx, Apache and IIS, and HAProxy for several servers |
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
-| `site/` | Builds the website from the Markdown files. The text stays in `docs/`; a new page also gets a line in `site/build.mjs` |
+| `site/` | Builds the website from the Markdown files of the repository. A new page also gets a line in `site/build.mjs` |
 | `docs/` | Guides linked from `README.md`, `production/` with the step by step guides, `hardening.md` with every security setting, and the diagrams (`.drawio` with its `.png`) |
 
 ### Commands and checks

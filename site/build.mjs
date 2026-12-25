@@ -183,12 +183,12 @@ function render(page) {
     if (token.type === 'heading_open') {
       const text = plain(next.children).trim();
       const id = nextId(text);
-      page.ids.add(id);
       if (token.tag === 'h1' && !page.title) {
         page.title = text;
         i += 2;
         continue;
       }
+      page.ids.add(id);
       token.attrSet('id', id);
       next.children.push(Object.assign(new Token('html_inline', '', 0), { content: `<a class="anchor" href="#${id}" aria-label="Link to this section">#</a>` }));
       if (token.tag <= 'h3') toc.push({ id, text, level: token.tag });
