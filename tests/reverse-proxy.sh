@@ -79,7 +79,7 @@ check_balancer() {
         docker run -d --name "$id-web$n" --hostname "server$n" --label "$run" --network "$run" -v "$files:/test:ro" \
             -v "$files/$id/nginx$n.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31-alpine > /dev/null
         # In the network of its server, so that nginx reaches it on 127.0.0.1 and nobody else does.
-        docker run -d --name "$id-app$n" --label "$run" --network "container:$id-web$n" -v "$tests:/tests:ro" "$python" \
+        docker run -d --name "$id-app$n" --label "$run" --network "container:$id-web$n" -e BIND=127.0.0.1 -v "$tests:/tests:ro" "$python" \
             python /tests/backend.py > /dev/null
     done
     sed -e "s|__SERVER_NAME__|$name|g" -e 's|__CERTIFICATE__|/test/haproxy.pem|' -e 's|__CA__|/test/cert.pem|' -e 's|__HEALTH_PATH__|/health|' \

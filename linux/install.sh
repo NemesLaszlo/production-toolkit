@@ -61,8 +61,8 @@ check_folder_safety() {
         printf '  %s\n' "${foreign[@]}"
         echo "  That is fine for an administrator. Otherwise run: sudo chown root:root <path>"
     fi
-    if [ -n "$secrets" ] && [ -n "$(find -L "$secrets" -maxdepth 0 -perm /004)" ]; then
-        echo "NOTE: every user of this host can read $secrets. If it holds secrets, run: sudo chmod 600 \"$secrets\""
+    if [ -n "$secrets" ] && [ -n "$(find -L "$secrets" -maxdepth 0 \( -perm /004 -o -perm /040 ! -group root \))" ]; then
+        echo "NOTE: other users of this host can read $secrets. If it holds secrets, run: sudo chmod 600 \"$secrets\""
     fi
 }
 
@@ -246,7 +246,8 @@ wait_until_ready() {
         elif [ "$(service_property ActiveState)" != active ] || { [ -n "$health" ] && [ "$health" != healthy ]; }; then
             stable=0
         elif [ -n "${CONF[HEALTH_URL]:-}" ]; then
-            ! curl --fail --silent --location --max-time 5 --output /dev/null "${CONF[HEALTH_URL]}" || return 0
+            # The service is on this server, so the variables for the proxy of a company network must not count.
+            ! curl --noproxy '*' --fail --silent --location --max-time 5 --output /dev/null "${CONF[HEALTH_URL]}" || return 0
             REASON="${CONF[HEALTH_URL]} did not answer within ${CONF[HEALTH_TIMEOUT]} seconds"
         else
             stable=$((stable + 1))

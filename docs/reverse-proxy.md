@@ -112,7 +112,7 @@ Behind a proxy, every request seems to come over HTTP from `127.0.0.1`. The real
 
 | Header | Value |
 |---|---|
-| `Host`, `X-Forwarded-Host` | The name in the browser |
+| `Host`, `X-Forwarded-Host` | Your public name, whatever name the client sent. Otherwise somebody could get their own address into a mail for a new password |
 | `X-Forwarded-Proto` | `https` |
 | `X-Forwarded-For`, `X-Real-IP` | The address of the client |
 

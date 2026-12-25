@@ -6,11 +6,12 @@
 # Usage:  ./rollout.sh 1.4.0 deploy@app1.example.com deploy@app2.example.com
 #
 # The first server that fails ends the rollout. It has put its old version back by itself, and the servers after it were not
-# touched. To bring those before it back as well, run the script again with the old version.
+# touched. To bring those before it back as well, run the script again with the old version. Run one rollout at a time.
 set -euo pipefail
 
 # Seconds between two servers. The load balancer has to find out that the first one works again before the next one stops.
 PAUSE=${PAUSE:-15}
+[[ "$PAUSE" =~ ^[0-9]+$ ]] || { echo "ERROR: PAUSE is a number of seconds, not '$PAUSE'." >&2; exit 2; }
 
 version=${1:-}
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$#" -lt 2 ]; then
@@ -23,8 +24,9 @@ done_servers=()
 while [ "$#" -gt 0 ]; do
     echo "== $1"
     code=0
-    # Without -n, ssh would read what belongs to the script.
-    ssh -n -o BatchMode=yes -o ConnectTimeout=15 "$1" "$version" || code=$?
+    # Without -n, ssh would read what belongs to the script. A connection that is dead ends after a minute. The two hyphens: a
+    # name that begins with one is no option.
+    ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -- "$1" "$version" || code=$?
     if [ "$code" -ne 0 ]; then
         echo "ERROR: $1 ended with exit code $code, so the rollout stops here." >&2
         case "$code" in

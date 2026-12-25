@@ -385,7 +385,11 @@ function Wait-Ready($Plan) {
         if (-not $running) { $stable = 0; continue }
         if ($Plan.HealthUrl) {
             $reason = "$($Plan.HealthUrl) did not answer within $($Plan.HealthTimeout) seconds"
-            try { $null = Invoke-WebRequest -Uri $Plan.HealthUrl -UseBasicParsing -TimeoutSec 5; return } catch { continue }
+            # The service is on this server, so the variables for the proxy of a company network must not count. Only PowerShell 7
+            # follows them, and only it has this parameter.
+            $direct = @{}
+            if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey('NoProxy')) { $direct.NoProxy = $true }
+            try { $null = Invoke-WebRequest -Uri $Plan.HealthUrl -UseBasicParsing -TimeoutSec 5 @direct; return } catch { continue }
         }
         # Without a health check, five seconds without a crash have to be enough.
         $stable++

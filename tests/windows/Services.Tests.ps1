@@ -87,6 +87,18 @@ Describe 'A program as a scheduled task' -Tag Task {
         } finally { Remove-App 'sdt-web' }
     }
 
+    It 'asks HEALTH_URL past the proxy of a company network' {
+        $before = $env:http_proxy
+        try {
+            $env:http_proxy = 'http://127.0.0.1:9'
+            $null = New-App 'sdt-proxy' 'ENV=PORT=18081', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18081/', 'HEALTH_TIMEOUT=30' $script:web
+            $null = Install-App 'sdt-proxy'
+        } finally {
+            $env:http_proxy = $before
+            Remove-App 'sdt-proxy'
+        }
+    }
+
     It 'cannot change itself, and other users cannot read its settings' {
         try {
             $null = New-App 'sdt-write' 'WRITABLE_PATH=./data', 'ENV=SECRET=x' @'

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -52,4 +53,4 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-ThreadingHTTPServer(("", 8080), Handler).serve_forever()
+ThreadingHTTPServer((os.environ.get("BIND", ""), 8080), Handler).serve_forever()

@@ -90,6 +90,14 @@ _, body = request("GET", "/", headers={"X-Forwarded-For": "6.6.6.6", "X-Real-IP"
 forged = json.loads(body)["headers"]
 check("a client cannot forge the headers", not any(value in str(forged) for value in ("6.6.6.6", "evil.example", "gopher")), forged)
 
+# The application builds links from this name, also those in mails for a new password. Another name must not reach it.
+with connect() as sock:
+    sock.sendall(b"GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")
+    answer = b""
+    while chunk := sock.recv(4096):
+        answer += chunk
+check("a client cannot choose the host name", b"evil.example" not in answer, answer[:600])
+
 for version, wanted in ((ssl.TLSVersion.TLSv1_2, True), (ssl.TLSVersion.TLSv1_3, True), (ssl.TLSVersion.TLSv1_1, False)):
     try:
         connect(context(version)).close()

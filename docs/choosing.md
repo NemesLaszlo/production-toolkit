@@ -10,7 +10,7 @@
 | One container | `TYPE=docker` |
 | Containers that belong together | `TYPE=compose` |
 | Something that runs at night | any program or container, with `SCHEDULE` |
-| Several servers, updates without a gap | any of these on each server, [behind a load balancer](production/several-servers.md) |
+| Several servers, updates without a gap | a program, a container or a Compose project on each server, [behind a load balancer](production/several-servers.md) |
 | Many applications on many servers, and a team for them | the [Helm chart](kubernetes.md) on Kubernetes |
 
 Stay with the simplest one that works. Kubernetes on a single server adds a system that needs care of its own, and

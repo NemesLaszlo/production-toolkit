@@ -1,7 +1,7 @@
 # ClusterIssuer: tells cert-manager where certificates come from. Here from Let's Encrypt, which is free. It checks that
 # a name is yours by calling it on port 80 (http01), so the name must already lead to the Gateway, from the internet.
-# It works for the certificates of the Gateway in this folder. For an Ingress, add a solver "ingress" for its controller,
-# here or in an issuer of its own.
+# It works for the certificates of the Gateway in this folder. For an Ingress, make a second issuer, with the solver
+# "ingress" for its controller. Two solvers in one issuer need selectors, or the wrong one is taken.
 # For names that only your network knows, use dns01 or the authority of your company:
 # https://cert-manager.io/docs/configuration/
 #

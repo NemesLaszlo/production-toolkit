@@ -33,7 +33,7 @@ while len(servers) < 2:
         status, server = ask()
         if status == 200:
             servers.add(server)
-    except OSError:
+    except (OSError, http.client.HTTPException):
         pass
     time.sleep(0.1)
 print("ready", flush=True)
@@ -44,7 +44,7 @@ while not os.path.exists("/test/stop"):
         status, seen = ask()
         if status != 200:
             bad.append(f"{status} {seen}")
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         bad.append(repr(error))
     time.sleep(0.02)
 print(f"{'FAIL' if bad else 'ok  '}  users notice nothing while one server after the other stops ({total} requests, {len(bad)} failed) {bad[:3]}")

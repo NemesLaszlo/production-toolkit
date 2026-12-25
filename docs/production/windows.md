@@ -24,7 +24,8 @@ The example is an application called `MyApp` at `app.example.com`, that listens 
 | [12 Updates of the server](#12-updates-of-the-server) | Administrator | Every month |
 | [13 Before the first users](#13-before-the-first-users) | Everybody together | Once |
 
-At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you).
+At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you). Firewall requests, proxies, own
+certificates and servers without internet: [In a company](company.md).
 
 ## 1 Before you start
 

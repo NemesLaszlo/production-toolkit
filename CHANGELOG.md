@@ -13,7 +13,7 @@ and Task-Scheduler-automation; see [Moving from the old repositories](docs/migra
 ### Added
 
 - `service.conf`: one file that describes a program, a Docker container or a Compose project, for Linux and Windows.
-- Production guides for Linux, Windows Server, Docker, Kubernetes and several servers, and a page that explains every security setting.
+- Production guides for Linux, Windows Server, Docker, Kubernetes, several servers and company networks, and a page that explains every security setting.
 - Linux: `install.sh` and `uninstall.sh` for systemd services and timers.
 - Windows: `install.ps1`, `uninstall.ps1` and `service.ps1` for scheduled tasks and native Windows services.
 - Checks before the first change, a check of the new version after the start, and the way back to the old one.

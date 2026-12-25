@@ -22,7 +22,8 @@ rollout() {
     shift 4
     : > "$CALLS"
     output=$(./pipeline/rollout.sh "$@" 2>&1) || status=$?
-    if [ "$status" -eq "$code" ] && [[ "$output" == *"$part"* ]] && [ "$(cut -d' ' -f1 "$CALLS" | paste -sd' ')" == "$calls" ]; then
+    if [ "$status" -eq "$code" ] && [[ "$output" == *"$part"* ]] && [ "$(cut -d' ' -f1 "$CALLS" | paste -sd' ')" == "$calls" ] &&
+        { [ -z "$calls" ] || [ "$(cut -d' ' -f2 "$CALLS" | sort -u)" == "$1" ]; }; then
         echo "ok    $description"
     else
         echo "FAIL  $description: exit code $status, called: $(paste -sd, "$CALLS"), output: $output"
@@ -36,4 +37,5 @@ rollout "says when nothing was changed" 1 "Nothing was changed on refuses" "refu
 rollout "says when the state is not known" 1 "The connection failed or was lost" "a gone" 1.4.0 a gone c
 rollout "refuses what is not a version" 2 "is not a version" "" "1.4.0; id" a
 rollout "refuses to run without a server" 2 "no server is named" "" 1.4.0
+PAUSE=soon rollout "refuses a pause that is no number" 2 "PAUSE is a number" "" 1.4.0 a b
 exit "$failed"

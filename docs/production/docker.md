@@ -23,7 +23,8 @@ The automatic tests of this repository do the same, including the loss of the da
 | [10 Your own application](#10-your-own-application) | Developers | Once |
 | [11 Before the first users](#11-before-the-first-users) | Everybody together | Once |
 
-At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you).
+At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you). Firewall requests, proxies, own
+certificates and servers without internet: [In a company](company.md).
 
 ## 1 The server
 
@@ -276,4 +277,5 @@ applies here too. For containers, these are open as well:
   acceptable. A managed database costs more and takes over updates, copies and going back to any minute.
 - **A registry of your own**, with a scan and signatures, so that the server only gets images that you have checked, and also
   when Docker Hub is down.
-- **More than one server.** The same setup works on each of them, behind a load balancer: see [Several servers](several-servers.md).
+- **More than one server.** Then only the application runs on each of them. The database, and everything else that they share, moves to a place
+  of its own. Otherwise each server would have its own data. See [Several servers](several-servers.md).

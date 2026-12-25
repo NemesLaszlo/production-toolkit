@@ -1,7 +1,7 @@
 # service-deployment-toolkit
 
-**Turn a program, a Docker container or a Compose project into a reliable service, on Linux and Windows, with one small
-file.**
+**Deploy any application to production, on Linux, Windows, with Docker or on Kubernetes. One small file or a Helm chart, safe
+updates with a way back, and step by step guides.**
 
 [![CI](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml)
@@ -79,8 +79,15 @@ answer, the old one is started again.
 [![Users reach a load balancer, which spreads the requests over the servers. Each one has its reverse proxy and the application. Database, cache and files are shared](docs/diagrams/several-servers.png)](docs/production/several-servers.md)
 
 The same `service.conf` works on every server, Linux or Windows, with a program, a container or a Compose project. A load balancer
-in front uses only those that answer, and [`rollout.sh`](pipeline/rollout.sh) updates one after the other, so that users
-notice nothing. Kubernetes does the same with pods. [All options, and what the application needs for it](docs/production/several-servers.md).
+in front uses only those that answer, and [`rollout.sh`](pipeline/rollout.sh) updates one after the other, so that the
+application stays available. Kubernetes does the same with pods. [All options, and what the application needs for it](docs/production/several-servers.md).
+
+### In a company
+
+[![Users reach the application through a load balancer or reverse proxy. The application reaches the database, the company directory and the mail server, and the internet only through a proxy. Registry, vault and certificate authority belong to the company](docs/diagrams/company.png)](docs/production/company.md)
+
+The application is one part. [In a company](docs/production/company.md) covers the rest: the list for the firewall team, a proxy and
+certificates of your own, servers without internet, findings of scanners, changing passwords, the order of a restore, and a calendar.
 
 ### Security in layers
 
@@ -135,7 +142,7 @@ project as a Git submodule, or keep it once on the server.
 
 | | |
 |---|---|
-| **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
+| **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
 | [Hardening](docs/hardening.md) | Every security setting, where it is, and why |
 | [Which way to run it](docs/choosing.md) | Program, container, Compose or Kubernetes. Also: when you do not need this toolkit |
 | [service.conf](docs/configuration.md) | Every key |

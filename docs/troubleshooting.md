@@ -21,6 +21,14 @@ means that your account, your PATH or your folder makes the difference:
 cd /opt/my-app && sudo -u my-app ./my-app
 ```
 
+## In a company network
+
+| | |
+|---|---|
+| `certificate verify failed`, `unable to get local issuer certificate` | The certificate comes from the authority of the company: [Certificates](production/company.md#5-certificates-from-your-own-authority) |
+| An image or a package cannot be downloaded | [Proxy](production/company.md#4-the-way-to-the-internet-leads-through-a-proxy), or [no internet](production/company.md#6-servers-without-internet) |
+| It works from your computer and not from the server | [The firewall](production/company.md#2-the-list-for-the-firewall). Try it from the server |
+
 ## Linux
 
 | What you see | Reason and remedy |
