@@ -73,7 +73,10 @@ Describe 'service.conf' {
     }
 
     It 'reads every example' {
-        foreach ($folder in Get-ChildItem "$repo\examples" -Directory) {
+        Copy-Item "$repo\examples" "$work\examples" -Recurse
+        foreach ($folder in Get-ChildItem "$work\examples" -Directory) {
+            # The files with secrets are not in Git, only an example for each of them
+            Get-ChildItem $folder.FullName -Recurse -Filter *.env.example | ForEach-Object { Copy-Item $_.FullName ($_.FullName -replace '\.example$') }
             # Python is not on every computer
             if ($folder.Name -eq 'program' -and -not (Find-Program 'python.exe')) { continue }
             (New-ServicePlan (Read-ServiceConfig "$($folder.FullName)\service.conf")).Name | Should -BeLike 'example-*'

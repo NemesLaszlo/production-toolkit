@@ -328,7 +328,9 @@ render_hardening() {
     [ "${CONF[HARDENING]}" == yes ] || return 0
     printf '%s\n' NoNewPrivileges=yes PrivateTmp=yes PrivateDevices=yes ProtectSystem=strict ProtectHome=read-only \
         ProtectControlGroups=yes ProtectKernelModules=yes ProtectKernelTunables=yes LockPersonality=yes \
-        RestrictNamespaces=yes RestrictSUIDSGID=yes "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
+        RestrictNamespaces=yes RestrictSUIDSGID=yes "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
+        ProtectClock=yes ProtectHostname=yes ProtectKernelLogs=yes ProtectProc=invisible RestrictRealtime=yes RemoveIPC=yes \
+        SystemCallArchitectures=native SystemCallFilter=@system-service SystemCallErrorNumber=EPERM
     if [ "$ACCOUNT" == root ]; then
         return 0
     elif [ "${CONF[ALLOW_LOW_PORTS]}" == yes ]; then

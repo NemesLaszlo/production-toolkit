@@ -93,6 +93,18 @@ EOT
     log_has sdt-write "data: writable" || die "$(log sdt-write)"
 }
 
+# systemd rates the rights of a service from 0 (none) to 10 (all). Without the sandbox it is more than 9.
+test_program_sandbox_leaves_few_rights() {
+    trap 'remove_app sdt-sandbox' EXIT
+    local dir score
+    dir=$(app sdt-sandbox TYPE=program COMMAND=./app)
+    script "$dir/app" <<< 'exec sleep 1000'
+    install_app sdt-sandbox > /dev/null
+    [ "$(ps -o user= -p "$(systemctl show -p MainPID --value sdt-sandbox)" | cut -c1-7)" == sdt-san ] || die "it does not run as its own account"
+    score=$(systemd-analyze security sdt-sandbox --no-pager | sed -n 's/.*exposure level for .*: \([0-9.]*\) .*/\1/p')
+    [[ "$score" =~ ^[0-2]\. ]] || die "systemd rates the service with $score"
+}
+
 test_program_low_port_without_root() {
     trap 'remove_app sdt-port' EXIT
     app sdt-port TYPE=program COMMAND=python3 ARGUMENT=-m ARGUMENT=http.server ARGUMENT=--bind ARGUMENT=127.0.0.1 ARGUMENT=81 \
@@ -134,6 +146,28 @@ EOT
     refuse 1 "Putting the previous version back" install_app sdt-rollback
     wait_for 5 active sdt-rollback
     expect '"1"' grep ExecStart /etc/systemd/system/sdt-rollback.service
+}
+
+test_update_from_a_pipeline_can_only_choose_the_version() {
+    trap 'remove_app sdt-deploy' EXIT
+    local dir version
+    dir=$(app sdt-deploy TYPE=program COMMAND=./releases/1.0.0/app)
+    for version in 1.0.0 1.1.0 1.2.0; do
+        mkdir -p "$dir/releases/$version"
+        script "$dir/releases/$version/app" <<< "echo version $version; [ $version != 1.2.0 ] || exit 3; exec sleep 1000"
+    done
+    sed -e 's|^BEFORE=.*|BEFORE=releases/|' -e "s|^TOOLKIT=.*|TOOLKIT=$REPO|" "$REPO/pipeline/deploy.sh" > "$dir/deploy.sh"
+    chmod 755 "$dir/deploy.sh"
+    expect "sdt-deploy is running" "$dir/deploy.sh" 1.0.0
+    expect "sdt-deploy is running" "$dir/deploy.sh" 1.1.0
+    expect "releases/1.1.0/app" grep COMMAND "$dir/service.conf"
+    refuse 1 "Putting the previous version back" "$dir/deploy.sh" 1.2.0
+    expect "releases/1.1.0/app" grep COMMAND "$dir/service.conf"
+    refuse 2 "is not a version" "$dir/deploy.sh" "1.1.0; touch $dir/evil"
+    refuse 2 "is not a version" "$dir/deploy.sh" $'1.1.0\nACCOUNT=root'
+    [ ! -e "$dir/evil" ] || die "the argument was executed"
+    wait_for 5 active sdt-deploy
+    log_has sdt-deploy "version 1.1.0" || die "$(log sdt-deploy)"
 }
 
 test_update_that_is_interrupted_puts_the_old_version_back() {
@@ -268,12 +302,15 @@ test_docker_example_works_and_keeps_its_volume() {
     example docker example-docker
     expect "example-docker is running" install_app example-docker
     expect "Hello from a container" curl -fsS http://127.0.0.1:18081/
-    docker exec example-docker sh -c 'echo kept > /data/file'
+    [ "$(docker exec example-docker id -u)" == 101 ] || die "the container runs as root"
+    grep -q '^CapEff:[[:space:]]*0*$' <<< "$(docker exec example-docker cat /proc/1/status)" || die "the container has capabilities"
+    ! docker exec example-docker touch /etc/nginx/file 2> /dev/null || die "the container can change its own files"
+    docker exec example-docker sh -c 'echo kept > /var/cache/nginx/file'
     # The death of the docker command must not leave a container behind that blocks the restart.
     kill -9 "$(systemctl show -p MainPID --value example-docker)"
     sleep 6
     wait_for 20 curl -fsS http://127.0.0.1:18081/
-    expect "kept" docker exec example-docker cat /data/file
+    expect "kept" docker exec example-docker cat /var/cache/nginx/file
     expect "docker volume rm example-docker-data" "$UNINSTALL" --config "$ROOT/example-docker/service.conf"
     ! docker container inspect example-docker > /dev/null 2>&1 || die "the container is still there"
     expect "example-docker-data" docker volume ls
@@ -283,7 +320,8 @@ test_docker_health_check_of_the_image_decides() {
     trap 'remove_app sdt-health' EXIT
     local dir
     dir=$(app sdt-health TYPE=docker IMAGE=nginx:1.31-alpine "DOCKER_OPTION=--health-cmd=true" DOCKER_OPTION=--health-interval=1s)
-    expect "sdt-health is running" install_app sdt-health
+    expect "starts as root" install_app sdt-health
+    active sdt-health || die "it does not run"
     sed -i 's/--health-cmd=true/--health-cmd=false/' "$dir/service.conf"
     refuse 1 "reports unhealthy" install_app sdt-health
     wait_for 10 active sdt-health
@@ -331,6 +369,13 @@ test_production_example_survives_the_loss_of_its_data() {
     expect '"username":"admin"' curl -fsS -u "admin:$(cat "$dir/secrets/admin_password")" http://127.0.0.1:18083/v1/me
     [ -z "$(docker port "$db")" ] || die "the database can be reached from outside"
     ! grep -qF "$(cat "$dir/secrets/database_password")" <<< "$(docker inspect example-production-app-1 "$db")" || die "docker inspect shows a password"
+    local container users
+    for container in "$db" example-production-app-1; do
+        users=$(docker top "$container" -o pid,uid | awk 'NR > 1 { print $2 }' | sort -u)
+        [[ -n "$users" && ! "$users" =~ (^|[[:space:]])0($|[[:space:]]) ]] || die "$container runs as root: $users"
+        expect 'true [ALL] [] [no-new-privileges:true]' docker inspect \
+            -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}}' "$container"
+    done
     docker exec "$db" psql -qU app -c "CREATE TABLE marker AS SELECT 'kept' AS text"
 
     "$INSTALL" --config "$dir/backup/service.conf" > /dev/null
@@ -358,6 +403,27 @@ test_production_example_survives_the_loss_of_its_data() {
     systemctl restart example-production
     wait_for 60 curl -fsS http://127.0.0.1:18083/healthcheck
     expect kept docker exec "$db" psql -tU app -c "SELECT text FROM marker"
+}
+
+test_production_files_backup_example_restores() {
+    trap 'remove_app program; remove_app example-files-backup; rm -rf /usr/local/bin/restic "$ROOT/repo" "$ROOT/restored"' EXIT
+    example program program
+    example files-backup example-files-backup
+    docker create --name sdt-restic restic/restic:0.20.0 > /dev/null
+    docker cp sdt-restic:/usr/bin/restic /usr/local/bin/restic 2> /dev/null
+    docker rm sdt-restic > /dev/null
+    mkdir "$ROOT/program/data" "$ROOT/repo"
+    echo 42 > "$ROOT/program/data/visits.txt"
+    chmod 600 "$ROOT/program/data/visits.txt"
+    # The job may only write to its own folders, so the test gives it one more. A real copy goes over the network.
+    printf '%s\n' RESTIC_PASSWORD=test "RESTIC_REPOSITORY=$ROOT/repo" > "$ROOT/example-files-backup/restic.env"
+    chmod 600 "$ROOT/example-files-backup/restic.env"
+    echo "WRITABLE_PATH=$ROOT/repo" >> "$ROOT/example-files-backup/service.conf"
+    expect "Next run" install_app example-files-backup
+    systemctl start example-files-backup || die "$(log example-files-backup)"
+    log_has example-files-backup "no errors were found" || die "$(log example-files-backup)"
+    env RESTIC_PASSWORD=test restic --no-cache -r "$ROOT/repo" restore latest --target "$ROOT/restored" > /dev/null
+    expect 42 find "$ROOT/restored" -name visits.txt -exec cat {} +
 }
 
 test_job_example_writes_a_backup() {

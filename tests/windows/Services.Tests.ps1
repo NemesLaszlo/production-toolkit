@@ -113,6 +113,21 @@ Start-Sleep 1000
         } finally { Remove-App 'sdt-rollback' }
     }
 
+    It 'is updated by a pipeline that can only choose the version' {
+        try {
+            $folder = New-App 'sdt-deploy' 'ENV=VERSION=releases/1.0.0' '"version $env:VERSION"; if ($env:VERSION -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
+            Copy-Item "$repo\pipeline\deploy.ps1" $folder
+            $deploy = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$folder\deploy.ps1", '-Toolkit', $repo)
+            foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 1, '1.1.0')) {
+                $result = Invoke-Tool $exe ($deploy + $step[0])
+                $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
+                Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$($step[2])"
+            }
+            Wait-Until { Test-Running 'sdt-deploy' }
+            (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+        } finally { Remove-App 'sdt-deploy' }
+    }
+
     It 'leaves nothing behind when the first installation fails' {
         try {
             $null = New-App 'sdt-first' @() '"I am broken"; exit 5'
@@ -171,7 +186,7 @@ Start-Sleep 1000
     }
 
     It 'runs as a user with a password, and checks the password before it stops anything' {
-        $password = 'Aa1!' + [guid]::NewGuid()
+        $password = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 10) # net.exe asks questions about longer ones
         try {
             $null = net.exe user sdt-user $password /add
             # A script with a credential needs a PowerShell of its own.
@@ -226,6 +241,34 @@ Describe 'A scheduled job' -Tag Job {
             Wait-Until { Test-Path "$folder\data\runs" }
             Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
         } finally { Remove-App 'sdt-job' }
+    }
+
+    It 'backs up files in the example, and gets them back' {
+        try {
+            $restic = "$env:ProgramFiles\restic"
+            $null = New-Item -ItemType Directory $restic, "$root\repo" -Force
+            curl.exe --fail --silent --show-error --location --retry 3 --output "$restic\restic.zip" https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_windows_amd64.zip
+            Expand-Archive "$restic\restic.zip" $restic -Force
+            Move-Item "$restic\restic_*.exe" "$restic\restic.exe" -Force
+            [Environment]::SetEnvironmentVariable('Path', "$restic;" + [Environment]::GetEnvironmentVariable('Path', 'Machine'), 'Machine')
+            Copy-Item "$repo\examples\files-backup", "$repo\examples\program" $root -Recurse -Force
+            $null = New-Item -ItemType Directory "$root\program\data" -Force
+            Set-Content "$root\program\data\visits.txt" '42'
+            Set-Content "$root\files-backup\restic.env" 'RESTIC_PASSWORD=test', "RESTIC_REPOSITORY=$root\repo"
+            $result = Invoke-Script 'install' '-Config', "$root\files-backup\service.conf"
+            $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+            $result.Output | Should -BeLike '*can read *restic.env*'
+            # The command that the note prints
+            $null = icacls.exe "$root\files-backup\restic.env" /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F'
+            (Invoke-Script 'install' '-Config', "$root\files-backup\service.conf", '-Check').Output | Should -Not -BeLike '*NOTE*'
+            $null = Invoke-Script 'service' 'start', 'example-files-backup'
+            Wait-Until { (Get-Log 'example-files-backup') -like '*Ended with exit code*' } 90
+            Get-Log 'example-files-backup' | Should -BeLike '*no errors were found*Ended with exit code 0*'
+            $variables = @{ RESTIC_PASSWORD = 'test'; RESTIC_REPOSITORY = "$root\repo" }
+            $result = Invoke-Tool "$restic\restic.exe" @('restore', 'latest', '--target', "$root\restored") $variables
+            $result.Code | Should -Be 0 -Because $result.Error
+            Get-ChildItem "$root\restored" -Recurse -Filter visits.txt | Get-Content | Should -Be '42'
+        } finally { $null = Invoke-Script 'uninstall' '-Name', 'example-files-backup' }
     }
 
     It 'has the triggers of its schedule' {

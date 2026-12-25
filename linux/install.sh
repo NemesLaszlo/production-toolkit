@@ -112,6 +112,7 @@ check_docker() {
             echo "Downloading ${CONF[IMAGE]}"
             docker pull --quiet "${CONF[IMAGE]}" || fail "The image ${CONF[IMAGE]} is not on this host and could not be downloaded."
         fi
+        note_root_image
     else
         docker compose version > /dev/null 2>&1 || fail "The Compose plugin of Docker is not installed." \
             "See https://docs.docker.com/compose/install/linux/"
@@ -124,6 +125,19 @@ check_docker() {
         # Downloads the images while the old version still runs. Services that are built have no image to download.
         "${COMPOSE[@]}" pull --quiet --policy missing --ignore-buildable || fail "The images of $COMPOSE_FILE could not be downloaded."
     fi
+}
+
+note_root_image() {
+    local entry
+    case "$(docker image inspect -f '{{.Config.User}}' "${CONF[IMAGE]}")" in
+        "" | 0 | 0:* | root | root:*) ;;
+        *) return 0 ;;
+    esac
+    for entry in "${LIST_DOCKER_OPTION[@]}"; do
+        case "$entry" in --user=* | -u* | --cap-drop=ALL | --cap-drop=all) return 0 ;; esac
+    done
+    echo "NOTE: the image ${CONF[IMAGE]} starts as root. Safer, when the application allows it: an image that does not, or"
+    echo "  DOCKER_OPTION=--user=<uid>:<gid>, or at least DOCKER_OPTION=--cap-drop=ALL. See docs/hardening.md"
 }
 
 is_installed() { [ -f "$UNIT_DIR/$NAME.service" ] && grep -qF "$MARKER" "$UNIT_DIR/$NAME.service"; }

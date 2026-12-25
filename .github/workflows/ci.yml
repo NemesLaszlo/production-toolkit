@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh .claude/scripts/*.sh .claude/skills/*/scripts/*.sh
+        run: docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh .claude/scripts/*.sh .claude/skills/*/scripts/*.sh
       - name: actionlint
         if: success() || failure()
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color

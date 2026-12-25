@@ -239,7 +239,7 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
     $plan = [ordered]@{
         Name = $name; Type = $type; Description = $(if ($Config.DESCRIPTION) { $Config.DESCRIPTION } else { $name })
         ConfigFile = $Config.File; Folder = $Config.Folder; Native = $native; Account = $Config.ACCOUNT
-        DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; WritablePaths = @(); ReadFiles = @($Config.File)
+        DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; SecretFile = $envFile; WritablePaths = @(); ReadFiles = @($Config.File)
         Image = $Config.IMAGE; ComposeArguments = @(); Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
         RestartDelay = Get-Number $Config 'RESTART_DELAY' 5; NoRestartExitCode = $noRestart
         HealthUrl = $Config.HEALTH_URL; HealthTimeout = Get-Number $Config 'HEALTH_TIMEOUT' 60

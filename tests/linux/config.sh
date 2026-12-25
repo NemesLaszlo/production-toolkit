@@ -21,6 +21,7 @@ test_program_gets_its_own_account_and_hardening() {
     expect "ExecStart=\"$WORK/app\" \"--port\" \"5000\"" print
     expect "User=app" print
     expect "ProtectSystem=strict" print
+    expect "SystemCallFilter=@system-service" print
     expect "CapabilityBoundingSet=" print
     expect "Restart=always" print
     expect "RestartPreventExitStatus=78" print

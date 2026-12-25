@@ -96,6 +96,8 @@ for version, wanted in ((ssl.TLSVersion.TLSv1_2, True), (ssl.TLSVersion.TLSv1_3,
         accepted, reason = True, "accepted"
     except ssl.SSLError as error:
         accepted, reason = False, str(error)
+    except ConnectionResetError: # IIS refuses without an alert
+        accepted, reason = False, "no alert, the server closed the connection"
     # "alert" is the refusal of the server. Another reason would mean that this client cannot speak the version.
     good = accepted if wanted else (not accepted and "alert" in reason.lower())
     check(f"{version.name} is {'accepted' if wanted else 'refused'}", good, reason)

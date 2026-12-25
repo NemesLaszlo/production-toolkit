@@ -12,6 +12,9 @@ workload/deployment.yaml calls it, before anything is created.
 {{- if not (or $v.image.tag $v.image.digest) -}}
 {{- fail "image.tag and image.digest are empty. Set a fixed version: with \"latest\" nobody can tell what runs, and a rollback changes nothing." -}}
 {{- end -}}
+{{- if and (eq (toString $v.image.tag) "latest") (not $v.image.digest) -}}
+{{- fail "image.tag is \"latest\". Set a fixed version: with \"latest\" nobody can tell what runs, and a rollback changes nothing." -}}
+{{- end -}}
 {{- if and $v.persistence.enabled (has $v.persistence.mountPath $v.writablePaths) -}}
 {{- fail (printf "%s is both persistence.mountPath and in writablePaths. Remove it from writablePaths, which are lost with the pod." $v.persistence.mountPath) -}}
 {{- end -}}

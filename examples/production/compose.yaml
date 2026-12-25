@@ -10,12 +10,17 @@ x-defaults: &defaults
   logging: { driver: local }
   # No process gets more rights than it started with.
   security_opt: ["no-new-privileges:true"]
+  # None of the special rights of root.
   cap_drop: [ALL]
+  # A container cannot change its own files. Whoever breaks in cannot leave anything behind.
+  read_only: true
+  # The most processes, so that a mistake cannot fill the whole server with them.
+  pids_limit: 200
 
 services:
   app:
     <<: *defaults
-    # Always a fixed version: an update is a decision, and going back is possible.
+    # Always a fixed version: an update is a decision, and going back is possible. The image runs as the user 65534.
     image: miniflux/miniflux:2.3.7
     ports:
       # Only this computer. The reverse proxy makes it public.
@@ -31,8 +36,6 @@ services:
       ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       DATABASE_URL_FILE: /run/secrets/database_url
     secrets: [admin_password, database_url]
-    # The container cannot change its own files. Whoever breaks in cannot leave anything behind.
-    read_only: true
     tmpfs: [/tmp]
     healthcheck:
       test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
@@ -42,11 +45,14 @@ services:
       start_period: 30s
     # The most it may use. Without it, one container can take the memory of the whole server.
     mem_limit: 512m
-    pids_limit: 200
 
   db:
     <<: *defaults
     image: postgres:19.0-alpine
+    # The user "postgres" of the Alpine image. Without this line the container starts as root and changes to it itself.
+    # The Debian image (postgres:19.0) has 999:999.
+    user: "70:70"
+    tmpfs: [/tmp, "/var/run/postgresql:uid=70,gid=70"]
     # No port: only containers in "backend" reach the database.
     networks: [backend]
     environment:
@@ -56,8 +62,6 @@ services:
     secrets: [database_password]
     volumes:
       - database:/var/lib/postgresql
-    # The image starts as root, hands the folder to the user "postgres" and continues as that user.
-    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER, SETGID, SETUID]
     # PostgreSQL keeps shared data here. The default of 64 MB is too little for larger queries.
     shm_size: 256m
     healthcheck:

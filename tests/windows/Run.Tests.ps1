@@ -23,7 +23,13 @@ BeforeAll {
         $null = $process.Handle # otherwise ExitCode stays empty
         return [pscustomobject]@{ Process = $process; Folder = $folder; Log = "$folder\logs\service.log" }
     }
-    function Get-LogText($Run) { if (Test-Path $Run.Log) { return [System.IO.File]::ReadAllText($Run.Log) } else { return '' } }
+    # run.ps1 writes at the same time, which ReadAllText does not allow.
+    function Get-LogText($Run) {
+        if (-not (Test-Path $Run.Log)) { return '' }
+        $stream = New-Object System.IO.FileStream($Run.Log, 'Open', 'Read', ([System.IO.FileShare]'ReadWrite, Delete'))
+        $reader = New-Object System.IO.StreamReader($stream)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    }
     function Wait-Log($Run, [string]$Text, [int]$Seconds = 20) {
         $end = [DateTime]::Now.AddSeconds($Seconds)
         while ((Get-LogText $Run) -notlike "*$Text*") {

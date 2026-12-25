@@ -97,6 +97,16 @@ function Assert-FolderSafety($Plan) {
     Stop-Check ($message -join "`n")
 }
 
+function Show-SecretNote($Plan) {
+    if (-not $Plan.SecretFile) { return }
+    $sid = Get-AccountSid $Plan.Account
+    $readers = @(Get-ForeignRight $Plan.SecretFile ([int][System.Security.AccessControl.FileSystemRights]::ReadData -bor 0x80000000 -bor 0x10000000) @($sid)) # GENERIC_READ, GENERIC_ALL
+    if (-not $readers) { return }
+    $account = if ($sid -eq 'S-1-5-18') { '' } else { " `"*${sid}:R`"" }
+    Write-Host "NOTE: these accounts can read $($Plan.SecretFile): $($readers -join ', '). If it holds secrets, run:"
+    Write-Host "  icacls `"$($Plan.SecretFile)`" /inheritance:r /grant:r `"*S-1-5-32-544:F`" `"*S-1-5-18:F`"$account"
+}
+
 # The service account can write to these folders, so it could replace one of them with a link. The rights that it gets
 # there would then open the folder behind the link.
 function Assert-NoLink($Plan) {
@@ -179,6 +189,11 @@ function Assert-Docker($Plan) {
             Write-Host "Downloading $($Plan.Image)"
             $pull = Invoke-Tool $Plan.Program @('pull', '--quiet', $Plan.Image) $environment
             if ($pull.Code -ne 0) { Stop-Check "The image $($Plan.Image) is not on this computer and could not be downloaded: $($pull.Error)" }
+        }
+        $user = (Invoke-Tool $Plan.Program @('image', 'inspect', '--format', '{{.Config.User}}', $Plan.Image) $environment).Output.Trim()
+        if ($user -match '^(|0|root|ContainerAdministrator)(:.*)?$' -and -not ($Plan.Arguments -match '^(--user=|-u|--cap-drop=ALL$)')) {
+            Write-Host "NOTE: the image $($Plan.Image) starts as root or ContainerAdministrator. Safer, when the application allows it: an image"
+            Write-Host '  that does not, or DOCKER_OPTION=--user=ContainerUser. See docs/hardening.md'
         }
         return
     }
@@ -495,6 +510,7 @@ try {
     Assert-Account $plan $old
     Assert-NoLink $plan
     Assert-FolderSafety $plan
+    Show-SecretNote $plan
     if ($docker) { Assert-Docker $plan }
     Write-Host "All checks passed for $($plan.Name) ($($plan.Type))."
     if ($Check) { exit 0 }

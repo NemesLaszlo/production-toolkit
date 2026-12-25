@@ -159,6 +159,7 @@ fi
 
 refuse "no image" "image.repository is empty" --set image.repository=
 refuse "no version" "Set a fixed version" --set image.tag=
+refuse "the version latest" "Set a fixed version" --set image.tag=latest
 refuse "one-pod storage with replicas" "but replicas is 2" --set persistence.enabled=true,replicas=2
 refuse "one-pod storage with autoscaling" "autoscaling is on" --set persistence.enabled=true,autoscaling.enabled=true
 refuse "data in a folder that is emptied" "writablePaths" --set persistence.enabled=true,persistence.mountPath=/tmp

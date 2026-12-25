@@ -26,6 +26,7 @@ if ! grep -qF -- "$BEFORE" "${files[@]}"; then
     echo "ERROR: '$BEFORE' is not in ${files[*]}. Correct BEFORE in $0" >&2
     exit 2
 fi
+# shellcheck disable=SC2001 # the built-in replacement cannot put a backslash in front of what it found
 pattern=$(sed 's/[][\.*^$|]/\\&/g' <<< "$BEFORE")
 for file in "${files[@]}"; do
     cp -p "$file" "$file.previous"

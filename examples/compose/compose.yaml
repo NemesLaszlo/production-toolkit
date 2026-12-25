@@ -1,17 +1,33 @@
+# Used by both services below. What each setting is for: docs/hardening.md
+x-defaults: &defaults
+  # The service restarts the project as a whole. This line restarts one container that crashes.
+  restart: on-failure
+  # No rights of root, no way to get more, and no writing outside of the volumes and /tmp.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: [/tmp]
+  # The log of a container has no limit of its own.
+  logging: { driver: local }
+  mem_limit: 128m
+  pids_limit: 100
+
 services:
   web:
-    image: nginx:1.31-alpine
-    # The service restarts the project as a whole. This line restarts one container that crashes.
-    restart: on-failure
+    <<: *defaults
+    # Runs as the user 101 and not as root, therefore port 8080 and not 80.
+    image: nginxinc/nginx-unprivileged:1.31-alpine
     ports:
-      - "127.0.0.1:18082:80"
+      - "127.0.0.1:18082:8080"
     depends_on:
       cache:
         condition: service_healthy
 
   cache:
+    <<: *defaults
     image: redis:8.12-alpine
-    restart: on-failure
+    # Without this line the image starts as root and changes to this user itself.
+    user: redis
     command: redis-server --save 60 1
     volumes:
       - cache-data:/data
