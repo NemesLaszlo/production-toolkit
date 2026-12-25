@@ -10,9 +10,11 @@ const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 
 http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost');
-  let file = path.join(dist, pathname.startsWith(base) ? decodeURIComponent(pathname.slice(base.length)) : '404.html');
-  if (pathname.endsWith('/')) file = path.join(file, 'index.html');
-  const found = file.startsWith(dist) && fs.existsSync(file) && fs.statSync(file).isFile();
+  let file = '';
+  try {
+    if (pathname.startsWith(base)) file = path.join(dist, decodeURIComponent(pathname.slice(base.length)), pathname.endsWith('/') ? 'index.html' : '');
+  } catch { /* an address such as %zz is not found */ }
+  const found = file.startsWith(dist + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile();
   if (!found) file = path.join(dist, '404.html');
   response.writeHead(found ? 200 : 404, { 'Content-Type': types[path.extname(file)] ?? 'application/octet-stream' });
   fs.createReadStream(file).pipe(response);
