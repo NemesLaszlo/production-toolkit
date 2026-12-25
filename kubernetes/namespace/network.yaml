@@ -16,10 +16,16 @@ spec:
     - Ingress
     - Egress
   egress:
-    # DNS, wherever it runs: as pods in kube-system, or on the node itself (NodeLocal DNSCache).
+    # DNS, wherever it runs: as pods in kube-system, or on the node itself (NodeLocal DNSCache). This opens port 53 to every
+    # address, because a rule that does not fit the cluster stops all name resolution. When you know where DNS runs in yours,
+    # add it next to "ports". The policy of the chart opens the same port, so change both:
+    #  to:
+    #    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
     - ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    # Pods of the same namespace. Whether they accept the connection is up to their own policy.
+    # Pods of the same namespace. Whether they accept the connection is up to their own policy, and without one they do not.
+    # Policies add up, so "restrictEgress" of the chart cannot close this again. To be stricter, remove these two lines and
+    # list every neighbour in networkPolicy.egress.
     - to:
         - podSelector: {}

@@ -18,7 +18,18 @@ workload/deployment.yaml calls it, before anything is created.
 {{- if and $v.persistence.enabled (has $v.persistence.mountPath $v.writablePaths) -}}
 {{- fail (printf "%s is both persistence.mountPath and in writablePaths. Remove it from writablePaths, which are lost with the pod." $v.persistence.mountPath) -}}
 {{- end -}}
+{{- if ge (int $v.preStopSeconds) (int $v.terminationGracePeriodSeconds) -}}
+{{- fail "preStopSeconds is part of terminationGracePeriodSeconds and must be shorter, or the application is killed without a chance to stop." -}}
+{{- end -}}
+{{- $keys := list -}}
+{{- range $path, $_ := $v.configFiles -}}{{- $keys = append $keys (include "service.configKey" $path) -}}{{- end -}}
+{{- if ne (len $keys) (len (uniq $keys)) -}}
+{{- fail "Two paths in configFiles differ only in \"/\" and \"_\", such as /a/b and /a_b. They would get the same content. Rename one." -}}
+{{- end -}}
 {{- if $v.schedule -}}
+{{- if and (include "service.singleWriter" .) (eq $v.job.concurrencyPolicy "Allow") -}}
+{{- fail (printf "persistence.accessMode is %s, a volume for one pod, but job.concurrencyPolicy is Allow. Use Forbid or Replace, or ReadWriteMany." $v.persistence.accessMode) -}}
+{{- end -}}
 {{- if or $v.ingress.enabled $v.httpRoute.enabled $v.autoscaling.enabled -}}
 {{- fail "schedule is set, so this is a job without a Service. Switch off ingress, httpRoute and autoscaling." -}}
 {{- end -}}
@@ -38,9 +49,6 @@ workload/deployment.yaml calls it, before anything is created.
 {{- end -}}
 {{- if and $v.ingress.enabled (not $v.ingress.host) -}}
 {{- fail "ingress.host is empty. Without a host name the Ingress would answer for every name in the cluster." -}}
-{{- end -}}
-{{- if ge (int $v.preStopSeconds) (int $v.terminationGracePeriodSeconds) -}}
-{{- fail "preStopSeconds is part of terminationGracePeriodSeconds and must be shorter, or the application is killed without a chance to stop." -}}
 {{- end -}}
 {{- if and $v.autoscaling.enabled (gt (int $v.autoscaling.minReplicas) (int $v.autoscaling.maxReplicas)) -}}
 {{- fail "autoscaling.minReplicas is larger than autoscaling.maxReplicas." -}}

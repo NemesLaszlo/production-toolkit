@@ -38,6 +38,9 @@ fill the disk:
 { "log-driver": "local" }
 ```
 
+If the file exists, add the line to it instead of replacing it. `sudo dockerd --validate` finds a typing error, which would
+keep Docker from starting.
+
 Then `sudo systemctl restart docker`. An update of Docker does the same, and restarts all containers with it: the services
 come back by themselves after some seconds.
 
@@ -146,7 +149,7 @@ sudo systemctl start example-production-offsite
 ```
 
 **Keep a copy of `restic.env` outside of the server.** Without its password, nobody can read the backup, and you cannot either.
-Let the storage refuse to delete for some weeks (object lock), because somebody who takes over the server has the keys.
+Let the storage refuse to delete for some weeks (object lock), because an attacker on a compromised server has the keys.
 
 **It worked when** both logs end well, and both jobs have a next run:
 
@@ -200,7 +203,8 @@ sudo docker system df                                    # old images
 ```
 
 Old images stay on the disk after each update. Once a month, `sudo docker image prune --all --filter until=720h` removes
-those that no container uses and that are older than 30 days.
+those that no container uses and that were built more than 30 days ago. Going back to one of them downloads it again, so your
+registry has to keep the last versions.
 
 A container that reaches its memory limit is ended by the kernel, and starts again. This finds it:
 `journalctl -k | grep -i 'out of memory'`.
@@ -233,7 +237,7 @@ the application still answers.
 ## 10 Your own application
 
 1. Change `NAME` in the three `service.conf` files, for example to `my-app`, `my-app-backup` and `my-app-offsite`. The network
-   in `backup/service.conf` starts with the name of the service: `--network=my-app_backend`. The hostname in
+   in `backup/service.conf` starts with the name of the service: `--network=my-app_backend`. `RESTIC_HOST` in
    `offsite/service.conf` is the name under which the copies are kept.
 2. Replace the service `app` in `compose.yaml`: the image, the port, the health check and the names of the variables. Most
    applications accept a file for a password, often as `..._FILE`. If yours does not, let it read
@@ -247,7 +251,8 @@ the application still answers.
 
 ## 11 Before the first users
 
-All lines of the [Linux guide](linux.md#13-before-the-first-users) for the server, and these:
+All lines of the [Linux guide](linux.md#13-before-the-first-users) for the server, and these. The first two are about the
+application and the database: the two backup jobs run as root, with one right each, because they read files of several users.
 
 | Done when | Proof |
 |---|---|

@@ -281,6 +281,9 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
             $file = Resolve-ConfigPath $Config $(if ($Config.COMPOSE_FILE) { $Config.COMPOSE_FILE } else { 'compose.yaml' })
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Check "COMPOSE_FILE $file does not exist." }
             $plan.ReadFiles += $file
+            # Compose reads this file by itself when no other one is named.
+            $implicit = Join-Path (Split-Path $file -Parent) '.env'
+            if (-not $envFile -and (Test-Path -LiteralPath $implicit)) { $plan.ReadFiles += $implicit }
             # The service runs with a copy, and not with a file that somebody edits: going back needs the old one. Paths in it
             # stay relative to the folder of the original.
             $plan.ComposeText = [System.IO.File]::ReadAllText($file)
@@ -357,8 +360,11 @@ function Remove-OwnContainer($Plan) {
     } elseif ($Plan.Type -eq 'compose') {
         $down = Invoke-Tool $Plan.Program @($Plan.ComposeDown) (Get-DockerEnvironment $Plan)
         if ($down.Code -eq 0) { return }
-        # For example because ENV_FILE is gone. The containers must not go on without anybody who looks after them.
-        $found = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=com.docker.compose.project=$($Plan.Name)") (Get-DockerEnvironment $Plan)
+        # For example because ENV_FILE is gone. The containers must not go on without anybody who looks after them. Compose
+        # writes on each one from which file it was started: with the installed copy, it is ours.
+        $copy = Join-Path (Get-InstallFolder $Plan.Name) 'compose.yaml'
+        $found = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=com.docker.compose.project=$($Plan.Name)",
+            '--filter', "label=com.docker.compose.project.config_files=$copy") (Get-DockerEnvironment $Plan)
         $ids = @($found.Output -split '\s+' | Where-Object { $_ })
         if ($ids) {
             $null = Invoke-Tool $Plan.Program (@('stop', '-t', "$($Plan.StopTimeout)") + $ids) (Get-DockerEnvironment $Plan)

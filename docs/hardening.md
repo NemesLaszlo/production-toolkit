@@ -1,10 +1,10 @@
 # Hardening: every setting, and why
 
-An application has a mistake, and somebody uses it to run commands of their own. This page is about what happens next. Each
-setting takes away one thing that person could do then. The [security page](security.md) has the larger picture:
+Every application can have a vulnerability. The settings on this page limit the damage when one is exploited: each of them
+removes a right that the application does not need, and that an attacker could use. The [security page](security.md) has the larger picture:
 accounts, secrets, the server around the application.
 
-![The layers around an application, from the reverse proxy to the account with few rights](diagrams/security.png)
+![Five layers of protection: firewall, reverse proxy or Gateway, account with few rights, sandbox or container, and the application, with what each one does](diagrams/security.png)
 
 ## The list
 
@@ -108,7 +108,8 @@ The container does not get these rights.
 
 ## Containers
 
-The toolkit adds `no-new-privileges` and a log with a limit to every container of `TYPE=docker`. The rest depends on the image, so
+The toolkit adds `no-new-privileges` and a log with a limit to every container of `TYPE=docker`. (Not `no-new-privileges` with
+Docker from the snap package, which cannot start containers with it.) The rest depends on the image, so
 it is in your file. These lines are in [`examples/docker`](../examples/docker/service.conf), and in
 [`examples/production`](../examples/production/compose.yaml) as Compose:
 

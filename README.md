@@ -56,14 +56,15 @@ to an application that people can rely on, on [Linux](docs/production/linux.md),
 
 ## How it works
 
-[![service.conf is checked by the installer, which creates a systemd unit on Linux, or a scheduled task or Windows service on Windows. These run the program, container or Compose project.](docs/diagrams/overview.png)](docs/design.md)
+[![One server: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. Several servers: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](docs/diagrams/overview.png)](docs/choosing.md)
 
 On Linux, the installer writes a systemd unit, and nothing of the toolkit runs afterwards. On Windows, a scheduled task
-runs a small script that restarts the program, keeps its log and stops it properly.
+runs a small script that restarts the program, keeps its log and stops it properly. On Kubernetes, the cluster does this work,
+and the chart gives it the right settings.
 
 ### An update
 
-[![The old version serves its users until the checks and the download are done, then there is a short interruption](docs/diagrams/update.png)](docs/operations.md#update)
+[![You change the version. The installer checks and downloads while the old version runs, then exchanges them. When the new one does not answer, the old one is started again](docs/diagrams/update.png)](docs/operations.md#update)
 
 Everything that can fail comes first. The interruption is the time that the new version needs to start. When it does not
 answer, the old one is started again.
@@ -72,9 +73,12 @@ answer, the old one is started again.
 
 [![Users reach the reverse proxy over HTTPS, the proxy reaches the application on the same server. Backups go to another place, monitoring looks from outside](docs/diagrams/production.png)](docs/production/README.md)
 
-### When somebody takes over the application
+### Security in layers
 
-[![The layers around an application, and what an intruder gets: its data, but not its program, not the other applications, not the server](docs/diagrams/security.png)](docs/hardening.md)
+[![Five layers of protection: firewall, reverse proxy or Gateway, account with few rights, sandbox or container, and the application, with what each one does](docs/diagrams/security.png)](docs/hardening.md)
+
+No single layer has to be perfect. If the application has a vulnerability, the layers around it limit the damage to this
+application and its data. [Every setting, and why](docs/hardening.md).
 
 ### On Kubernetes
 

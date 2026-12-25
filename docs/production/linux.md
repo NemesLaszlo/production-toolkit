@@ -227,7 +227,7 @@ another place, is encrypted, and is one more `service.conf`:
 ![A job writes a dump, checks it, and a second job copies it, encrypted, to another place](../diagrams/backup.png)
 
 ```bash
-sudo apt-get install -y restic                     # RHEL family: from the repository EPEL
+sudo apt-get install -y restic                     # RHEL family: sudo dnf install -y epel-release, then restic with dnf
 sudo cp -r /opt/service-deployment-toolkit/examples/files-backup /opt/my-app-backup
 cd /opt/my-app-backup
 sudo install -m 600 restic.env.example restic.env
@@ -254,7 +254,8 @@ sudo systemctl start my-app-backup                 # a run right now
 
 ```bash
 systemctl status my-app-backup                     # status=0/SUCCESS
-set -a; . ./restic.env; set +a                     # on the other computer
+# On the other computer. This reads the file without running what is in it:
+while IFS= read -r line; do case $line in [A-Z]*) export "$line" ;; esac; done < restic.env
 restic snapshots
 restic restore latest --target ./restored
 ```
@@ -286,7 +287,7 @@ sudo systemctl stop my-app                         # wait for the message, then:
 ## 10 Update from a pipeline
 
 People who change a server by hand leave no trace, and forget a step. The pipeline should be able to choose the version,
-and nothing else: whoever takes over the pipeline then does not have the server.
+and nothing else: a compromised pipeline then does not mean a compromised server.
 
 ![Commit, build once, staging, approval, backup, production. When the new version fails, the old one runs](../diagrams/delivery.png)
 
@@ -315,8 +316,8 @@ The last step of the pipeline is then one line, and its exit code says whether t
 ssh deploy@app.example.com 1.1.0
 ```
 
-The files of a new version have to be in `/opt/my-app/releases/1.1.0` before that. Let `deploy.sh` download them from your
-package registry and check their checksum. With an image, there is nothing to copy: `BEFORE=ghcr.io/me/my-app:`.
+The files of a new version have to be in `/opt/my-app/releases/1.1.0` before that. `deploy.sh` does not know where yours come
+from: add the lines that download them from your package registry and check their checksum. With an image, there is nothing to copy: `BEFORE=ghcr.io/me/my-app:`.
 
 Store the host key of the server in the pipeline, not `StrictHostKeyChecking=no`. Let production wait for the approval of a
 second person.

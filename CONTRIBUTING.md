@@ -12,7 +12,7 @@ The tests install real services. Run them in containers or on a machine for test
 | `bash tests/linux/run-in-docker.sh` | Docker. Runs everything for Linux in throwaway containers with systemd |
 | `Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1` | Windows and [Pester](https://pester.dev) 6. Installs nothing |
 | `Invoke-Pester tests\windows\Services.Tests.ps1` | Windows as administrator, on a machine for tests. The tag `Docker` needs Windows containers |
-| `Invoke-Pester tests\windows\Iis.Tests.ps1` | Windows Server as administrator, on a machine for tests. Installs IIS |
+| `Invoke-Pester tests\windows\Iis.Tests.ps1` | Windows Server as administrator, on a machine for tests. Pester 6, Python 3 and Git, for its openssl. Installs IIS |
 | `bash tests/helm.sh` | Helm and Docker |
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
 | `bash tests/reverse-proxy.sh` | Docker and openssl |

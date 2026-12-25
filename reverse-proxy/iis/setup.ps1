@@ -78,8 +78,10 @@ Invoke-Checked $AppCmd @('set', 'app', "$Site/", "/applicationPool:$Site")
 Invoke-Checked $AppCmd @('set', 'site', "/site.name:$Site", "/bindings.[protocol='https',bindingInformation='*:443:$ServerName'].sslFlags:1")
 
 # Without TLS 1.0 and 1.1, whatever the rest of the server allows
-$null = & $Netsh http delete sslcert "hostnameport=${ServerName}:443" # there is none at the first time
-Invoke-Checked $Netsh @('http', 'add', 'sslcert', "hostnameport=${ServerName}:443", "certhash=$Thumbprint",
+# An update instead of delete and add: the old certificate stays when Windows does not accept the new one.
+$null = & $Netsh http show sslcert "hostnameport=${ServerName}:443"
+$action = if ($LASTEXITCODE -eq 0) { 'update' } else { 'add' }
+Invoke-Checked $Netsh @('http', $action, 'sslcert', "hostnameport=${ServerName}:443", "certhash=$Thumbprint",
     'appid={4dc3e181-e14b-4a21-b022-59fc669b0914}', 'certstorename=MY', 'disablelegacytls=enable')
 
 Write-Host "https://$ServerName now goes to http://$Upstream. The certificate ends on $($certificate.NotAfter.ToString('yyyy-MM-dd'))."

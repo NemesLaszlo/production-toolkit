@@ -162,6 +162,9 @@ refuse "no version" "Set a fixed version" --set image.tag=
 refuse "the version latest" "Set a fixed version" --set image.tag=latest
 refuse "one-pod storage with replicas" "but replicas is 2" --set persistence.enabled=true,replicas=2
 refuse "one-pod storage with autoscaling" "autoscaling is on" --set persistence.enabled=true,autoscaling.enabled=true
+refuse "overlapping jobs on one-pod storage" "concurrencyPolicy is Allow" --set persistence.enabled=true,job.concurrencyPolicy=Allow --set 'schedule=0 3 * * *'
+refuse "a job that is killed before it can stop" "preStopSeconds is part of" --set preStopSeconds=60 --set 'schedule=0 3 * * *'
+refuse "two files with the same key" "Two paths in configFiles" --set-string 'configFiles./a/b=1,configFiles./a_b=2'
 refuse "data in a folder that is emptied" "writablePaths" --set persistence.enabled=true,persistence.mountPath=/tmp
 refuse "a job with an Ingress" "job without a Service" --set 'schedule=0 3 * * *,ingress.enabled=true,ingress.host=a.example'
 refuse "an Ingress without a Service" "service.enabled is false" --set service.enabled=false,ingress.enabled=true,ingress.host=a.example

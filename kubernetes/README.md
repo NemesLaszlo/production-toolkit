@@ -25,7 +25,7 @@ that each step worked.
 | `quota.yaml` | ResourceQuota | The most it may use | The numbers |
 | `limits.yaml` | LimitRange | Values for containers that name none | |
 | `network.yaml` | NetworkPolicy | Closed, except for DNS and neighbours | |
-| `deployer.yaml` | ServiceAccount, Role, RoleBinding | The pipeline may install the chart, and nothing else | |
+| `deployer.yaml` | ServiceAccount, Role, RoleBinding | The pipeline may manage the kinds of objects that the chart creates, only in this namespace | |
 | `readers.yaml` | RoleBinding | Developers may look and read logs | The name of the group |
 | **`secrets/`** | | *Once for each application and environment* | |
 | `external-secret.yaml` | SecretStore, ServiceAccount, ExternalSecret | Copies secrets from a vault | Everything: it is an example for AWS |
@@ -41,8 +41,9 @@ that each step worked.
 
 ## Who applies them
 
-An administrator of the cluster. The account of the pipeline must not be able to change its own limits, so its role
-leaves these files out. It only installs the chart.
+An administrator of the cluster. The account of the pipeline must not be able to change its own rights and limits, so its
+role leaves them out. One exception: the chart creates network policies, and Kubernetes cannot exclude a single one, so the
+account could also change `closed-by-default`.
 
 ## See the result without a cluster
 

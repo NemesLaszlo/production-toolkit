@@ -127,12 +127,14 @@ Start-Sleep 1000
             (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
 
             # Over SSH, with a key that may only run this script. The steps of docs/production/windows.md
+            $sshd = Get-Service sshd
             Set-Service sshd -StartupType Manual
             Start-Service sshd
             $key = "$root\pipeline"
             cmd.exe /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$key`""
             $null = icacls.exe $key /inheritance:r /grant "${env:USERNAME}:F"
             $keys = "$env:ProgramData\ssh\administrators_authorized_keys"
+            if (Test-Path $keys) { throw "$keys exists. This test would replace it, so run it on a machine for tests." }
             $command = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \`"$folder\deploy.ps1\`" -Toolkit \`"$repo\`""
             [System.IO.File]::WriteAllText($keys, "restrict,command=`"$command`" $(Get-Content "$key.pub")`n")
             $null = icacls.exe $keys /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'
@@ -165,7 +167,13 @@ Start-Sleep 1000
                 $result.Code | Should -Be 2
                 Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$version"
             }
-        } finally { Remove-App 'sdt-deploy' }
+        } finally {
+            # Only what this test has created.
+            if ($command) { Remove-Item $keys -Force -ErrorAction SilentlyContinue }
+            if ($sshd -and $sshd.Status -ne 'Running') { Stop-Service sshd }
+            if ($sshd) { Set-Service sshd -StartupType $sshd.StartType }
+            Remove-App 'sdt-deploy'
+        }
     }
 
     It 'leaves nothing behind when the first installation fails' {

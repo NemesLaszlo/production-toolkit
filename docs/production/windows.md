@@ -84,11 +84,11 @@ $name = "service-deployment-toolkit-$version"
 $base = "https://github.com/NemesLaszlo/service-deployment-toolkit/releases/download/v$version"
 curl.exe -fsSLO "$base/$name.zip"
 curl.exe -fsSLO "$base/SHA256SUMS"
-(Get-FileHash "$name.zip").Hash -eq ((Select-String -Path SHA256SUMS -Pattern "$name.zip").Line -split ' ')[0]      # True
-
-Expand-Archive "$name.zip" $env:TEMP -Force
-Move-Item "$env:TEMP\$name" 'C:\Program Files\ServiceToolkit'
-Get-ChildItem 'C:\Program Files\ServiceToolkit' -Recurse | Unblock-File
+if ((Get-FileHash "$name.zip").Hash -eq ((Select-String -Path SHA256SUMS -Pattern "$name.zip").Line -split ' ')[0]) {
+    Expand-Archive "$name.zip" $env:TEMP -Force
+    Move-Item "$env:TEMP\$name" 'C:\Program Files\ServiceToolkit'
+    Get-ChildItem 'C:\Program Files\ServiceToolkit' -Recurse | Unblock-File
+} else { Write-Warning 'The download is damaged. Nothing was unpacked.' }
 ```
 
 The checksum finds a damaged download. To see also who built it, run this on a computer with the GitHub CLI:
@@ -140,7 +140,8 @@ service account**. Nobody knows its password, and Windows changes it. A domain a
 New-ADServiceAccount -Name my-app -DNSHostName my-app.example.com -PrincipalsAllowedToRetrieveManagedPassword 'SERVER01$'
 ```
 
-Then on the server, `Test-ADServiceAccount my-app` has to say `True`. It needs the right "Log on as a batch job", in
+Then on the server, with the PowerShell module ActiveDirectory: `Install-ADServiceAccount my-app`, and after that
+`Test-ADServiceAccount my-app` has to say `True`. The account needs the right "Log on as a batch job", in
 `secpol.msc` under Local Policies, User Rights Assignment, or from a group policy. In `service.conf`:
 
 ```ini
@@ -314,7 +315,7 @@ log system read this file and the event log, because an intruder deletes both.
 ## 10 Update from a pipeline
 
 People who change a server by hand leave no trace, and forget a step. The pipeline should be able to choose the version,
-and nothing else: whoever takes over the pipeline then does not have the server. An agent of the pipeline that runs as
+and nothing else: a compromised pipeline then does not mean a compromised server. An agent of the pipeline that runs as
 administrator on this server gives away exactly that.
 
 ![Commit, build once, staging, approval, backup, production. When the new version fails, the old one runs](../diagrams/delivery.png)
@@ -335,7 +336,8 @@ Add-Content "$env:ProgramData\ssh\administrators_authorized_keys" 'restrict,comm
 icacls "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'
 ```
 
-The key works for every account in the group of administrators. Create one named `deploy`, whose password nobody uses.
+The key works for every account in the group of administrators. Create one named `deploy` in this group, whose
+password nobody uses. Without the group, neither the key nor the script works.
 
 The last step of the pipeline is then one line, and its exit code says whether the new version runs:
 
@@ -346,8 +348,8 @@ ssh deploy@app.example.com 1.1.0
 When the connection is lost, the update goes on. `deploy.log`, next to `deploy.ps1`, says how it ended.
 
 Open port 22 in the firewall only for the pipeline. The files of a new version have to be in
-`C:\Program Files\MyApp\releases\1.1.0` before that: let `deploy.ps1` download them from your package registry and check their
-checksum. Store the host key of the server in the pipeline, and let production wait for the approval of a second person.
+`C:\Program Files\MyApp\releases\1.1.0` before that. `deploy.ps1` does not know where yours come from: add the lines that
+download them from your package registry and check their checksum. Store the host key of the server in the pipeline, and let production wait for the approval of a second person.
 
 **It worked when** a normal version installs, a broken one leaves the old one running, and everything else is refused:
 

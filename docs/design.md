@@ -2,7 +2,7 @@
 
 Why the toolkit is built the way it is, for everybody who wants to change it or build something similar.
 
-![Overview](diagrams/overview.png)
+![One server: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. Several servers: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](diagrams/overview.png)
 
 ## Decisions
 
@@ -20,7 +20,7 @@ a small runner.
 **No half states.** Every check comes before the first change. After it, there are two results: the new version runs, or
 the old one does. That also holds when somebody presses Ctrl+C, and on Linux when the connection is lost. Windows ends the
 installer together with an SSH connection, without a chance to clean up, so `deploy.ps1` works outside of it. When a
-computer loses power in the middle, install the last version that worked again.
+computer loses power in the middle, run the installer again, after an update with the last version that worked.
 
 **What was installed runs, and not what is being edited.** A service that reads `compose.yaml` from the folder of the
 application starts with a half-finished edit after the next reboot, and cannot go back after a failed update. The installer
