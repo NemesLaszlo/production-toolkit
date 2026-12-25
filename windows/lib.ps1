@@ -240,7 +240,7 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
         Name = $name; Type = $type; Description = $(if ($Config.DESCRIPTION) { $Config.DESCRIPTION } else { $name })
         ConfigFile = $Config.File; Folder = $Config.Folder; Native = $native; Account = $Config.ACCOUNT
         DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; SecretFile = $envFile; WritablePaths = @(); ReadFiles = @($Config.File)
-        Image = $Config.IMAGE; ComposeArguments = @(); ComposeText = ''; Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
+        Image = $Config.IMAGE; ComposeArguments = @(); ComposeDown = @(); ComposeText = ''; Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
         RestartDelay = Get-Number $Config 'RESTART_DELAY' 5; NoRestartExitCode = $noRestart
         HealthUrl = $Config.HEALTH_URL; HealthTimeout = Get-Number $Config 'HEALTH_TIMEOUT' 60
     }
@@ -287,7 +287,9 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
             $start = @('compose', '--project-name', $name, '--project-directory', (Split-Path $file -Parent))
             if ($envFile) { $start += '--env-file', $envFile }
             $plan.ComposeArguments = $start + @('--file', $file)
-            $plan.Arguments = $start + @('--file', (Join-Path (Get-InstallFolder $name) 'compose.yaml'), 'up', '--remove-orphans', '--timeout', "$stopTimeout")
+            $start += '--file', (Join-Path (Get-InstallFolder $name) 'compose.yaml')
+            $plan.Arguments = $start + @('up', '--remove-orphans', '--timeout', "$stopTimeout")
+            $plan.ComposeDown = $start + @('down', '--timeout', "$stopTimeout")
         }
     }
     if ($type -ne 'program') { $plan.Account = 'SYSTEM' }
@@ -353,7 +355,15 @@ function Remove-OwnContainer($Plan) {
             $null = Invoke-Tool $Plan.Program (@('rm', '--force', '--volumes') + $ids) (Get-DockerEnvironment $Plan)
         }
     } elseif ($Plan.Type -eq 'compose') {
-        $null = Invoke-Tool $Plan.Program (@($Plan.ComposeArguments) + @('down', '--timeout', "$($Plan.StopTimeout)")) (Get-DockerEnvironment $Plan)
+        $down = Invoke-Tool $Plan.Program @($Plan.ComposeDown) (Get-DockerEnvironment $Plan)
+        if ($down.Code -eq 0) { return }
+        # For example because ENV_FILE is gone. The containers must not go on without anybody who looks after them.
+        $found = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=com.docker.compose.project=$($Plan.Name)") (Get-DockerEnvironment $Plan)
+        $ids = @($found.Output -split '\s+' | Where-Object { $_ })
+        if ($ids) {
+            $null = Invoke-Tool $Plan.Program (@('stop', '-t', "$($Plan.StopTimeout)") + $ids) (Get-DockerEnvironment $Plan)
+            $null = Invoke-Tool $Plan.Program (@('rm', '--force') + $ids) (Get-DockerEnvironment $Plan)
+        }
     }
 }
 

@@ -24,6 +24,15 @@ Describe 'service.conf' {
         (Get-ProgramPlan 'NATIVE_SERVICE=yes').Account | Should -Be 'NT SERVICE\app'
     }
 
+    It 'does not print what is in a Compose file' {
+        $null = New-Item -ItemType Directory "$work\print" -Force
+        Set-Content "$work\print\compose.yaml" 'services: {} # secret-in-compose'
+        Set-Content "$work\print\service.conf" 'NAME=app', 'TYPE=compose'
+        $output = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\..\..\windows\install.ps1" -Config "$work\print\service.conf" -Print
+        "$output" | Should -BeLike '*not shown*'
+        "$output" | Should -Not -BeLike '*secret-in-compose*'
+    }
+
     It 'prefers WINDOWS_ keys and ignores LINUX_ keys' {
         $plan = Get-Plan 'NAME=app', 'TYPE=program', 'WINDOWS_COMMAND=./app.exe', 'COMMAND=python3', 'LINUX_ARGUMENT=linux', 'WINDOWS_ARGUMENT=windows', 'ARGUMENT=both'
         $plan.Program | Should -Be "$work\app.exe"

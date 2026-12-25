@@ -18,7 +18,9 @@ installer only writes a unit, and nothing of the toolkit runs afterwards. Task S
 a small runner.
 
 **No half states.** Every check comes before the first change. After it, there are two results: the new version runs, or
-the old one does. That also holds when somebody presses Ctrl+C or the connection is lost in the middle.
+the old one does. That also holds when somebody presses Ctrl+C, and on Linux when the connection is lost. Windows ends the
+installer together with an SSH connection, without a chance to clean up, so `deploy.ps1` works outside of it. When a
+computer loses power in the middle, install the last version that worked again.
 
 **What was installed runs, and not what is being edited.** A service that reads `compose.yaml` from the folder of the
 application starts with a half-finished edit after the next reboot, and cannot go back after a failed update. The installer

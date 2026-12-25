@@ -143,6 +143,28 @@ Start-Sleep 1000
             $result = Invoke-Tool (Get-Command ssh.exe).Source ($ssh + 'whoami')
             $result.Output | Should -BeLike "*'whoami' is not a version*"
             $result.Code | Should -Be 2
+
+            # The connection is lost in the middle. The update goes on, and a second one has to wait.
+            $quoted = ($ssh + '1.1.0' | ForEach-Object { "`"$_`"" }) -join ' '
+            $client = Start-Process (Get-Command ssh.exe).Source -ArgumentList $quoted -PassThru -WindowStyle Hidden
+            Wait-Until { (Get-Content "$folder\service.conf") -contains 'ENV=VERSION=releases/1.1.0' } 60
+            $client.Kill()
+            $result = Invoke-Tool $exe ($deploy + '1.0.0')
+            $result.Output | Should -BeLike '*another deployment runs*'
+            $result.Code | Should -Be 2
+            Wait-Until { (Get-Content "$folder\deploy.log" -Raw) -like '*ended with exit code 0*' } 90
+            Get-Content "$folder\service.conf" | Should -Contain 'ENV=VERSION=releases/1.1.0'
+            (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+            Wait-Until { Test-Running 'sdt-deploy' }
+
+            # Nothing would be replaced, and the old version would be reported as the new one.
+            foreach ($version in 'v1.0.0', '1.0', '1.0.0-rc.1', '1.0.0@sha256:0') {
+                (Get-Content "$folder\service.conf") -replace '^ENV=VERSION=.*', "ENV=VERSION=releases/$version" | Set-Content "$folder\service.conf"
+                $result = Invoke-Tool $exe ($deploy + '1.1.0')
+                $result.Output | Should -BeLike '*has to be a version*'
+                $result.Code | Should -Be 2
+                Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$version"
+            }
         } finally { Remove-App 'sdt-deploy' }
     }
 
@@ -423,6 +445,8 @@ Describe 'Docker as a scheduled task' -Tag Docker {
             Wait-Until { Test-Running 'sdt-compose' }
             Wait-Until { docker ps -q --filter label=com.docker.compose.project=sdt-compose } 60
             Get-Content "$(Get-InstallFolder 'sdt-compose')\compose.yaml" -Raw | Should -BeLike '*ping -t*'
+            # The files of the application are gone, also the one with the settings. The containers still have to stop.
+            Remove-Item "$folder\compose.yaml", "$folder\project.env"
             (Invoke-Script 'uninstall' '-Name', 'sdt-compose').Code | Should -Be 0
             docker ps -aq --filter label=com.docker.compose.project=sdt-compose | Should -BeNullOrEmpty
         } finally { Remove-App 'sdt-compose' }

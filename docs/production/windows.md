@@ -329,21 +329,21 @@ Copy-Item 'C:\Program Files\ServiceToolkit\pipeline\deploy.ps1' 'C:\Program File
 Set-Service sshd -StartupType Automatic      # before Windows Server 2025: Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 Start-Service sshd
 notepad "$env:ProgramData\ssh\sshd_config"   # PasswordAuthentication no, then: Restart-Service sshd
-notepad "$env:ProgramData\ssh\administrators_authorized_keys"
+
+# The key of the pipeline, and the only command that it may run. Put your key in the place of ssh-ed25519 AAAA...
+Add-Content "$env:ProgramData\ssh\administrators_authorized_keys" 'restrict,command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:\Program Files\MyApp\deploy.ps1\"" ssh-ed25519 AAAA... pipeline'
 icacls "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'
 ```
 
-The line in that last file, all in one line. `deploy` is an account in the group of administrators, whose password nobody uses:
-
-```text
-restrict,command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:\Program Files\MyApp\deploy.ps1\"" ssh-ed25519 AAAA... pipeline
-```
+The key works for every account in the group of administrators. Create one named `deploy`, whose password nobody uses.
 
 The last step of the pipeline is then one line, and its exit code says whether the new version runs:
 
 ```bash
 ssh deploy@app.example.com 1.1.0
 ```
+
+When the connection is lost, the update goes on. `deploy.log`, next to `deploy.ps1`, says how it ended.
 
 Open port 22 in the firewall only for the pipeline. The files of a new version have to be in
 `C:\Program Files\MyApp\releases\1.1.0` before that: let `deploy.ps1` download them from your package registry and check their

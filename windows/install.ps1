@@ -511,6 +511,8 @@ try {
     if ($docker) { $plan.Program = $docker }
     $plan.DockerHost = $dockerHost
     if ($Print) {
+        # The output ends up in tickets and logs, and a Compose file can hold passwords.
+        if ($plan.ComposeText) { $plan.ComposeText = '(not shown)' }
         $plan | ConvertTo-Json -Depth 5
         exit 0
     }

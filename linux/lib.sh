@@ -332,8 +332,10 @@ render_hardening() {
     printf '%s\n' NoNewPrivileges=yes PrivateTmp=yes PrivateDevices=yes ProtectSystem=strict ProtectHome=read-only \
         ProtectControlGroups=yes ProtectKernelModules=yes ProtectKernelTunables=yes LockPersonality=yes \
         RestrictNamespaces=yes RestrictSUIDSGID=yes "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
-        ProtectClock=yes ProtectHostname=yes ProtectKernelLogs=yes ProtectProc=invisible RestrictRealtime=yes RemoveIPC=yes \
+        ProtectClock=yes ProtectHostname=yes ProtectKernelLogs=yes ProtectProc=invisible RestrictRealtime=yes \
         SystemCallArchitectures=native SystemCallFilter=@system-service SystemCallErrorNumber=EPERM
+    # Removes the shared memory of the account at every stop. In an account that others use too, theirs would be gone.
+    [ -n "${CONF[ACCOUNT]:-}" ] || echo RemoveIPC=yes
     if [ "$ACCOUNT" == root ]; then
         return 0
     elif [ "${CONF[ALLOW_LOW_PORTS]}" == yes ]; then

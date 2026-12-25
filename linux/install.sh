@@ -324,6 +324,8 @@ install_units() {
         exit 1
     fi
     [ -n "$TIMER_LINES" ] || wait_until_ready || exit 1
+    # The new version works. From here on, nothing turns this into a failure, not even a lost connection.
+    trap '' INT TERM HUP PIPE
     CHANGING=no
 }
 
@@ -374,7 +376,7 @@ main() {
     echo "All checks passed for $NAME ($TYPE)."
     [ "$mode" == install ] || exit 0
     install_units
-    print_result
+    print_result || true
 }
 
 main "$@"

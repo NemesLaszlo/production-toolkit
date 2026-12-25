@@ -48,7 +48,7 @@ The installer writes these into the systemd unit. `HARDENING=no` in `service.con
 | `RestrictAddressFamilies` | Only IP, local sockets and the query of network settings. Rare protocols had many mistakes in the kernel | Bluetooth, raw packets |
 | `RestrictSUIDSGID` | It cannot create programs that run with the rights of another user | |
 | `RestrictRealtime` | It cannot take the processor for itself | Audio, control of machines |
-| `RemoveIPC` | Shared memory is removed at the stop | |
+| `RemoveIPC` | Shared memory is removed at the stop | Not set with `ACCOUNT`, because others may use the same account |
 | `LockPersonality`, `SystemCallArchitectures=native` | No old or foreign ways into the kernel | 32-bit programs |
 | `SystemCallFilter=@system-service` | Only the calls to the kernel that services use. Others, such as mounting a disk or restarting the computer, are answered with "Operation not permitted" | Debuggers, programs that mount |
 

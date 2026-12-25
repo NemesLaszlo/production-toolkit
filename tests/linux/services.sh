@@ -168,6 +168,26 @@ test_update_from_a_pipeline_can_only_choose_the_version() {
     [ ! -e "$dir/evil" ] || die "the argument was executed"
     wait_for 5 active sdt-deploy
     log_has sdt-deploy "version 1.1.0" || die "$(log sdt-deploy)"
+
+    # The connection is lost while the installer waits: the new version runs, and the files say so.
+    "$dir/deploy.sh" 1.0.0 2>&1 | sed -u '/Writing/q' > /dev/null || true
+    expect "releases/1.0.0/app" grep COMMAND "$dir/service.conf"
+    expect "releases/1.0.0/app" grep ExecStart /etc/systemd/system/sdt-deploy.service
+    # The terminal is closed: the old version runs, and the files say so.
+    setsid "$dir/deploy.sh" 1.1.0 > /dev/null 2>&1 &
+    wait_for 20 grep -q releases/1.1.0 /etc/systemd/system/sdt-deploy.service
+    kill -HUP -- "-$!"
+    wait "$!" || true
+    expect "releases/1.0.0/app" grep COMMAND "$dir/service.conf"
+    expect "releases/1.0.0/app" grep ExecStart /etc/systemd/system/sdt-deploy.service
+    wait_for 5 active sdt-deploy
+
+    # Nothing would be replaced, and the old version would be reported as the new one.
+    for version in v1.0.0 1.0 1.0.0-rc.1 1.0.0@sha256:0; do
+        sed -i "s|^COMMAND=.*|COMMAND=./releases/$version/app|" "$dir/service.conf"
+        refuse 2 "has to be a version" "$dir/deploy.sh" 1.1.0
+        expect "releases/$version/app" grep COMMAND "$dir/service.conf"
+    done
 }
 
 test_update_that_is_interrupted_puts_the_old_version_back() {
