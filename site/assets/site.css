@@ -168,21 +168,32 @@ main > figure { margin-top: 1.25rem; }
 .code pre { padding: .9rem 1rem; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #48605a transparent; }
 .prose .code code { padding: 0; border: 0; background: none; font-size: .84rem; line-height: 1.65; color: #e8f1ed; white-space: pre; overflow-wrap: normal; }
 .code .dim { color: #96aba3; }
-.table { overflow-x: auto; scrollbar-width: thin; border: 1px solid var(--line); border-radius: .25rem; }
+.table { container-type: inline-size; overflow-x: auto; scrollbar-width: thin; border: 1px solid var(--line); border-radius: .25rem; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; line-height: 1.55; }
 th { padding: .65rem .9rem; background: var(--bg-soft); text-align: left; font-weight: 650; color: var(--text); }
 td { padding: .65rem .9rem; border-top: 1px solid var(--line); vertical-align: top; }
 tbody:first-child tr:first-child td { border-top: 0; }
 td:first-child { color: var(--text); }
-@media (max-width: 700px) { table { min-width: 34rem; } }
+@container (max-width: 34rem) {
+  .table thead { display: none; }
+  .table table, .table tbody, .table tr, .table td { display: block; }
+  .table tr { padding: .85rem 1rem; }
+  .table tr + tr { border-top: 1px solid var(--line); }
+  .table td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .table td + td { margin-top: .55rem; }
+  .table td:first-child { font-weight: 600; color: var(--text); }
+  .table td:empty { display: none; }
+  .table td[data-label]::before { content: attr(data-label); display: block; font-size: .78rem; color: var(--text-faint); }
+}
 .diagram { display: block; width: 100%; padding: .9rem; border: 1px solid var(--line-strong); border-radius: .25rem; background: #fff; transition: border-color .15s; }
 button.diagram { cursor: zoom-in; }
 .diagram:hover { border-color: var(--brand); }
 .diagram img { width: 100%; }
 
-.pager { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 3.5rem; }
-.pager a { padding: .9rem 1.1rem; border: 1px solid var(--line); border-radius: .25rem; }
+.pager { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 3.5rem; }
+.pager a { min-width: 0; overflow-wrap: anywhere; padding: .9rem 1.1rem; border: 1px solid var(--line); border-radius: .25rem; }
 .pager a:hover { border-color: var(--brand); }
+@media (max-width: 480px) { .pager { grid-template-columns: minmax(0, 1fr); } }
 .pager .next { text-align: right; }
 .pager small { display: inline-flex; align-items: center; gap: .25rem; font-size: .77rem; color: var(--text-faint); }
 .pager span { display: block; font-weight: 600; }
@@ -216,10 +227,15 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); backdrop-filter: blur(3px); }
 .search-results p { margin-top: .15rem; font-size: .82rem; line-height: 1.5; color: var(--text-soft); overflow-wrap: anywhere; }
 mark { border-radius: .2rem; background: rgb(232 71 28 / 24%); color: inherit; }
 
-.zoom { width: min(1500px, 96vw); max-width: none; max-height: 94vh; margin: auto; overflow: auto; border-radius: .25rem; background: #fff; }
-.zoom img { width: 100%; padding: 1.25rem; cursor: zoom-out; }
-.zoom .round { position: absolute; top: .5rem; right: .5rem; background: #fff; color: #14211d; }
-@media (max-width: 700px) { .zoom img { width: 60rem; max-width: none; } }
+.zoom { width: min(1500px, 96vw); height: 94dvh; max-width: none; max-height: none; margin: auto; border-radius: .25rem; background: #fff; }
+.zoom[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.zoom-bar { display: flex; align-items: center; justify-content: space-between; padding: .4rem .5rem .4rem 1.25rem; border-bottom: 1px solid #d5dedb; font-size: .9rem; color: #45564f; }
+.zoom .round { color: #14211d; }
+.zoom .round:hover { background: #eef3f1; }
+.zoom-area { display: grid; overflow: auto; padding: 1rem; overscroll-behavior: contain; }
+.zoom img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; margin: auto; object-fit: contain; cursor: zoom-in; }
+.zoom.is-large img { max-width: none; max-height: none; cursor: zoom-out; }
+@media (max-width: 700px) { .zoom { width: 100vw; height: 100dvh; border-radius: 0; } .zoom-area { padding: .5rem; } }
 
 @media (prefers-reduced-motion: reduce) { *, html { scroll-behavior: auto !important; transition: none !important; } }
 @media print { .top, .sidebar, .toc, .toc-inline, .mobile-bar, .pager, .code-bar, .edit { display: none; } .shell { display: block; } }

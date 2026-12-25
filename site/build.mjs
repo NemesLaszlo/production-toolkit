@@ -166,7 +166,7 @@ function render(page) {
   }
 
   md.renderer.rules.image = (tokens, index) => imageHtml(tokens[index], page);
-  md.renderer.rules.table_open = () => '<div class="table"><table>\n';
+  md.renderer.rules.table_open = () => '<div class="table"><table role="table">\n';
   md.renderer.rules.table_close = () => '</table></div>\n';
   md.renderer.rules.fence = (tokens, index) => {
     const language = tokens[index].info.trim();
@@ -219,6 +219,17 @@ function render(page) {
       sections.at(-1).text += ` ${plain(next.children)}`;
       i += 2;
       continue;
+    } else if (token.type === 'table_open') {
+      // On a narrow screen each row is a block of its own, and each cell shows the name of its column. The roles keep it a table for screen readers.
+      const end = tokens.findIndex((t, index) => index > i && t.type === 'table_close');
+      const names = [];
+      let column = 0;
+      for (let k = i; k < end; k += 1) {
+        const { type } = tokens[k];
+        if (type === 'tr_open') { column = 0; tokens[k].attrSet('role', 'row'); }
+        if (type === 'th_open') { names.push(plain(tokens[k + 1].children)); tokens[k].attrSet('role', 'columnheader'); }
+        if (type === 'td_open') { tokens[k].attrSet('role', 'cell'); if (column && names[column]) tokens[k].attrSet('data-label', names[column]); column += 1; }
+      }
     } else if (token.type === 'thead_open') {
       const end = tokens.findIndex((t, index) => index > i && t.type === 'thead_close');
       if (!tokens.slice(i, end).some((t) => t.type === 'inline' && t.content.trim())) {
@@ -308,7 +319,7 @@ ${sidebar(current)}
 <div class="backdrop" data-menu hidden></div>
 <main id="content">
 ${main}
-<footer class="foot"><p>${NAME}, <a href="${REPO}/blob/main/LICENSE">MIT License</a>. © László Nemes</p><p><a href="${REPO}/issues">Report a problem</a></p></footer>
+<footer class="foot"><p>${NAME}, <a href="${REPO}/blob/main/LICENSE">© 2026 László Nemes, all rights reserved</a></p><p><a href="${REPO}/issues">Report a problem</a></p></footer>
 </main>
 <aside class="toc" aria-label="On this page">${toc ? `<p>On this page</p><ul>${toc}</ul>` : ''}</aside>
 </div>
@@ -317,7 +328,7 @@ ${main}
   <p class="search-status" role="status">Type at least two letters.</p>
   <ul class="search-results"></ul>
 </dialog>
-<dialog class="zoom" aria-label="Diagram"><button type="button" class="round" data-close aria-label="Close">${icon('close')}</button></dialog>
+<dialog class="zoom" aria-label="Diagram"><div class="zoom-bar"><span>Tap or click to enlarge</span><button type="button" class="round" data-close aria-label="Close">${icon('close')}</button></div><div class="zoom-area"></div></dialog>
 </body>
 </html>
 `;

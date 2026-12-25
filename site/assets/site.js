@@ -39,12 +39,19 @@ for (const dialog of [zoom, search]) {
   dialog.addEventListener('click', (event) => { if (event.target === dialog || event.target.closest('[data-close]')) dialog.close(); });
 }
 $$('[data-zoom]').forEach((button) => button.addEventListener('click', () => {
-  $('img', zoom)?.remove();
   const image = $('img', button).cloneNode();
-  image.addEventListener('click', () => zoom.close());
-  zoom.append(image);
+  $('.zoom-area', zoom).replaceChildren(image);
+  zoom.classList.remove('is-large');
   zoom.showModal();
 }));
+// The whole diagram first. A click makes it large, with the place under the finger in the middle.
+$('.zoom-area').addEventListener('click', ({ target: image, currentTarget: area, clientX, clientY }) => {
+  if (image === area) return zoom.close();
+  const before = image.getBoundingClientRect();
+  const [x, y] = [(clientX - before.left) / before.width, (clientY - before.top) / before.height];
+  image.style.width = zoom.classList.toggle('is-large') ? `${Math.max(before.width * 2.2, 900)}px` : '';
+  area.scrollTo(x * image.offsetWidth - area.clientWidth / 2, y * image.offsetHeight - area.clientHeight / 2);
+});
 
 // ---- the section that is being read ----
 const tocLinks = $$('.toc a, .toc-inline a');
