@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [Unit, Task, Job, Native, Docker]
+        part: [Unit, Task, Job, Native, Docker, IIS]
         shell: [powershell, pwsh]
     defaults:
       run:
@@ -91,6 +91,7 @@ jobs:
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           if ($env:PART -eq 'Unit') { $config.Run.Path = 'tests/windows/Config.Tests.ps1', 'tests/windows/Run.Tests.ps1' }
+          elseif ($env:PART -eq 'IIS') { $config.Run.Path = 'tests/windows/Iis.Tests.ps1' }
           else { $config.Run.Path = 'tests/windows/Services.Tests.ps1'; $config.Filter.Tag = $env:PART }
           Invoke-Pester -Configuration $config
       # As in the README, from the first command to the last
