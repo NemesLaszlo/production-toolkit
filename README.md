@@ -57,7 +57,7 @@ to an application that people can rely on, on [Linux](docs/production/linux.md),
 
 ## How it works
 
-[![One server, or several behind a load balancer: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](docs/diagrams/overview.png)](docs/choosing.md)
+[![One server, or several behind a load balancer: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS, with several servers through a load balancer, then nginx, Apache, IIS or a Gateway](docs/diagrams/overview.png)](docs/choosing.md)
 
 On Linux, the installer writes a systemd unit, and nothing of the toolkit runs afterwards. On Windows, a scheduled task
 runs a small script that restarts the program, keeps its log and stops it properly. On Kubernetes, the cluster does this work,
