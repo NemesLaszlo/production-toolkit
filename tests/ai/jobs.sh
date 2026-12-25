@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Runs the statements of ai/jobs in real databases: several workers at once, a dead worker, a cancelled job.
+# Usage: jobs.sh [postgresql|sqlserver]. Needs Docker. Without an argument both run at the same time.
+set -euo pipefail
+export MSYS_NO_PATHCONV=1 # Git Bash on Windows would change /opt/... into a Windows path
+cd "$(dirname "$0")/../.."
+
+if [ $# -eq 0 ]; then
+    bash "$0" postgresql & one=$!
+    bash "$0" sqlserver & two=$!
+    status=0
+    wait "$one" || status=1
+    wait "$two" || status=1
+    exit "$status"
+fi
+
+kind=$1
+file=ai/jobs/$kind.sql
+name=sdt-jobs-$kind-$$
+password="Test-$RANDOM-$RANDOM-aB"
+work=$(mktemp -d)
+trap 'docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+
+if [ "$kind" = postgresql ]; then
+    docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$password" postgres:19.0-alpine > /dev/null
+    sql() { docker exec -i "$name" psql -U postgres -h 127.0.0.1 -qtA -F ' ' -v ON_ERROR_STOP=1; }
+    old="now() - interval '10 minutes'"
+    new_id="gen_random_uuid()"
+else
+    docker run -d --rm --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$password" mcr.microsoft.com/mssql/server:2025-latest > /dev/null
+    sql() {
+        { echo 'SET NOCOUNT ON; SET QUOTED_IDENTIFIER ON;'; cat; } |
+            docker exec -i -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -h -1 -W -b -i /dev/stdin
+    }
+    old="dateadd(minute, -10, sysutcdatetime())"
+    new_id="newid()"
+fi
+
+# statement <block> [name=value ...]: a block of the file with its parameters filled in
+statement() {
+    local text pair
+    text=$(awk -v block="$1" '/^-- [a-z]+(:|$)/ { on = ($2 == block || $2 == block ":"); next } on && !/^--/' "$file")
+    [ -n "$text" ] || { echo "FAIL  $file has no block $1" >&2; return 1; }
+    shift
+    for pair in "$@"; do
+        text=$(sed -E "s/[:@]${pair%%=*}\b/'${pair#*=}'/g" <<< "$text")
+    done
+    printf '%s\n' "$text"
+}
+failed=0
+check() { # check <name> <expected> <actual>
+    if [ "$2" = "$3" ]; then echo "ok    $kind: $1"; else echo "FAIL  $kind: $1: expected '$2', got '$3'"; failed=1; fi
+}
+id() { printf '00000000-0000-0000-0000-%012d' "$1"; }
+count() { sql <<< "SELECT count(*) FROM ai_jobs WHERE $1;" | tr -d '[:space:]'; }
+
+for second in $(seq 60); do
+    if answer=$(sql <<< 'SELECT 1;' 2>&1); then break; fi
+    if [ "$second" = 60 ]; then echo "FAIL  $kind does not start: $answer"; exit 1; fi
+    sleep 1
+done
+statement setup | sql > /dev/null
+
+for n in $(seq 40); do statement enqueue id="$(id "$n")" kind=analysis subject_id="doc-$n" requested_by=anna; done | sql > /dev/null
+again=$(statement enqueue id="$(id 99)" kind=analysis subject_id=doc-1 requested_by=ben | sql 2>&1 || true)
+check "a second click finds the open job" 40 "$(count '1 = 1')"
+if [ "$kind" = sqlserver ]; then
+    if [[ "$again" == *2601* ]]; then echo "ok    $kind: and the error is the documented one"; else echo "FAIL  $kind: $again"; failed=1; fi
+fi
+
+# Eight workers take jobs at the same time until there are none left.
+for w in $(seq 8); do
+    for _ in $(seq 8); do statement claim claim="$(id $((1000 + w)))"; done | sql > "$work/$w" &
+done
+wait
+sort "$work"/* | grep -oiE '0000000[0-9]{5} analysis' | sort > "$work/claimed" || true
+check "eight workers together take all jobs" 40 "$(wc -l < "$work/claimed" | tr -d ' ')"
+check "nobody takes a job that another one has" "" "$(uniq -d "$work/claimed")"
+
+mine=$(id 1001); other=$(id 1002)
+sql <<< "UPDATE ai_jobs SET claimed_by = '$mine' WHERE id = '$(id 1)'; UPDATE ai_jobs SET claimed_by = '$other', heartbeat_at = $old WHERE id = '$(id 2)';" > /dev/null
+check "a heartbeat of the right worker counts" 1 "$(statement heartbeat id="$(id 1)" claim="$mine" step=reading | sql | grep -c 0000)"
+check "and one of another worker does not" 0 "$(statement heartbeat id="$(id 1)" claim="$other" step=reading | sql | grep -c 0000 || true)"
+
+statement recover | sql > /dev/null
+check "the job of a dead worker is back in the queue, and only that one" 1 "$(count "status = 'queued'")"
+check "the dead worker cannot save anything any more" 0 "$(statement finish id="$(id 2)" claim="$other" status=done problem= | sql | grep -c 0000 || true)"
+for _ in 1 2; do
+    statement claim claim="$other" | sql > /dev/null
+    sql <<< "UPDATE ai_jobs SET heartbeat_at = $old WHERE id = '$(id 2)';" > /dev/null
+    statement recover | sql > /dev/null
+done
+check "after three attempts it has failed" 1 "$(count "status = 'failed' AND attempts = 3 AND finished_at IS NOT NULL")"
+
+check "a finished job is saved" 1 "$(statement finish id="$(id 1)" claim="$mine" status=done problem= | sql | grep -c 0000)"
+check "a finished job cannot be cancelled" 0 "$(statement cancel id="$(id 1)" | sql | grep -c 0000 || true)"
+check "a running job can" 1 "$(statement cancel id="$(id 3)" | sql | grep -c 0000)"
+statement enqueue id="$(id 100)" kind=analysis subject_id=doc-1 requested_by=ben | sql > /dev/null
+check "the subject of a finished job can be queued again" 1 "$(count "subject_id = 'doc-1' AND status = 'queued'")"
+sql <<< "INSERT INTO ai_jobs (id, kind, subject_id, requested_by) VALUES ($new_id, 'other', 'doc-1', 'ben');" > /dev/null
+check "another kind of job for it too" 2 "$(count "subject_id = 'doc-1' AND status = 'queued'")"
+exit "$failed"

@@ -1,0 +1,10 @@
+{
+  "search": "{question}",
+  "vectorQueries": [{ "kind": "text", "text": "{question}", "fields": "vector", "k": 50 }],
+  "queryType": "semantic",
+  "semanticConfiguration": "default",
+  "filter": "{filter}",
+  "vectorFilterMode": "preFilter",
+  "select": "chunkId,documentId,area,version,title,chunk",
+  "top": 30
+}

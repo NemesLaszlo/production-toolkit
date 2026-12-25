@@ -1,0 +1,15 @@
+{
+  "name": "{name}-run",
+  "description": "Looks for new and changed files. Five minutes is the shortest interval. The application can also start it after an upload.",
+  "dataSourceName": "{name}-files",
+  "skillsetName": "{name}-steps",
+  "targetIndexName": "{name}",
+  "schedule": { "interval": "PT5M" },
+  "parameters": {
+    "maxFailedItems": -1,
+    "configuration": {
+      "dataToExtract": "contentAndMetadata",
+      "indexedFileNameExtensions": ".pdf,.docx,.pptx,.xlsx,.txt,.md,.html,.csv"
+    }
+  }
+}

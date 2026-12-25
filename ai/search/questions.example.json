@@ -1,0 +1,4 @@
+[
+  { "question": "How long did the migration of the warehouse system take?", "area": "shared", "expected": ["doc-17"] },
+  { "question": "Which certificates do we have for hosting?", "area": "shared", "expected": ["doc-4", "doc-9"] }
+]

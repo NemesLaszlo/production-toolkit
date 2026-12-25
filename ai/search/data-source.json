@@ -1,0 +1,7 @@
+{
+  "name": "{name}-files",
+  "description": "The container with the files. No key: the search service signs in with its own identity.",
+  "type": "azureblob",
+  "credentials": { "connectionString": "ResourceId={storage};" },
+  "container": { "name": "{container}" }
+}

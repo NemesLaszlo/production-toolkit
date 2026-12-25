@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Signing in without a key is still marked as "may change" in the client of OpenAI -->
+    <NoWarn>$(NoWarn);OPENAI001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- One interface for the models of every provider: Azure OpenAI, OpenAI, Anthropic, a model on your own server -->
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+    <!-- These two only for AzureOpenAi.cs -->
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+  </ItemGroup>
+</Project>

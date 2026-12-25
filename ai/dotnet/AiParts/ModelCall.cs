@@ -1,0 +1,134 @@
+using System.ClientModel;
+using System.Diagnostics;
+using System.Net;
+using Microsoft.Extensions.AI;
+
+namespace AiParts;
+
+/// <summary>How long a call may take in total, with all attempts and pauses. Somebody waits for it, or a job holds a place.</summary>
+public sealed record CallBudget(int Attempts, TimeSpan Total)
+{
+    /// <summary>Somebody looks at the screen: one attempt. A second one would only make them wait longer.</summary>
+    public static CallBudget Request { get; } = new(1, TimeSpan.FromSeconds(60));
+
+    /// <summary>A job in the background can wait until the service has room again.</summary>
+    public static CallBudget Job { get; } = new(4, TimeSpan.FromMinutes(5));
+}
+
+public enum CallProblem
+{
+    /// <summary>The content filter stopped the question or the answer. Trying again gives the same.</summary>
+    Refused,
+    /// <summary>The answer was cut off, is no valid JSON, or breaks a rule of your own.</summary>
+    BadAnswer,
+    /// <summary>Too many requests, an error of the service, no connection, or no time left.</summary>
+    Unavailable,
+    /// <summary>Wrong address, no rights, wrong model. A person has to look.</summary>
+    Setup,
+}
+
+public sealed class ModelCallException(CallProblem problem, string message, Exception? inner = null) : Exception(message, inner)
+{
+    public CallProblem Problem { get; } = problem;
+}
+
+/// <summary>One line for the log. No text of the user in it, and none of the model.</summary>
+public sealed record CallRecord(string Step, string? Model, int Attempts, TimeSpan Time, long? InputTokens, long? OutputTokens, CallProblem? Problem);
+
+/// <summary>Every call to a model goes through here, so that there is one place for retries, time limits, refusals and the log.</summary>
+public static class ModelCall
+{
+    /// <param name="client">A client without retries of its own. Two that retry inside each other multiply the attempts.</param>
+    /// <param name="step">A name for the log, with the version of the prompt: "summary-v3".</param>
+    /// <param name="system">Your instructions. Nothing from a user or a file.</param>
+    /// <param name="data">The data, each piece fenced with <see cref="PromptText.Fence"/>.</param>
+    /// <param name="budget">See <see cref="CallBudget"/>.</param>
+    /// <param name="check">Says what is wrong with an answer, or null. For rules that a JSON schema cannot express.</param>
+    /// <param name="log">Gets one record for each call, also when it failed.</param>
+    /// <param name="options">Temperature, longest answer and so on.</param>
+    /// <param name="time">Only for tests.</param>
+    /// <param name="cancel">Stops the call.</param>
+    public static async Task<T> AskAsync<T>(
+        IChatClient client, string step, string system, string data, CallBudget budget,
+        Func<T, string?>? check = null, Action<CallRecord>? log = null, ChatOptions? options = null,
+        TimeProvider? time = null, CancellationToken cancel = default)
+    {
+        time ??= TimeProvider.System;
+        var start = time.GetTimestamp();
+        using var limit = new CancellationTokenSource(budget.Total, time);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(cancel, limit.Token);
+        ChatResponse<T>? response = null;
+        ModelCallException? problem = null;
+        var attempt = 0;
+        try
+        {
+            while (true)
+            {
+                attempt++;
+                TimeSpan pause;
+                try
+                {
+                    response = await client.GetResponseAsync<T>(
+                        [new ChatMessage(ChatRole.System, system), new ChatMessage(ChatRole.User, data)], options, cancellationToken: both.Token);
+                    return Read(response, check);
+                }
+                catch (Exception error) when (error is not (OperationCanceledException or ModelCallException))
+                {
+                    var (kind, wait) = Classify(error);
+                    pause = wait ?? TimeSpan.FromSeconds(2 * Math.Pow(2.5, attempt - 1));
+                    if (kind != CallProblem.Unavailable || attempt >= budget.Attempts || time.GetElapsedTime(start) + pause >= budget.Total)
+                        throw new ModelCallException(kind, $"{step}: {error.Message}", error);
+                }
+                await Task.Delay(pause, time, both.Token);
+            }
+        }
+        catch (OperationCanceledException error) when (!cancel.IsCancellationRequested)
+        {
+            problem = new ModelCallException(CallProblem.Unavailable, $"{step}: no answer within {budget.Total.TotalSeconds:0} seconds.", error);
+            throw problem;
+        }
+        catch (ModelCallException error)
+        {
+            problem = error;
+            throw;
+        }
+        finally
+        {
+            log?.Invoke(new CallRecord(step, response?.ModelId, attempt, time.GetElapsedTime(start),
+                response?.Usage?.InputTokenCount, response?.Usage?.OutputTokenCount, problem?.Problem));
+        }
+    }
+
+    private static T Read<T>(ChatResponse<T> response, Func<T, string?>? check)
+    {
+        // A refusal comes in two forms: as an error for the question, and as an empty answer for the answer.
+        if (response.FinishReason == ChatFinishReason.ContentFilter)
+            throw new ModelCallException(CallProblem.Refused, "The content filter stopped the answer.");
+        if (response.FinishReason == ChatFinishReason.Length)
+            throw new ModelCallException(CallProblem.BadAnswer, "The answer was cut off. Allow a longer one, or ask for less.");
+        if (!response.TryGetResult(out var result) || result is null)
+            throw new ModelCallException(CallProblem.BadAnswer, "The answer does not have the form that was asked for.");
+        return check?.Invoke(result) is { } wrong ? throw new ModelCallException(CallProblem.BadAnswer, wrong) : result;
+    }
+
+    private static (CallProblem Kind, TimeSpan? Wait) Classify(Exception error)
+    {
+        var status = error switch
+        {
+            ClientResultException fromSdk => fromSdk.Status, // 0: no answer at all
+            HttpRequestException fromHttp => (int)(fromHttp.StatusCode ?? 0),
+            IOException or TimeoutException => 0,
+            _ => -1,
+        };
+        if (status == 400 && error.Message.Contains("content_filter", StringComparison.OrdinalIgnoreCase)) return (CallProblem.Refused, null);
+        if (status is 0 or (int)HttpStatusCode.RequestTimeout or (int)HttpStatusCode.TooManyRequests or >= 500)
+            return (CallProblem.Unavailable, RetryAfter(error));
+        return (CallProblem.Setup, null);
+    }
+
+    private static TimeSpan? RetryAfter(Exception error) =>
+        (error as ClientResultException)?.GetRawResponse() is { } response &&
+        response.Headers.TryGetValue("Retry-After", out var value) && int.TryParse(value, out var seconds) && seconds >= 0
+            ? TimeSpan.FromSeconds(seconds)
+            : null;
+}

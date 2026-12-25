@@ -1,0 +1,35 @@
+{
+  "name": "{name}",
+  "description": "One entry for each piece of a document, not for each document.",
+  "fields": [
+    { "name": "chunkId", "type": "Edm.String", "key": true, "searchable": true, "analyzer": "keyword", "filterable": true, "sortable": true, "facetable": false },
+    { "name": "parentId", "type": "Edm.String", "searchable": false, "filterable": true, "sortable": false, "facetable": false },
+    { "name": "documentId", "type": "Edm.String", "searchable": false, "filterable": true, "sortable": false, "facetable": true },
+    { "name": "area", "type": "Edm.String", "searchable": false, "filterable": true, "sortable": false, "facetable": false },
+    { "name": "version", "type": "Edm.String", "searchable": false, "filterable": true, "sortable": false, "facetable": false },
+    { "name": "title", "type": "Edm.String", "searchable": true, "filterable": false, "sortable": false, "facetable": false },
+    { "name": "chunk", "type": "Edm.String", "searchable": true, "filterable": false, "sortable": false, "facetable": false },
+    {
+      "name": "vector", "type": "Collection(Edm.Single)", "searchable": true, "retrievable": false, "stored": false,
+      "dimensions": "{dimensions}", "vectorSearchProfile": "default"
+    }
+  ],
+  "vectorSearch": {
+    "algorithms": [{ "name": "hnsw", "kind": "hnsw" }],
+    "profiles": [{ "name": "default", "algorithm": "hnsw", "vectorizer": "openai" }],
+    "vectorizers": [
+      {
+        "name": "openai", "kind": "azureOpenAI",
+        "azureOpenAIParameters": { "resourceUri": "{openai}", "deploymentId": "{embedding}", "modelName": "{embedding}" }
+      }
+    ]
+  },
+  "semantic": {
+    "configurations": [
+      {
+        "name": "default",
+        "prioritizedFields": { "titleField": { "fieldName": "title" }, "prioritizedContentFields": [{ "fieldName": "chunk" }] }
+      }
+    ]
+  }
+}

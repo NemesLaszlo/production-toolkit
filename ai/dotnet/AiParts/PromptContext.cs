@@ -1,0 +1,63 @@
+using System.Text;
+
+namespace AiParts;
+
+/// <summary>A piece of a document that the search has found.</summary>
+public sealed record Chunk(string DocumentId, string Title, string Text);
+
+/// <summary>A document as the model sees it. It gets a marker such as D1, and never learns the real id.</summary>
+public sealed record ContextDocument(string Marker, string DocumentId, string Title, IReadOnlyList<string> Texts);
+
+public sealed record ContextLimits(int Chunks = 12, int ChunksPerDocument = 3, int Documents = 8, int Characters = 24_000);
+
+/// <summary>Chooses what goes into the prompt. The limits are here and not in the search, so no setting there exceeds them.</summary>
+public static class PromptContext
+{
+    /// <summary>
+    /// Takes the best chunk of each document, then the second best of each, and so on. So one long document cannot push out
+    /// the others. Check the rights of the user before this, with your database and not with the search index.
+    /// </summary>
+    public static IReadOnlyList<ContextDocument> Pick(IEnumerable<Chunk> bestFirst, ContextLimits? limits = null)
+    {
+        limits ??= new ContextLimits();
+        var documents = bestFirst
+            .Select(chunk => chunk with { Text = PromptText.Clean(chunk.Text, limits.Characters).Trim() })
+            .Where(chunk => chunk.Text.Length > 0)
+            .Distinct()
+            .GroupBy(chunk => chunk.DocumentId)
+            .Take(limits.Documents)
+            .Select(group => (Found: group.Take(limits.ChunksPerDocument).ToList(), Picked: new List<string>()))
+            .ToList();
+
+        int chunks = 0, characters = 0;
+        for (var round = 0; round < limits.ChunksPerDocument; round++)
+        {
+            foreach (var (found, picked) in documents.Where(document => document.Found.Count > round))
+            {
+                var length = PromptText.Escape(found[round].Text).Length;
+                if (chunks == limits.Chunks || characters + length > limits.Characters) continue;
+                picked.Add(found[round].Text);
+                chunks++;
+                characters += length;
+            }
+        }
+
+        return documents
+            .Where(document => document.Picked.Count > 0)
+            .Select((document, i) => new ContextDocument($"D{i + 1}", document.Found[0].DocumentId, document.Found[0].Title, document.Picked))
+            .ToList();
+    }
+
+    public static string ToPrompt(IEnumerable<ContextDocument> documents)
+    {
+        var prompt = new StringBuilder("<documents>\n");
+        foreach (var document in documents)
+        {
+            var title = PromptText.Escape(PromptText.Clean(document.Title, 200)).Replace("\"", "&quot;").ReplaceLineEndings(" ");
+            prompt.Append("<document id=\"").Append(document.Marker).Append("\" title=\"").Append(title).Append("\">\n");
+            prompt.AppendJoin("\n...\n", document.Texts.Select(PromptText.Escape));
+            prompt.Append("\n</document>\n");
+        }
+        return prompt.Append("</documents>").ToString();
+    }
+}
