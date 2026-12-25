@@ -187,15 +187,16 @@ Decide on these five in any case:
 - **Memory.** Measure it under load with `kubectl top pod`, and set the limit about a third higher.
 - **Copies.** Three for production. Then one can be updated while another fails. With a disk (`persistence`), only one
   is possible: plan for a gap at every update, or keep the data in a managed database.
-- **Network.** `networkPolicy.egress` lists what the application may reach. Everything that is missing there is blocked.
+- **Network.** `networkPolicy.egress` lists what the application may reach. Everything that is missing there is blocked,
+  except for DNS and the pods of the same namespace, which decide with their own policy whom they let in.
 - **Quota.** The largest number of copies, plus one for updates, has to fit into the quota of step 2.
 
 **It worked when** both environments render, and the difference between them is only what you expect:
 
 ```bash
-cd helm/examples/production
-helm template my-app ../../service -f common.yaml -f staging.yaml --set image.tag=1.2.3 > /tmp/staging.yaml
-helm template my-app ../../service -f common.yaml -f production.yaml --set image.tag=1.2.3 > /tmp/production.yaml
+V=helm/examples/production                     # or the folder of your copy
+helm template my-app helm/service -f $V/common.yaml -f $V/staging.yaml --set image.tag=1.2.3 > /tmp/staging.yaml
+helm template my-app helm/service -f $V/common.yaml -f $V/production.yaml --set image.tag=1.2.3 > /tmp/production.yaml
 diff /tmp/staging.yaml /tmp/production.yaml
 ```
 
@@ -206,7 +207,7 @@ The first time by hand, in staging, then in production. `--wait` waits until the
 
 ```bash
 helm upgrade --install my-app helm/service --namespace my-app \
-  -f common.yaml -f production.yaml --set image.tag=1.2.3 \
+  -f $V/common.yaml -f $V/production.yaml --set image.tag=1.2.3 \
   --rollback-on-failure --wait --timeout 5m
 ```
 
@@ -308,8 +309,8 @@ velero backup create my-app-first --from-schedule my-app --wait
 ```
 
 `--snapshot-move-data` copies the data into the bucket. Without it, the snapshot stays next to the disk in some clouds,
-and is lost with it. The bucket belongs in another account or region, with protection against deletion: otherwise,
-whoever takes over the cluster also deletes the backups.
+and is lost with it. The bucket belongs in another account or region, encrypted, and with protection against deletion: otherwise,
+an attacker in a compromised cluster could also delete the backups.
 
 **It worked when** a restore has worked, and not before. Restore only the volumes, into another namespace. A complete
 copy would start working: it would run the jobs a second time, and take requests and messages away from the real one.
@@ -333,7 +334,7 @@ kubectl exec -n my-app-restored deployment/look -- ls -l /data
 Write down how long it took, and delete the namespace `my-app-restored`. Repeat this every few months.
 
 **Without Velero**, and for a single volume, a snapshot of the cloud is the minimum. The chart keeps the claim when it
-is uninstalled, but deleting the namespace deletes it.
+is uninstalled, but deleting the namespace deletes it, and usually the data with it.
 
 ## 10 Update from a pipeline
 
@@ -349,10 +350,12 @@ The step for one environment. `$VERSION` is the tag of the image that was tested
 
 ```bash
 helm upgrade --install my-app helm/service --namespace my-app \
-  -f common.yaml -f production.yaml --set image.tag="$VERSION" \
+  -f $V/common.yaml -f $V/production.yaml --set image.tag="$VERSION" \
   --rollback-on-failure --wait --timeout 5m
-helm test my-app -n my-app --logs
+helm test my-app -n my-app --logs || { helm rollback my-app -n my-app --wait; exit 1; }
 ```
+
+The last line matters: a version can be ready and still fail the test, and then nothing else puts the old one back.
 
 **How the pipeline signs in**, the best way first:
 

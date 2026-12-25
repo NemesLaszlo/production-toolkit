@@ -10,7 +10,7 @@ updates.
 
 ![What the installer does](diagrams/install.png)
 
-![The old version serves its users until the checks and the download are done, then there is a short interruption](diagrams/update.png)
+![You change the version. The installer checks and downloads while the old version runs, then exchanges them. When the new one does not answer, the old one is started again](diagrams/update.png)
 
 The order is the point. The new image is downloaded, the Compose file checked and the rights examined **while the old
 version still serves its users**. The service is down only from the stop of the old version to the start of the new one.

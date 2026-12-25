@@ -36,7 +36,7 @@ spec:
     - name: {{ . }}
     {{- end }}
   {{- end }}
-  # The time between SIGTERM and the end by force. Must be enough for the longest request.
+  # The time until the end by force, including the pause before SIGTERM. What remains must be enough for the longest request.
   terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
   # For the whole pod: not root, the group that owns the volumes, and the usual filter for system calls (seccomp).
   securityContext:

@@ -1,3 +1,8 @@
+{{- /*
+This is not an object in the cluster. Helm prints this text after "helm install" and "helm upgrade", and again with
+"helm get notes <release>". It shows the next commands with the right names already filled in: see whether the
+application is ready, read its log, open it. Helm needs the file under exactly this name, directly in templates/.
+*/ -}}
 {{- $name := include "service.fullname" . -}}
 {{ $name }} runs {{ include "service.image" . }}{{ if .Values.schedule }} on the schedule "{{ .Values.schedule }}" ({{ .Values.job.timeZone }}){{ end }}.
 {{ if .Values.schedule }}

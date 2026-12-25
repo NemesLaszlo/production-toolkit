@@ -74,7 +74,7 @@ Without `ACCOUNT`, Linux creates a system account with the name of the service, 
 | `COMPOSE_FILE` | `compose.yaml` | Everything else is in this file |
 
 The service runs with a copy of the file, made by the installer. An edit has no effect until you install again, and a failed
-update brings the old copy back. Files that it includes, and `ENV_FILE`, are not copied.
+update brings the old copy back. Files that it includes, `ENV_FILE` and a file named `.env` are not copied.
 
 ## Jobs
 

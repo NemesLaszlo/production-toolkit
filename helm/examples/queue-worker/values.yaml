@@ -14,6 +14,9 @@ replicas: 2
 service:
   enabled: false
 
+# Secret. Create it first, the chart never does:
+#   kubectl create namespace my-app
+#   kubectl create secret generic my-worker -n my-app --from-literal=QUEUE_PASSWORD=...
 envFromSecrets:
   - my-worker
 

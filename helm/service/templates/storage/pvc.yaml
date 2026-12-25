@@ -9,7 +9,8 @@ metadata:
     {{- include "service.labels" . | nindent 4 }}
   {{- if .Values.persistence.keepOnUninstall }}
   annotations:
-    # "helm uninstall" leaves this object, and so the data. Deleting the namespace still deletes both.
+    # "helm uninstall" leaves this object, and so the data. Deleting the namespace still deletes the object, and with
+    # most storage classes (reclaimPolicy: Delete) the data too.
     helm.sh/resource-policy: keep
   {{- end }}
 spec:

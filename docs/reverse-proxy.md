@@ -73,7 +73,9 @@ certificate. Then, in PowerShell as administrator:
 `setup.ps1` creates a site for this name that holds nothing but a [`web.config`](../reverse-proxy/iis/web.config), with an
 application pool of its own. It switches off TLS 1.0 and 1.1 for this name, whatever the rest of the server allows. Run it
 again to change a value, or with the thumbprint of the next certificate. Other sites stay as they are, except that Application
-Request Routing has some settings only once for the whole server: the timeout, and that it does not add headers of its own.
+Request Routing has some settings only once for the whole server: the timeout, that the application gets the host name of the
+request, that addresses in its answers are not rewritten, and that the module does not add headers of its own. If other sites
+on this server already use the module, compare them with the beginning of `setup.ps1` first.
 
 ## RHEL family: SELinux and the firewall
 

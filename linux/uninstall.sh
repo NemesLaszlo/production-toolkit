@@ -66,7 +66,9 @@ main() {
     echo "$name was removed. Its data was not deleted. When you are sure, delete what is left with:"
     if [ -n "$account" ]; then
         [ ! -d "/var/lib/$name" ] || echo "  sudo rm -r /var/lib/$name"
-        [ "$(getent passwd "$account" | cut -d: -f5)" != "$ACCOUNT_COMMENT" ] || echo "  sudo userdel $account"
+        # Not when another service still runs with this account.
+        [ "$(getent passwd "$account" | cut -d: -f5)" != "$ACCOUNT_COMMENT" ] || grep -qsx "User=$account" "$UNIT_DIR"/*.service ||
+            echo "  sudo userdel $account"
     fi
     [ -z "${volumes// /}" ] || echo "  sudo docker volume rm ${volumes% }"
     [ -z "$image" ] || echo "  sudo docker rmi $image"

@@ -29,6 +29,8 @@ check_folder_safety() {
     [ -z "$ENV_FILE" ] || paths+=("$ENV_FILE")
     [ "$TYPE" != program ] || paths+=("$PROGRAM")
     [ "$TYPE" != compose ] || paths+=("$COMPOSE_FILE")
+    # Compose reads this file by itself when no other one is named.
+    [ "$TYPE" != compose ] || [ -n "$ENV_FILE" ] || [ ! -e "$(dirname "$COMPOSE_FILE")/.env" ] || paths+=("$(dirname "$COMPOSE_FILE")/.env")
     for path in "${paths[@]}"; do
         # -L: a link always looks writable, its target counts
         [ -z "$(find -L "$path" -maxdepth 0 -perm /022)" ] || unsafe+=("$path")

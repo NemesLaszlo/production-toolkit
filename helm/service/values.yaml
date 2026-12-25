@@ -119,7 +119,7 @@ ingress:
   # The ingress controller, for example "traefik" or "haproxy". Empty uses the default of the cluster.
   className: ""
   # Upload limits and timeouts are set here, with keys that depend on the controller. A key of another controller is
-  # ignored without a word, so check that a limit works. For a certificate from cert-manager:
+  # ignored without a word, so check that a limit works. For a certificate from cert-manager, set tlsSecretName below, and:
   #   cert-manager.io/cluster-issuer: letsencrypt-production
   annotations: {}
   host: ""

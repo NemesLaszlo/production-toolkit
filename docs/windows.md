@@ -54,6 +54,10 @@ script, `run.ps1`, that does what systemd does on Linux:
 The runner always uses Windows PowerShell 5.1, whichever edition you install with. PowerShell 7 is a program that gets
 updates, and an update ends everything that runs with it.
 
+Some companies forbid compiled code in PowerShell (WDAC, AppLocker). Then the runner can neither send Ctrl+C nor tie the program
+to itself: a stop cuts the program off, and it can go on alone when `run.ps1` is killed. The check of a password before an
+update is not possible either.
+
 The defaults of a task do not suit a service. The installer changes them: no end after three days, no stop on battery
 power, a normal instead of a low priority.
 

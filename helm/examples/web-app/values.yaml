@@ -20,6 +20,7 @@ env:
     value: "info"
 
 # Secret. Create it first, the chart never does:
+#   kubectl create namespace my-app
 #   kubectl create secret generic my-app -n my-app --from-literal=DATABASE_PASSWORD=...
 envFromSecrets:
   - my-app
@@ -38,6 +39,8 @@ resources:
 httpRoute:
   enabled: true
   # The Gateway that your cluster has. "kubectl get gateway -A" lists them.
+  # The Gateway decides who may use it. The one in kubernetes/gateway wants a label:
+  #   kubectl label namespace my-app gateway-access=true
   parentRefs:
     - name: public
       namespace: gateways

@@ -1,9 +1,9 @@
 # Security
 
-The question behind this page: what does an attacker get who takes over the application? The answer should be "that
-application", and not "the server".
+The goal: a vulnerability in one application must not cost you the server or the other applications. Several layers work
+together for that.
 
-![The layers around an application, and what somebody gets who takes it over](diagrams/security.png)
+![Five layers of protection: firewall, reverse proxy or Gateway, account with few rights, sandbox or container, and the application, with what each one does](diagrams/security.png)
 
 ## What the toolkit does for you
 
