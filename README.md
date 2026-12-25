@@ -1,3 +1,5 @@
+<img src="site/assets/logo.svg" width="72" height="72" alt="">
+
 # service-deployment-toolkit
 
 **Deploy any application to production, on Linux, Windows, with Docker or on Kubernetes. One small file or a Helm chart, safe
@@ -7,6 +9,8 @@ updates with a way back, and step by step guides.**
 [![CodeQL](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/v/release/NemesLaszlo/service-deployment-toolkit)](https://github.com/NemesLaszlo/service-deployment-toolkit/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+**[Read the documentation as a website](https://nemeslaszlo.github.io/service-deployment-toolkit/)**, with search.
 
 Describe your application in a `service.conf`:
 

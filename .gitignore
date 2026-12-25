@@ -35,3 +35,7 @@ Thumbs.db
 examples/production/secrets/
 examples/production/backup/dumps/*
 !examples/production/backup/dumps/.gitkeep
+
+# The documentation site
+site/node_modules/
+site/dist/

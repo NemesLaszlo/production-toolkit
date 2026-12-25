@@ -17,6 +17,7 @@ The tests install real services. Run them in containers or on a machine for test
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
 | `bash tests/reverse-proxy.sh` | Docker and openssl |
 | `bash tests/rollout.sh` | Bash |
+| `npm --prefix site ci`, then `npm --prefix site run preview` | Node.js 24. Shows the website with your changes, and names broken links |
 
 The checks of the code:
 

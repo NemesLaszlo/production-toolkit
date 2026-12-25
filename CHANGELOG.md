@@ -23,6 +23,7 @@ and Task-Scheduler-automation; see [Moving from the old repositories](docs/migra
 - `pipeline/`: deploy scripts for Linux and Windows that accept nothing but a version, and one that updates several servers in turn.
 - A Helm chart for Kubernetes, with Gateway API and Ingress, and the files that a cluster needs around it.
 - Diagrams for every topic, examples and tests.
+- The documentation as a [website](https://nemeslaszlo.github.io/service-deployment-toolkit/) with search.
 
 [Unreleased]: https://github.com/NemesLaszlo/service-deployment-toolkit/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/NemesLaszlo/service-deployment-toolkit/releases/tag/v1.0.0

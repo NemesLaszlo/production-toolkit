@@ -67,6 +67,7 @@ not available, name opus for the run and record that the second opinion was lost
 | `reverse-proxy/` | Configurations for nginx, Apache and IIS, and HAProxy for several servers |
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
+| `site/` | Builds the website from the Markdown files of the repository. A new page also gets a line in `site/build.mjs` |
 | `docs/` | Guides linked from `README.md`, `production/` with the step by step guides, `hardening.md` with every security setting, and the diagrams (`.drawio` with its `.png`) |
 
 ### Commands and checks
@@ -77,6 +78,7 @@ bash tests/linux/run-in-docker.sh debian:13         # also ubuntu:26.04, ubuntu:
 bash tests/helm.sh
 bash tests/reverse-proxy.sh
 bash tests/rollout.sh
+npm --prefix site ci && npm --prefix site run build      # `run preview` shows it on this computer
 ```
 
 ```powershell
@@ -100,6 +102,7 @@ pipeline, or to a machine for tests.
 - The marker line in units, the label `service-deployment-toolkit.service`, the task folder and
   `%ProgramFiles%\service-deployment-toolkit` stay: they are how installed services are found again.
 - An installed Linux service does not need the toolkit to run.
+- The website has one package for Markdown and one for its font, and loads nothing from other servers.
 - No new dependencies on the server: Bash and the usual tools, or Windows PowerShell 5.1. The scripts for Windows work in
   PowerShell 7 too, and every test runs in both. Files in `windows/` stay ASCII.
 - Text in the scripts is meant for the person who has to repair something: what is wrong, and the command that helps.
