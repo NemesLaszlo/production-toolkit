@@ -160,7 +160,7 @@ jobs:
         env:
           SPEC: https://raw.githubusercontent.com/Azure/azure-rest-api-specs/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/search.json" "$SPEC"
+          curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors -o "$RUNNER_TEMP/search.json" "$SPEC"
           python3 tests/ai/search_test.py "$RUNNER_TEMP/search.json"
       - name: Job queue in PostgreSQL and SQL Server
         if: success() || failure()
