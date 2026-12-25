@@ -1,7 +1,7 @@
 # service-deployment-toolkit
 
-**Turn a program, a Docker container or a Compose project into a reliable service, on Linux and Windows, with one small
-file.**
+**Deploy any application to production, on Linux, Windows, with Docker or on Kubernetes. One small file or a Helm chart, safe
+updates with a way back, and step by step guides.**
 
 [![CI](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/service-deployment-toolkit/actions/workflows/codeql.yml)
@@ -34,7 +34,8 @@ and run the same command. When the new version does not come up, the old one is 
 
 **Going to production?** The [production guides](docs/production/README.md) lead step by step from an empty server or cluster
 to an application that people can rely on, on [Linux](docs/production/linux.md), [Windows Server](docs/production/windows.md),
-[Docker](docs/production/docker.md) and [Kubernetes](docs/production/kubernetes.md).
+[Docker](docs/production/docker.md) and [Kubernetes](docs/production/kubernetes.md), on one server or on
+[several](docs/production/several-servers.md).
 
 [![Seven steps: a safe server, it runs, HTTPS, backup, monitoring, updates, go live](docs/diagrams/walkthrough.png)](docs/production/README.md)
 
@@ -56,7 +57,7 @@ to an application that people can rely on, on [Linux](docs/production/linux.md),
 
 ## How it works
 
-[![One server: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. Several servers: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](docs/diagrams/overview.png)](docs/choosing.md)
+[![One server, or several behind a load balancer: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS, with several servers through a load balancer, then nginx, Apache, IIS or a Gateway](docs/diagrams/overview.png)](docs/choosing.md)
 
 On Linux, the installer writes a systemd unit, and nothing of the toolkit runs afterwards. On Windows, a scheduled task
 runs a small script that restarts the program, keeps its log and stops it properly. On Kubernetes, the cluster does this work,
@@ -72,6 +73,21 @@ answer, the old one is started again.
 ### A server in production
 
 [![Users reach the reverse proxy over HTTPS, the proxy reaches the application on the same server. Backups go to another place, monitoring looks from outside](docs/diagrams/production.png)](docs/production/README.md)
+
+### Several servers
+
+[![Users reach a load balancer, which spreads the requests over the servers. Each one has its reverse proxy and the application. Database, cache and files are shared](docs/diagrams/several-servers.png)](docs/production/several-servers.md)
+
+The same `service.conf` works on every server, Linux or Windows, with a program, a container or a Compose project. A load balancer
+in front uses only those that answer, and [`rollout.sh`](pipeline/rollout.sh) updates one after the other, so that the
+application stays available. Kubernetes does the same with pods. [All options, and what the application needs for it](docs/production/several-servers.md).
+
+### In a company
+
+[![Users reach the application through a load balancer or reverse proxy. The application reaches the database, the company directory and the mail server, and the internet only through a proxy. Registry, vault and certificate authority belong to the company](docs/diagrams/company.png)](docs/production/company.md)
+
+The application is one part. [In a company](docs/production/company.md) covers the rest: the list for the firewall team, a proxy and
+certificates of your own, servers without internet, findings of scanners, changing passwords, the order of a restore, and a calendar.
 
 ### Security in layers
 
@@ -126,7 +142,7 @@ project as a Git submodule, or keep it once on the server.
 
 | | |
 |---|---|
-| **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
+| **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
 | [Hardening](docs/hardening.md) | Every security setting, where it is, and why |
 | [Which way to run it](docs/choosing.md) | Program, container, Compose or Kubernetes. Also: when you do not need this toolkit |
 | [service.conf](docs/configuration.md) | Every key |
@@ -148,7 +164,7 @@ project as a Git submodule, or keep it once on the server.
 | Linux | Ubuntu 26.04 and 24.04, Debian 13, Rocky Linux 10 and 9, with real systemd and Docker |
 | Windows | Windows Server 2025, everything in PowerShell 5.1 and in PowerShell 7, with a real Task Scheduler and Windows containers |
 | Kubernetes | A kind cluster with 1.37 and the "restricted" Pod Security Standard, and the schemas of 1.34 and 1.38 |
-| Proxies | nginx 1.18 and 1.31, Apache 2.4.52 and the current 2.4, IIS 10 |
+| Proxies | nginx 1.18 and 1.31, Apache 2.4.52 and the current 2.4, IIS 10. HAProxy 2.8 and 3.4 in front of two servers that stop one after the other |
 | Backup | The database and the files are lost, and come back from the encrypted copy |
 
 Every change runs these tests. Docker Desktop is not among them, because GitHub's Windows machines cannot run it: there,

@@ -24,7 +24,8 @@ Ubuntu 26.04 and Debian 13, and where they differ, for the RHEL family (Rocky, A
 | [12 Updates of the server](#12-updates-of-the-server) | Administrator | Every month |
 | [13 Before the first users](#13-before-the-first-users) | Everybody together | Once |
 
-At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you).
+At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you). Firewall requests, proxies, own
+certificates and servers without internet: [In a company](company.md).
 
 ## 1 Before you start
 
@@ -255,7 +256,7 @@ sudo systemctl start my-app-backup                 # a run right now
 ```bash
 systemctl status my-app-backup                     # status=0/SUCCESS
 # On the other computer. This reads the file without running what is in it:
-while IFS= read -r line; do case $line in [A-Z]*) export "$line" ;; esac; done < restic.env
+while IFS= read -r line || [ -n "$line" ]; do case $line in [A-Z]*) export "$line" ;; esac; done < restic.env
 restic snapshots
 restic restore latest --target ./restored
 ```

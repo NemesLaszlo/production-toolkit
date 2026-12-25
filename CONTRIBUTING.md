@@ -16,6 +16,7 @@ The tests install real services. Run them in containers or on a machine for test
 | `bash tests/helm.sh` | Helm and Docker |
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
 | `bash tests/reverse-proxy.sh` | Docker and openssl |
+| `bash tests/rollout.sh` | Bash |
 
 The checks of the code:
 

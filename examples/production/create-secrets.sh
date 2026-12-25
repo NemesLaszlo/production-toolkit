@@ -6,13 +6,16 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # Only the owner of the folder gets in. The files in it are readable for everybody, because the application in the
 # container is another user: Docker mounts each file on its own, and there the folder does not matter.
-mkdir -p secrets
+mkdir -p -m 700 secrets
 chmod 700 secrets
 umask 022
 
-# The address of the database contains the password, so one without the other would not fit.
-if [ -e secrets/database_url ] && [ ! -e secrets/database_password ]; then
-    echo "ERROR: secrets/database_password is missing. It is in secrets/database_url, between 'app:' and '@'. Write it back." >&2
+# Some of the files and not all of them: new ones would not fit to a database that already runs.
+missing=()
+for file in admin_password database_password database_url; do [ -e "secrets/$file" ] || missing+=("$file"); done
+if [ "${#missing[@]}" -gt 0 ] && [ "${#missing[@]}" -lt 3 ]; then
+    echo "ERROR: missing in secrets: ${missing[*]}. Bring them back from the backup. If the application has never run, delete the" >&2
+    echo "  folder secrets and run this again." >&2
     exit 1
 fi
 

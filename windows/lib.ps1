@@ -283,7 +283,7 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
             $plan.ReadFiles += $file
             # Compose reads this file by itself when no other one is named.
             $implicit = Join-Path (Split-Path $file -Parent) '.env'
-            if (-not $envFile -and (Test-Path -LiteralPath $implicit)) { $plan.ReadFiles += $implicit }
+            if (-not $envFile -and (Test-Path -LiteralPath $implicit)) { $plan.ReadFiles += $implicit; $plan.SecretFile = $implicit }
             # The service runs with a copy, and not with a file that somebody edits: going back needs the old one. Paths in it
             # stay relative to the folder of the original.
             $plan.ComposeText = [System.IO.File]::ReadAllText($file)

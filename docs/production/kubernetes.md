@@ -25,7 +25,8 @@ and review changes like code: this repository is then your documentation of the 
 | [12 Node and cluster updates](#12-node-and-cluster-updates) | Platform team | Every few months |
 | [13 Before the first users](#13-before-the-first-users) | Everybody together | Once |
 
-At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you).
+At the end: [what this guide does not decide for you](#what-this-guide-does-not-decide-for-you). Firewall requests, proxies, own
+certificates and servers without internet: [In a company](company.md).
 
 ## 1 Before you start
 
@@ -206,6 +207,7 @@ The first time by hand, in staging, then in production. `--wait` waits until the
 `--rollback-on-failure` puts the old state back when they do not get ready in time.
 
 ```bash
+V=helm/examples/production                     # or the folder of your copy
 helm upgrade --install my-app helm/service --namespace my-app \
   -f $V/common.yaml -f $V/production.yaml --set image.tag=1.2.3 \
   --rollback-on-failure --wait --timeout 5m
@@ -349,6 +351,7 @@ commit → test → build the image, scan it, push it with a fixed version → s
 The step for one environment. `$VERSION` is the tag of the image that was tested, never `latest`:
 
 ```bash
+V=helm/examples/production                     # or the folder of your copy
 helm upgrade --install my-app helm/service --namespace my-app \
   -f $V/common.yaml -f $V/production.yaml --set image.tag="$VERSION" \
   --rollback-on-failure --wait --timeout 5m

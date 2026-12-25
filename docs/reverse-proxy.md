@@ -14,6 +14,9 @@ and 443, upload limits and slow clients, and the application needs no special ri
 All of them do the same: HTTP goes to HTTPS, TLS 1.2 and 1.3, WebSockets, 50 MB per upload, 5 minutes of silence before a
 connection is closed. On Linux, take nginx unless Apache already runs on the server. On Windows, take IIS.
 
+For several servers, [`reverse-proxy/haproxy`](../reverse-proxy/haproxy/haproxy.cfg) is a load balancer in front of them:
+[Several servers](production/several-servers.md).
+
 ## First: close the direct way
 
 The proxy only protects what cannot be reached around it. Let the application listen on `127.0.0.1`, not on all
@@ -74,7 +77,7 @@ certificate. Then, in PowerShell as administrator:
 application pool of its own. It switches off TLS 1.0 and 1.1 for this name, whatever the rest of the server allows. Run it
 again to change a value, or with the thumbprint of the next certificate. Other sites stay as they are, except that Application
 Request Routing has some settings only once for the whole server: the timeout, that the application gets the host name of the
-request, that addresses in its answers are not rewritten, and that the module does not add headers of its own. If other sites
+request, that the host name in the headers of its answers is not rewritten, and that the module does not add headers of its own. If other sites
 on this server already use the module, compare them with the beginning of `setup.ps1` first.
 
 ## RHEL family: SELinux and the firewall
@@ -109,7 +112,7 @@ Behind a proxy, every request seems to come over HTTP from `127.0.0.1`. The real
 
 | Header | Value |
 |---|---|
-| `Host`, `X-Forwarded-Host` | The name in the browser |
+| `Host`, `X-Forwarded-Host` | Your public name, whatever name the client sent. Otherwise somebody could get their own address into a mail for a new password |
 | `X-Forwarded-Proto` | `https` |
 | `X-Forwarded-For`, `X-Real-IP` | The address of the client |
 

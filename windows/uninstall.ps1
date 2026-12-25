@@ -55,13 +55,13 @@ if ($plan.Native) {
     Unregister-ScheduledTask -TaskPath $SdtTaskPath -TaskName $Name -Confirm:$false
 }
 Remove-InstallFolder $Name
-if (Test-Path -LiteralPath (Get-InstallFolder $Name)) {
-    Write-Host "ERROR: $Name no longer runs, but its folder is still there. Close the programs that use it, and delete it: $(Get-InstallFolder $Name)"
-    exit 1
-}
 
 Write-Host "$Name was removed. Its data was not deleted. When you are sure, delete what is left with:"
 foreach ($path in $plan.WritablePaths) { Write-Host "  Remove-Item -Recurse `"$path`"" }
 if ($volumes) { Write-Host "  docker volume rm $($volumes -join ' ')" }
 if ($plan.Image) { Write-Host "  docker rmi $($plan.Image)" }
+if (Test-Path -LiteralPath (Get-InstallFolder $Name)) {
+    Write-Host "ERROR: $Name no longer runs, but its folder is still there. Close the programs that use it, and delete it: $(Get-InstallFolder $Name)"
+    exit 1
+}
 exit 0

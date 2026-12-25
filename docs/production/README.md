@@ -1,7 +1,6 @@
 # Production guides
 
-Four guides that lead from an empty server or cluster to an application that people can rely on. Follow one from top to
-bottom. Each step says **why** it is there, **what** to do, and **how to see** that it worked.
+Guides that lead from an empty server or cluster to an application that people can rely on. Follow one from top to bottom. Each step says **why** it is there, **what** to do, and **how to see** that it worked.
 
 [![Seven steps: a safe server, it runs, HTTPS, backup, monitoring, updates, go live](../diagrams/walkthrough.png)](#which-one)
 
@@ -12,7 +11,11 @@ bottom. Each step says **why** it is there, **what** to do, and **how to see** t
 | A program on Linux | [Linux](linux.md) | Seconds | Restore on a new server |
 | A program or a Windows service | [Windows Server](windows.md) | Seconds | Restore on a new server |
 | Containers, with or without a database | [Docker](docker.md) | Seconds | Restore on a new server |
-| Several servers, no gap, a team for the platform | [Kubernetes](kubernetes.md) | None | The other nodes go on |
+| Two to five of these servers, Linux or Windows | First the guide for one, then [Several servers](several-servers.md) | None, only open WebSockets connect again | The other servers go on |
+| Many applications, a team for the platform | [Kubernetes](kubernetes.md) | None | The other nodes go on |
+
+Then, in a company, [In a company](company.md): what to ask other teams for, the list for the firewall, a proxy, certificates of your own
+authority, servers without internet, findings of scanners, changing passwords, and who does what in which month.
 
 Not sure? [Which way to run it](../choosing.md) helps to decide. Begin with the simplest one that fits: a server that
 everybody understands is better than a cluster that one person understands.
