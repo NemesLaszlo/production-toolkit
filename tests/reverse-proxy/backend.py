@@ -41,8 +41,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
         self.end_headers()
-        # Not real frames: the test only wants to see bytes pass in both directions.
-        self.wfile.write(b"echo:" + self.rfile.read(4))
+        # One short text message: two bytes of header, four of mask, four of text. The answer has no mask. Then the end.
+        message = self.rfile.read(10)
+        text = b"echo:" + bytes(a ^ b for a, b in zip(message[6:], message[2:6]))
+        self.wfile.write(b"\x81" + bytes([len(text)]) + text + b"\x88\x00")
         self.close_connection = True
 
     def log_message(self, *args):

@@ -5,7 +5,8 @@
 # Usage, as administrator:  .\deploy.ps1 1.4.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
+    # When SSH starts this script as the only allowed command, this variable holds what the other side has asked for.
+    [string]$Version = $env:SSH_ORIGINAL_COMMAND,
     # What stands in front of the version, in service.conf or compose.yaml. For an image: ghcr.io/me/my-app:
     [string]$Before = 'releases/',
     [string]$Toolkit = 'C:\Program Files\ServiceToolkit'
@@ -13,6 +14,10 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
+if ($Version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
+    Write-Host "ERROR: '$Version' is not a version such as 1.4.0"
+    exit 2
+}
 $files = @('service.conf', 'compose.yaml' | ForEach-Object { Join-Path $PSScriptRoot $_ } | Where-Object { Test-Path $_ })
 $old = @{}
 foreach ($file in $files) { $old[$file] = [System.IO.File]::ReadAllText($file) }

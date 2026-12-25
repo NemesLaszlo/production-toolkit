@@ -113,7 +113,8 @@ with connect() as sock:
             break
         reply += part
     check("a WebSocket is accepted (101)", reply.startswith(b"HTTP/1.1 101") and b"sec-websocket-accept" in reply.lower(), reply)
-    sock.sendall(b"ping")
+    # A text message as RFC 6455 wants it from a client: masked, here with 1234. IIS reads the messages that it passes on.
+    sock.sendall(b"\x81\x841234" + bytes(a ^ b for a, b in zip(b"ping", b"1234")))
     while b"echo:ping" not in reply:
         part = sock.recv(4096)
         if not part:

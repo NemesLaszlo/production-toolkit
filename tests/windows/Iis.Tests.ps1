@@ -47,6 +47,12 @@ Describe 'IIS as a reverse proxy' {
         $code | Should -Be 0 -Because ($output -join "`n")
     }
 
+    It 'does not say which software it is' {
+        $headers = (curl.exe --silent --include --insecure --resolve "${name}:443:127.0.0.1" "https://$name/") -join "`n"
+        $headers | Should -Match ' 200 '
+        $headers | Should -Not -Match 'X-Powered-By|Microsoft-IIS'
+    }
+
     It 'refuses a certificate that is not there' {
         { & "$repo\reverse-proxy\iis\setup.ps1" -ServerName $name -Upstream 127.0.0.1:8080 -Thumbprint ('0' * 40) } | Should -Throw '*no certificate*'
     }

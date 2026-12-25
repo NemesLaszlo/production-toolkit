@@ -57,7 +57,7 @@ if ($certificate.NotAfter -lt [DateTime]::Now) { throw "The certificate $Thumbpr
 # IIS would add the address of the client to what the client sent. web.config replaces the header instead.
 # The timeout is the longest silence, not the longest request.
 Invoke-Checked $AppCmd @('set', 'config', '-section:system.webServer/proxy', '/enabled:True', '/preserveHostHeader:True',
-    '/reverseRewriteHostInResponseHeaders:False', '/xForwardedForHeaderName:', '/timeout:00:05:00', '/commit:apphost')
+    '/reverseRewriteHostInResponseHeaders:False', '/arrResponseHeader:False', '/xForwardedForHeaderName:', '/timeout:00:05:00', '/commit:apphost')
 $allowed = (& $AppCmd list config -section:system.webServer/rewrite/allowedServerVariables) -join ''
 foreach ($name in 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_FORWARDED_FOR', 'HTTP_X_REAL_IP') {
     if ($allowed -notlike "*`"$name`"*") {

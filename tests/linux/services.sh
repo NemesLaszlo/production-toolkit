@@ -100,7 +100,7 @@ test_program_sandbox_leaves_few_rights() {
     dir=$(app sdt-sandbox TYPE=program COMMAND=./app)
     script "$dir/app" <<< 'exec sleep 1000'
     install_app sdt-sandbox > /dev/null
-    [ "$(ps -o user= -p "$(systemctl show -p MainPID --value sdt-sandbox)" | cut -c1-7)" == sdt-san ] || die "it does not run as its own account"
+    [ "$(stat -c %U "/proc/$(systemctl show -p MainPID --value sdt-sandbox)")" == sdt-sandbox ] || die "it does not run as its own account"
     score=$(systemd-analyze security sdt-sandbox --no-pager | sed -n 's/.*exposure level for .*: \([0-9.]*\) .*/\1/p')
     [[ "$score" =~ ^[0-2]\. ]] || die "systemd rates the service with $score"
 }
@@ -369,10 +369,10 @@ test_production_example_survives_the_loss_of_its_data() {
     expect '"username":"admin"' curl -fsS -u "admin:$(cat "$dir/secrets/admin_password")" http://127.0.0.1:18083/v1/me
     [ -z "$(docker port "$db")" ] || die "the database can be reached from outside"
     ! grep -qF "$(cat "$dir/secrets/database_password")" <<< "$(docker inspect example-production-app-1 "$db")" || die "docker inspect shows a password"
-    local container users
+    local container user
     for container in "$db" example-production-app-1; do
-        users=$(docker top "$container" -o pid,uid | awk 'NR > 1 { print $2 }' | sort -u)
-        [[ -n "$users" && ! "$users" =~ (^|[[:space:]])0($|[[:space:]]) ]] || die "$container runs as root: $users"
+        user=$(stat -c %u "/proc/$(docker inspect -f '{{.State.Pid}}' "$container")")
+        [ "$user" -gt 0 ] || die "$container runs as root"
         expect 'true [ALL] [] [no-new-privileges:true]' docker inspect \
             -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}}' "$container"
     done

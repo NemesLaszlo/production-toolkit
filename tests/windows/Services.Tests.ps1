@@ -118,13 +118,31 @@ Start-Sleep 1000
             $folder = New-App 'sdt-deploy' 'ENV=VERSION=releases/1.0.0' '"version $env:VERSION"; if ($env:VERSION -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
             Copy-Item "$repo\pipeline\deploy.ps1" $folder
             $deploy = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$folder\deploy.ps1", '-Toolkit', $repo)
-            foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 1, '1.1.0')) {
+            foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 2, '1.1.0')) {
                 $result = Invoke-Tool $exe ($deploy + $step[0])
                 $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
                 Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$($step[2])"
             }
             Wait-Until { Test-Running 'sdt-deploy' }
             (Get-InstalledPlan 'sdt-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+
+            # Over SSH, with a key that may only run this script. The steps of docs/production/windows.md
+            Set-Service sshd -StartupType Manual
+            Start-Service sshd
+            $key = "$root\pipeline"
+            cmd.exe /c "ssh-keygen -q -t ed25519 -N `"`" -f `"$key`""
+            $null = icacls.exe $key /inheritance:r /grant "${env:USERNAME}:F"
+            $keys = "$env:ProgramData\ssh\administrators_authorized_keys"
+            $command = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \`"$folder\deploy.ps1\`" -Toolkit \`"$repo\`""
+            [System.IO.File]::WriteAllText($keys, "restrict,command=`"$command`" $(Get-Content "$key.pub")`n")
+            $null = icacls.exe $keys /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'
+            $ssh = @('-i', $key, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', "UserKnownHostsFile=$root\known_hosts", "$env:USERNAME@127.0.0.1")
+            $result = Invoke-Tool (Get-Command ssh.exe).Source ($ssh + '1.0.0')
+            $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+            Get-Content "$folder\service.conf" | Should -Contain 'ENV=VERSION=releases/1.0.0'
+            $result = Invoke-Tool (Get-Command ssh.exe).Source ($ssh + 'whoami')
+            $result.Output | Should -BeLike "*'whoami' is not a version*"
+            $result.Code | Should -Be 2
         } finally { Remove-App 'sdt-deploy' }
     }
 
