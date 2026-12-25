@@ -42,6 +42,7 @@ const groups = [
   ] },
   { title: 'AI features', icon: 'spark', lead: 'Models in real applications: sources that are checked, people who decide.', pages: [
     ['docs/ai/README.md', 'ai', 'AI in an application', 'The pattern, and which guide'],
+    ['docs/ai/configuration.md', 'ai/configuration', 'Services and models', 'Addresses, models, sign-in'],
     ['docs/ai/model-calls.md', 'ai/model-calls', 'Calling a model', 'Limits, retries, jobs'],
     ['docs/ai/rag.md', 'ai/rag', 'RAG with Azure AI Search', 'Answers with sources'],
     ['docs/ai/matching.md', 'ai/matching', 'Matching', 'Long lists and people'],
@@ -58,7 +59,6 @@ const groups = [
   ] },
   { title: 'Project', icon: 'book', lead: 'Why it is built like this, what is new, and how to help.', pages: [
     ['docs/design.md', 'design', 'Design', 'Decisions, lessons and tests'],
-    ['docs/migration.md', 'migration', 'Moving from the old repositories', ''],
     ['CHANGELOG.md', 'changelog', "What's new", 'Every version'],
     ['CONTRIBUTING.md', 'contributing', 'Contributing', 'Reports and pull requests'],
   ] },

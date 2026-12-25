@@ -37,11 +37,17 @@ UPDATE ai_jobs SET heartbeat_at = now(), step = :step WHERE id = :id AND claimed
 
 -- finish: in the same transaction as the result. No row means that the result must not be saved
 UPDATE ai_jobs SET status = :status, problem = :problem, finished_at = now()
-WHERE id = :id AND claimed_by = :claim AND status = 'running' RETURNING id;
+WHERE id = :id AND claimed_by = :claim AND status = 'running' AND :status IN ('done', 'failed') RETURNING id;
 
 -- release: the application is being updated. The job goes back into the queue, and this attempt does not count
-UPDATE ai_jobs SET status = 'queued', claimed_by = NULL, attempts = attempts - 1
+UPDATE ai_jobs SET status = 'queued', claimed_by = NULL, step = NULL, attempts = attempts - 1
 WHERE id = :id AND claimed_by = :claim AND status = 'running' RETURNING id;
+
+-- get: for the progress on the screen. Show it only to people who may see it
+SELECT status, step, problem, requested_by FROM ai_jobs WHERE id = :id;
+
+-- running: for the health page. 0 is a good moment for an update
+SELECT count(*) FROM ai_jobs WHERE status = 'running';
 
 -- cancel
 UPDATE ai_jobs SET status = 'cancelled', finished_at = now() WHERE id = :id AND status IN ('queued', 'running') RETURNING id;
@@ -51,7 +57,7 @@ UPDATE ai_jobs SET status = 'failed', claimed_by = NULL, problem = 'took too lon
 WHERE status = 'running' AND started_at < now() - interval '30 minutes';
 
 -- recover: every minute, and at the start. A worker without a heartbeat is dead
-UPDATE ai_jobs SET status = CASE WHEN attempts < 3 THEN 'queued' ELSE 'failed' END, claimed_by = NULL,
+UPDATE ai_jobs SET status = CASE WHEN attempts < 3 THEN 'queued' ELSE 'failed' END, claimed_by = NULL, step = NULL,
     problem = CASE WHEN attempts < 3 THEN NULL ELSE 'stopped too often' END,
     finished_at = CASE WHEN attempts < 3 THEN NULL ELSE now() END
 WHERE status = 'running' AND heartbeat_at < now() - interval '2 minutes';

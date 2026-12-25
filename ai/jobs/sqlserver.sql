@@ -20,8 +20,10 @@ CREATE TABLE ai_jobs (
 CREATE INDEX ai_jobs_open ON ai_jobs (created_at) WHERE status = 'queued';
 CREATE UNIQUE INDEX ai_jobs_one_open ON ai_jobs (kind, subject_id) WHERE status IN ('queued', 'running');
 
--- enqueue: the errors 2601 and 2627 mean that there is an open job already
-INSERT INTO ai_jobs (id, kind, subject_id, requested_by) VALUES (@id, @kind, @subject_id, @requested_by);
+-- enqueue: no row means that there is an open job already. The two locks let a second click wait until the first one is saved
+INSERT INTO ai_jobs (id, kind, subject_id, requested_by) OUTPUT inserted.id
+SELECT @id, @kind, @subject_id, @requested_by WHERE NOT EXISTS (
+    SELECT 1 FROM ai_jobs WITH (UPDLOCK, HOLDLOCK) WHERE kind = @kind AND subject_id = @subject_id AND status IN ('queued', 'running'));
 
 -- claim
 WITH next AS (SELECT TOP (1) * FROM ai_jobs WITH (ROWLOCK, UPDLOCK, READPAST) WHERE status = 'queued' ORDER BY created_at)
@@ -34,11 +36,17 @@ WHERE id = @id AND claimed_by = @claim AND status = 'running';
 
 -- finish
 UPDATE ai_jobs SET status = @status, problem = @problem, finished_at = sysutcdatetime() OUTPUT inserted.id
-WHERE id = @id AND claimed_by = @claim AND status = 'running';
+WHERE id = @id AND claimed_by = @claim AND status = 'running' AND @status IN ('done', 'failed');
 
 -- release
-UPDATE ai_jobs SET status = 'queued', claimed_by = NULL, attempts = attempts - 1 OUTPUT inserted.id
+UPDATE ai_jobs SET status = 'queued', claimed_by = NULL, step = NULL, attempts = attempts - 1 OUTPUT inserted.id
 WHERE id = @id AND claimed_by = @claim AND status = 'running';
+
+-- get
+SELECT status, step, problem, requested_by FROM ai_jobs WHERE id = @id;
+
+-- running
+SELECT count(*) FROM ai_jobs WHERE status = 'running';
 
 -- cancel
 UPDATE ai_jobs SET status = 'cancelled', finished_at = sysutcdatetime() OUTPUT inserted.id
@@ -49,7 +57,7 @@ UPDATE ai_jobs SET status = 'failed', claimed_by = NULL, problem = 'took too lon
 WHERE status = 'running' AND started_at < dateadd(minute, -30, sysutcdatetime());
 
 -- recover
-UPDATE ai_jobs SET status = CASE WHEN attempts < 3 THEN 'queued' ELSE 'failed' END, claimed_by = NULL,
+UPDATE ai_jobs SET status = CASE WHEN attempts < 3 THEN 'queued' ELSE 'failed' END, claimed_by = NULL, step = NULL,
     problem = CASE WHEN attempts < 3 THEN NULL ELSE 'stopped too often' END,
     finished_at = CASE WHEN attempts < 3 THEN NULL ELSE sysutcdatetime() END
 WHERE status = 'running' AND heartbeat_at < dateadd(minute, -2, sysutcdatetime());

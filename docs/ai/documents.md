@@ -32,8 +32,8 @@ this" opens them again. Nobody decides about their own request.
 ![The model writes text A, a person changes it to B. When the model runs again and writes C, B stays on the page and C waits next to it, until somebody accepts or dismisses it](../diagrams/documents-proposal.png)
 
 This is the most important rule here, and it is small: [`Section.cs`](../../ai/dotnet/AiParts/Section.cs). A text knows if a person wrote
-it. If so, a new text of the model waits as a proposal. Every section has a version number, so two people who save at the same time
-notice it as well.
+it. If so, a new text of the model waits as a proposal. When you save, compare the version number of the row as well (a
+`rowversion` or `xmin`, or a column of your own), so two people who save at the same time notice it.
 
 ## A questionnaire with 200 questions
 

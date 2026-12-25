@@ -65,7 +65,7 @@ not available, name opus for the run and record that the second opinion was lost
 | `kubernetes/` | What a cluster needs around the chart: namespace, Gateway, monitoring, secrets |
 | `pipeline/` | Deploy scripts for a server that accept nothing but a version, and `rollout.sh` for several servers |
 | `reverse-proxy/` | Configurations for nginx, Apache and IIS, and HAProxy for several servers |
-| `ai/` | Parts for AI features to copy: `dotnet/` (C#), `search/` (Azure AI Search), `jobs/` (a queue in the database) |
+| `ai/` | Parts for AI features to copy: `dotnet/` (C#, with an example application), `search/` (Azure AI Search), `jobs/` (a queue in the database) |
 | `agents/` | A skeleton for coding agents in other repositories: gates, scripts, workflows, templates. Not used by this one |
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
@@ -82,6 +82,7 @@ bash tests/reverse-proxy.sh
 bash tests/rollout.sh
 dotnet run --project ai/dotnet/AiParts.Tests
 bash tests/ai/jobs.sh && bash tests/ai/factory.sh
+python3 tests/ai/search_test.py search.json          # the file is linked in CONTRIBUTING.md
 npm --prefix site ci && npm --prefix site run build      # `run preview` shows it on this computer
 ```
 

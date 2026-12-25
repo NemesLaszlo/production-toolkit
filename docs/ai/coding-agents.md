@@ -15,7 +15,8 @@ answers for it.
 This is the thermostat of every factory: a goal, something that measures, something that acts. The agent is the part that acts. How
 good the result is depends on the part that measures.
 
-- **The check is not a model**, and the agent cannot change it. A build, a test, a rule, a count.
+- **The check is not a model**, and the agent cannot change it. A build, a test, a rule, a count. The list of protected files is yours: the
+  skeleton protects the end-to-end tests, and a person looks at changes of the others.
 - **One small change for each round.** It is easy to check, easy to read, and easy to throw away.
 - **It can only get better.** With 150 old warnings, the limit is 150 today, 149 tomorrow, and never 151 again.
 - **It stops.** After a few rounds without success a person looks at it. An agent that must become green finds the cheapest green.
@@ -48,7 +49,8 @@ One page that says what done means, before anybody writes code: [`agents/templat
 
 ![Skill, rules and knowledge are written by the team and reviewed. Spec and ticket are what the agent works on, and never orders. It may read, change files and run one command](../diagrams/agents-prompt.png)
 
-[`run-agent.sh`](../../agents/factory/run-agent.sh) puts this together. It is the only file that knows which agent and which model you use.
+[`run-agent.sh`](../../agents/factory/run-agent.sh) puts this together and starts the agent. For another agent, change this file and the step that
+installs it in `factory.yml`.
 [`retrieve.sh`](../../agents/factory/retrieve.sh) looks for knowledge by keywords. That is enough for fifty files. Later it can ask a search
 index, and nothing else changes.
 
@@ -125,7 +127,7 @@ workflows are checked by a linter. The whole way with a real app and a real mode
 | Who may set a label? | Everybody with the triage role can start a run | Fewer people with that role, or a check of the name in the workflow |
 | How many people approve? | GitHub does not let authors approve their own pull request. Here the author is an app, so the person who started the run could approve alone. | One approval of somebody else, two for some folders |
 | Which kinds of change are allowed? | A text and a database migration are not the same risk | Start with one kind, and add the next when the numbers are good |
-| How does the agent sign in to the model? | The agent runs tests, tests are code, and the key is in the same job | A key with a limit, or better: a sign-in for one run (OIDC) through your cloud |
+| How does the agent sign in to the model? | The agent runs tests, and tests are code. The key is taken out of their environment, and is still in the same job | A key with a limit, or better: a sign-in for one run (OIDC) through your cloud |
 | What can the job reach? | The runners of GitHub can reach the whole internet | An own runner behind a proxy with a list, or a filter in the job |
 | How does a comment get back to the agent? | A second run finds its branch, and stops | A person finishes it, a new ticket, or a workflow for a comment such as `/again` |
 | Where is the knowledge? | Files are enough at first. They do not know who may read what. | Files, a wiki with an interface, a [search index](rag.md) |

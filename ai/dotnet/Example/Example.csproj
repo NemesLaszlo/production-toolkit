@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- For `dotnet user-secrets`: a key on your own computer stays outside of the repository -->
+    <UserSecretsId>production-toolkit-ai-example</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="11.0.0" />
+    <ProjectReference Include="..\AiParts\AiParts.csproj" />
+  </ItemGroup>
+</Project>

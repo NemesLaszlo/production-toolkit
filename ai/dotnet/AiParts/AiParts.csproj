@@ -6,8 +6,13 @@
   <ItemGroup>
     <!-- One interface for the models of every provider: Azure OpenAI, OpenAI, Anthropic, a model on your own server -->
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
-    <!-- These two only for AzureOpenAi.cs -->
+    <!-- The next one for ModelCall.cs, and all of them for AiSetup.cs -->
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1" />
+    <!-- For JobWorker.cs and DocumentSearch.cs. An application with ASP.NET Core has it already -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <!-- The statements of the queue, for JobSetup -->
+    <EmbeddedResource Include="..\..\jobs\*.sql" LogicalName="jobs.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

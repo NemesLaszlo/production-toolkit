@@ -15,7 +15,7 @@ updates:
       site:
         patterns: ["*"]
   - package-ecosystem: nuget
-    directory: /ai/dotnet
+    directories: [/ai/dotnet/AiParts, /ai/dotnet/AiParts.Tests, /ai/dotnet/Example]
     schedule:
       interval: weekly
     groups:

@@ -25,9 +25,7 @@ public static partial class Citations
             {
                 var document = byMarker[Bare(citation.Marker)];
                 var quote = PromptText.Clean(PromptText.Unescape(citation.Quote), 500);
-                var words = Comparable(quote);
-                var verified = words.Length >= ShortestProof &&
-                    document.Texts.Any(text => Comparable(text).Contains(words, StringComparison.Ordinal));
+                var verified = document.Texts.Any(text => HasWords(text, quote));
                 return new CheckedCitation(document, quote, PromptText.Clean(PromptText.Unescape(citation.Reason), 500), verified);
             })
             .ToList();
@@ -40,25 +38,46 @@ public static partial class Citations
         for (var before = ""; before != text;) // again, because [D[D9]9] becomes [D9]
         {
             before = text;
-            text = MarkerInText().Replace(text, match => known.Contains(match.Groups[1].Value) ? match.Value : "");
+            text = MarkerInText().Replace(text, match => known.Contains(PromptText.Clean(match.Groups[1].Value, 20)) ? match.Value : "");
         }
         return text;
     }
 
     private static string Bare(string? marker) => (marker ?? "").Trim().Trim('[', ']');
 
-    /// <summary>Spaces, quotation marks, dashes and capital letters often change on the way through a model.</summary>
-    private static string Comparable(string text)
+    /// <summary>Whole words only: "able to deliver" is no quote from "unable to deliver".</summary>
+    private static bool HasWords(string text, string quote)
     {
-        var result = new StringBuilder(text.Length);
-        foreach (var c in text.Normalize(NormalizationForm.FormKC).ToLowerInvariant())
-        {
-            if (char.IsWhiteSpace(c) || "\"'\u201C\u201D\u201E\u2018\u2019\u00AB\u00BB".Contains(c)) continue;
-            result.Append(c is >= '\u2010' and <= '\u2015' or '\u2212' ? '-' : c);
-        }
-        return result.ToString();
+        var (words, _) = Comparable(quote);
+        var (all, starts) = Comparable(text);
+        if (words.Length < ShortestProof) return false;
+        for (var at = all.IndexOf(words, StringComparison.Ordinal); at >= 0; at = all.IndexOf(words, at + 1, StringComparison.Ordinal))
+            if (starts[at] && (at + words.Length == all.Length || starts[at + words.Length])) return true;
+        return false;
     }
 
-    [GeneratedRegex(@" ?\[(D\d+)\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// Spaces, quotation marks, dashes and capital letters often change on the way through a model. Starts says for each character
+    /// that is left if a word can begin there. In languages without spaces, that is everywhere.
+    /// </summary>
+    private static (string Text, List<bool> Starts) Comparable(string text)
+    {
+        var result = new StringBuilder(text.Length);
+        var starts = new List<bool>(text.Length);
+        var inWord = false;
+        foreach (var c in text.Normalize(NormalizationForm.FormKC).ToLowerInvariant())
+        {
+            var letter = char.IsLetterOrDigit(c) && c is < '\u0E00' or (>= '\u1E00' and < '\u2000');
+            if (!char.IsWhiteSpace(c) && !"\"'\u201C\u201D\u201E\u2018\u2019\u00AB\u00BB".Contains(c))
+            {
+                result.Append(c is >= '\u2010' and <= '\u2015' or '\u2212' ? '-' : c);
+                starts.Add(!(letter && inWord));
+            }
+            inWord = letter;
+        }
+        return (result.ToString(), starts);
+    }
+
+    [GeneratedRegex(@" ?\[(\p{Cf}*D[\d\p{Cf}\p{Mn}]*\d[\p{Cf}\p{Mn}]*)\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MarkerInText();
 }

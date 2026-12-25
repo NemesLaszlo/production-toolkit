@@ -1,6 +1,7 @@
 using System.ClientModel;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using Microsoft.Extensions.AI;
 
 namespace AiParts;
@@ -58,6 +59,7 @@ public static class ModelCall
         Func<T, string?>? check = null, Action<CallRecord>? log = null, ChatOptions? options = null,
         TimeProvider? time = null, CancellationToken cancel = default)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(budget.Attempts, 1);
         time ??= TimeProvider.System;
         var start = time.GetTimestamp();
         using var limit = new CancellationTokenSource(budget.Total, time);
@@ -81,7 +83,7 @@ public static class ModelCall
                 }
                 catch (Exception error) when (error is not ModelCallException && !both.IsCancellationRequested)
                 {
-                    var (kind, wait) = Classify(error);
+                    var (kind, wait) = Classify(error, time);
                     pause = wait ?? TimeSpan.FromSeconds(2 * Math.Pow(2.5, attempt - 1));
                     if (kind != CallProblem.Unavailable || attempt >= budget.Attempts || time.GetElapsedTime(start) + pause >= budget.Total)
                         throw new ModelCallException(kind, $"{step}: {error.Message}", error);
@@ -128,7 +130,7 @@ public static class ModelCall
     /// <summary>Error codes that mean: not this text. They are part of the message of the error.</summary>
     private static readonly string[] Refusals = ["content_filter", "content_policy_violation", "invalid_prompt"];
 
-    private static (CallProblem Kind, TimeSpan? Wait) Classify(Exception error)
+    private static (CallProblem Kind, TimeSpan? Wait) Classify(Exception error, TimeProvider time)
     {
         var status = error switch
         {
@@ -139,13 +141,16 @@ public static class ModelCall
         };
         if (status == 400 && Refusals.Any(code => error.Message.Contains(code, StringComparison.OrdinalIgnoreCase))) return (CallProblem.Refused, null);
         if (status is 0 or (int)HttpStatusCode.RequestTimeout or (int)HttpStatusCode.TooManyRequests or >= 500)
-            return (CallProblem.Unavailable, RetryAfter(error));
+            return (CallProblem.Unavailable, RetryAfter(error, time));
         return (CallProblem.Setup, null);
     }
 
-    private static TimeSpan? RetryAfter(Exception error) =>
-        (error as ClientResultException)?.GetRawResponse() is { } response &&
-        response.Headers.TryGetValue("Retry-After", out var value) && int.TryParse(value, out var seconds) && seconds >= 0
-            ? TimeSpan.FromSeconds(seconds)
-            : null;
+    /// <summary>Seconds or a date, both are allowed.</summary>
+    private static TimeSpan? RetryAfter(Exception error, TimeProvider time)
+    {
+        if ((error as ClientResultException)?.GetRawResponse() is not { } response || !response.Headers.TryGetValue("Retry-After", out var value) ||
+            !RetryConditionHeaderValue.TryParse(value, out var after)) return null;
+        var wait = after.Delta ?? after.Date - time.GetUtcNow();
+        return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
+    }
 }

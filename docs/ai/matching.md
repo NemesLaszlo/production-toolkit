@@ -31,7 +31,7 @@ var entries = await catalogue.ResolveAsync(answer.Items, shown, cancel: cancel);
 milliseconds ([`VectorIndex.cs`](../../ai/dotnet/AiParts/VectorIndex.cs)). Save them in the database that you have. An own service is
 worth it with millions of entries, or when many applications share them.
 
-**When the vectors are not available**, the short list compares words, and only ids and equal names count in the answer. It gets worse,
+**When the vectors are not available**, the short list has the entries whose whole name is in the text, and only ids and equal names count in the answer. It gets worse,
 and nothing breaks. Log the error that `onProblem` gets. Otherwise nobody notices that it has been worse for a month.
 
 ## People for a task
@@ -51,7 +51,7 @@ and nothing breaks. Log the error that `onProblem` gets. Otherwise nobody notice
 
 **Look for scores that say nothing.** Models like to give everybody 85. [`ScoreCheck.cs`](../../ai/dotnet/AiParts/ScoreCheck.cs) notices
 when most points are the same, all are very high, or every reason is identical. Give it the points of everybody together. It
-only writes to the log. The user still gets the result, and you learn that the prompt needs work, or that a CV has given orders to the
+returns sentences: write them to the log. The user still gets the result, and you learn that the prompt needs work, or that a CV has given orders to the
 model.
 
 ## When it is about people

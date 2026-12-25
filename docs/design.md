@@ -101,7 +101,7 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 
 ## Tests
 
-![Every pull request runs the code checks, five Linux distributions, Windows with both PowerShell editions, Kubernetes and the proxies](diagrams/pipeline.png)
+![Every pull request runs the code checks, five Linux distributions, Windows with both PowerShell editions, Kubernetes, the proxies, and the AI parts with real databases](diagrams/pipeline.png)
 
 | | Runs on | Covers |
 |---|---|---|
@@ -115,6 +115,6 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | `tests/reverse-proxy.sh` | Docker and openssl | [nginx and Apache](reverse-proxy.md#tests), and HAProxy in front of two servers that stop one after the other |
 | `ai/dotnet/AiParts.Tests` | .NET 10 | [The parts for AI features](ai/README.md), with a small server that answers like the model |
 | `tests/ai/search_test.py` | Python, and Microsoft's description of the API | [The search templates](ai/rag.md) and `search.py`, with a small server that answers like the service |
-| `tests/ai/jobs.sh` | Docker | [The job queue](ai/model-calls.md#longer-than-a-few-seconds-a-job) in both databases: eight workers at once, a dead one, a cancelled job |
+| `tests/ai/jobs.sh` | Docker | [The job queue](ai/model-calls.md#longer-than-a-few-seconds-a-job) in both databases: eight workers at once, a dead one, a cancelled job, and the C# worker |
 | `tests/ai/factory.sh` | Bash and Git | [The gates for coding agents](ai/coding-agents.md) against changes that must not pass |
 | `tests/rollout.sh` | Bash | The order of `pipeline/rollout.sh`, and what it does after a failure |

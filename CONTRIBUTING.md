@@ -18,8 +18,8 @@ The tests install real services. Run them in containers or on a machine for test
 | `bash tests/reverse-proxy.sh` | Docker and openssl |
 | `bash tests/rollout.sh` | Bash |
 | `dotnet run --project ai/dotnet/AiParts.Tests` | .NET 10 |
-| `bash tests/ai/jobs.sh`, `bash tests/ai/factory.sh` | Docker, and Git |
-| `python tests/ai/search_test.py search.json` | Python, and the [description of the API](https://raw.githubusercontent.com/Azure/azure-rest-api-specs/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json) as `search.json` |
+| `bash tests/ai/jobs.sh`, `bash tests/ai/factory.sh` | Docker and .NET 10, and Git |
+| `python3 tests/ai/search_test.py search.json` | Python, and the [description of the API](https://raw.githubusercontent.com/Azure/azure-rest-api-specs/e5e59f73918da507f1295b2d6e7b6667206c7ae6/specification/search/data-plane/Search/stable/2026-10-01/search.json) as `search.json` |
 | `npm --prefix site ci`, then `npm --prefix site run preview` | Node.js 24. Shows the website with your changes, and names broken links |
 
 The checks of the code:
@@ -42,6 +42,6 @@ pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettin
 - `AGENTS.md` lists the things that must not change. It also describes the Claude Code setup the maintainer works with;
   you do not need it.
 
-The repository is not open source: [all rights are reserved](LICENSE). By opening a pull request you confirm that you wrote the
-change yourself, and you give László Nemes the right to use, change, publish and license it without limits, as a part of this
-repository and elsewhere. You keep the copyright of your change.
+The repository is not open source: [all rights are reserved](LICENSE). By opening a pull request you confirm that you own the
+rights to your change, or that their owner allows this, and you give László Nemes the right to use, change, publish and license it without limits, as a part of this
+repository and elsewhere. The copyright of the change stays where it is.

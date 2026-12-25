@@ -91,6 +91,8 @@ class Search:
         return self.call("POST", f"indexes/{self.settings['name']}/docs/search", query)["value"]
 
     def measure(self, questions, places, ranker=True):
+        if not questions:
+            sys.exit("ERROR: there are no questions in the file.")
         found = 0
         for item in questions:
             documents = list(dict.fromkeys(hit["documentId"] for hit in self.ask(item["question"], item["area"], ranker)))[:places]
@@ -116,6 +118,8 @@ def main():
     for command in (ask, measure):
         command.add_argument("--no-ranker", action="store_true", help="words and vectors only")
     arguments = parser.parse_args()
+    if arguments.command == "measure" and not (arguments.places >= 1 and 0 < arguments.goal <= 1):
+        sys.exit("ERROR: --places is 1 or more, and --goal is between 0 and 1.")
     if not arguments.settings.exists():
         sys.exit(f"ERROR: {arguments.settings} does not exist. Copy settings.example.json and fill it in.")
     search = Search(json.loads(arguments.settings.read_text(encoding="utf-8")), token())

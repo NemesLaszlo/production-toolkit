@@ -65,17 +65,23 @@ public sealed class Catalogue(
     public async Task<IReadOnlyList<CatalogueEntry?>> ResolveAsync(
         IReadOnlyList<Suggestion> suggestions, IEnumerable<CatalogueEntry> shown, double threshold = 0.6, CancellationToken cancel = default)
     {
-        var known = shown.Select(entry => entry.Id).ToHashSet();
+        var known = shown.ToLookup(entry => Plain(entry.Id));
+        // Two entries with the same name: nobody can say which one was meant, so it is none.
         var result = suggestions
-            .Select(suggestion => suggestion.Id is { } id && known.Contains(id) ? _byId.GetValueOrDefault(id) : _byName[suggestion.Name?.Trim() ?? ""].FirstOrDefault())
+            .Select(suggestion => known[Plain(suggestion.Id)].FirstOrDefault() ?? (_byName[Name(suggestion)].ToList() is [var only] ? only : null))
             .ToArray();
-        var open = Enumerable.Range(0, result.Length).Where(i => result[i] is null && !string.IsNullOrWhiteSpace(suggestions[i].Name)).ToList();
+        var open = Enumerable.Range(0, result.Length).Where(i => result[i] is null && Name(suggestions[i]) is { Length: > 0 } name && !_byName.Contains(name)).ToList();
         if (open.Count == 0) return result;
         var nearest = await NearestAsync(open.Select(i => PromptText.Clean(suggestions[i].Name, 200)).ToList(), 1, cancel);
         foreach (var (i, hits) in open.Zip(nearest))
             if (hits is [var (entry, similarity)] && similarity >= threshold) result[i] = entry;
         return result;
     }
+
+    /// <summary>As the model has seen it, and as it gives it back.</summary>
+    private static string Plain(string? id) => PromptText.Clean(PromptText.Unescape(id), 200).Trim();
+
+    private static string Name(Suggestion suggestion) => suggestion.Name?.Trim() ?? "";
 
     /// <summary>One call for all texts. An empty list when there are no vectors.</summary>
     private async Task<IReadOnlyList<IReadOnlyList<(CatalogueEntry Entry, float Similarity)>>> NearestAsync(

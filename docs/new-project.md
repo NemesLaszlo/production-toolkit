@@ -3,7 +3,7 @@
 This page is the way through the whole repository, from an idea to an application in production. Each step says what to copy, and
 where to read more. Leave out what you do not need.
 
-![Eight steps: say what done is, rules for agents, a thin slice, AI parts, describe how it runs, pipeline, production, keep it healthy. Under each step is the folder to copy from](diagrams/new-project.png)
+![Eight steps: say what done is, rules for agents, a thin slice, AI parts, describe how it runs, pipeline, production, keep it healthy. Under most steps is the folder to copy from, or the guide](diagrams/new-project.png)
 
 Get the toolkit first, and keep it next to your project:
 
@@ -46,10 +46,10 @@ Only where code cannot decide. [AI in an application](ai/README.md) helps to cho
 
 | Feature | Copy |
 |---|---|
-| Every call to a model | `ModelCall.cs`, `PromptText.cs`, `AzureOpenAi.cs` |
-| Work that takes longer than some seconds | `ai/jobs/postgresql.sql` or `sqlserver.sql` |
-| Answers from documents | `ai/search/`, `PromptContext.cs`, `Citations.cs` |
-| Choosing from a long list | `Catalogue.cs`, `VectorIndex.cs` |
+| Every call to a model | `AiSetup.cs`, `ModelCall.cs`, `PromptText.cs`, and the `Ai` section of the [example](../ai/dotnet/Example/appsettings.json) |
+| Work that takes longer than some seconds | `JobTable.cs`, `JobWorker.cs`, and `ai/jobs/postgresql.sql` or `sqlserver.sql` |
+| Answers from documents | `ai/search/`, `FileCheck.cs`, `DocumentSearch.cs`, `PromptContext.cs`, `Citations.cs` |
+| Choosing from a long list | `EmbeddingBatches.cs`, `Catalogue.cs`, `VectorIndex.cs` |
 | Texts that a person and a model both write | `Section.cs` |
 
 Every one of them gets a switch in the settings. Collect twenty test questions before the first prompt.
@@ -65,12 +65,13 @@ Every one of them gets a switch in the settings. Collect twenty test questions b
 | A job at a certain time | [`examples/job`](../examples/job) | [Scheduled jobs](scheduled-jobs.md) |
 | Kubernetes | [`helm/service`](../helm/service) and [`helm/examples`](../helm/examples) | [Kubernetes](kubernetes.md) |
 
-Put `service.conf` or your values into the repository of the application. They belong to the version of the application.
+Put `service.conf` or your values into the repository of the application, because they belong to its version. Secrets stay out of it: they are in
+`ENV_FILE` on the server, or in a Secret of the cluster.
 
 ## 6. A pipeline
 
-Build once, give the result a version, and bring the same result to every environment. [`pipeline/`](../pipeline) has the scripts for the
-server. They accept nothing but a version, so a stolen key of the pipeline cannot run commands. [Operations](operations.md) shows how
+Build once, give the result a version, and bring the same result to every environment. [`pipeline/`](../pipeline) has the scripts. Those
+on the server accept nothing but a version, so a stolen key of the pipeline cannot run commands. [Operations](operations.md) shows how
 to connect them.
 
 ## 7. Production

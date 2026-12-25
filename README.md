@@ -137,7 +137,7 @@ what measures it, and a person signs. It is a start. Your company decides the re
 ## Quick start
 
 Download the [latest release](https://github.com/NemesLaszlo/production-toolkit/releases/latest), or clone the
-repository. Then try an example.
+repository. The folder of a release has the version in its name: rename it to `production-toolkit`. Then try an example.
 
 **Linux**, with Docker:
 
@@ -178,7 +178,7 @@ project as a Git submodule, or keep it once on the server.
 |---|---|
 | **[Start a new project](docs/new-project.md)** | From the idea to production, with what to copy in each step |
 | **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
-| **[AI in an application](docs/ai/README.md)** | [Calling a model](docs/ai/model-calls.md) · [RAG with Azure AI Search](docs/ai/rag.md) · [Matching](docs/ai/matching.md) · [Document workflows](docs/ai/documents.md) · [Safety](docs/ai/safety.md) · [Quality](docs/ai/quality.md) · [Coding agents](docs/ai/coding-agents.md) |
+| **[AI in an application](docs/ai/README.md)** | [Services and models](docs/ai/configuration.md) · [Calling a model](docs/ai/model-calls.md) · [RAG with Azure AI Search](docs/ai/rag.md) · [Matching](docs/ai/matching.md) · [Document workflows](docs/ai/documents.md) · [Safety](docs/ai/safety.md) · [Quality](docs/ai/quality.md) · [Coding agents](docs/ai/coding-agents.md) |
 | [Hardening](docs/hardening.md) | Every security setting, where it is, and why |
 | [Which way to run it](docs/choosing.md) | Program, container, Compose or Kubernetes. Also: when you do not need this toolkit |
 | [service.conf](docs/configuration.md) | Every key |
@@ -191,7 +191,6 @@ project as a Git submodule, or keep it once on the server.
 | [Security](docs/security.md) | Rights, secrets, a checklist for a new server |
 | [Troubleshooting](docs/troubleshooting.md) | From the message to the reason |
 | [Design](docs/design.md) | Decisions and lessons |
-| [Moving from the old repositories](docs/migration.md) | For users of the three repositories that this one replaces |
 
 ## Tested on
 

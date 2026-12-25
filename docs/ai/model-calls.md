@@ -8,9 +8,7 @@ that, so no feature has to think about it: [`ModelCall.cs`](../../ai/dotnet/AiPa
 ```csharp
 public sealed record Summary(string Title, string[] OpenQuestions);
 
-var azure = new AzureOpenAi(new Uri("https://my-openai.openai.azure.com"), new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned));
-IChatClient model = azure.Chat("my-deployment");
-
+// "writer" is a name in the settings: [FromKeyedServices("writer")] IChatClient model
 var summary = await ModelCall.AskAsync<Summary>(
     model,
     step: "summary-v3",
@@ -21,6 +19,8 @@ var summary = await ModelCall.AskAsync<Summary>(
     log: record => logger.LogInformation("{Record}", record),
     cancel: cancel);
 ```
+
+Address, model and sign-in are in the [settings](configuration.md).
 
 ## What it does, and why
 
@@ -38,7 +38,7 @@ var summary = await ModelCall.AskAsync<Summary>(
 | The person closed the page: stop. | The model costs money until you tell it. |
 | The log has step, model, attempts, time, tokens and problem, and no text. | You need the numbers every week. Texts of users do not belong in a log. |
 
-`ModelCallException.Problem` has four values. Give each one a sentence that helps: "The service is busy, try again in a minute"
+`ModelCallException.Problem` has four values (the fifth, `Cancelled`, is only in the log). Give each one a sentence that helps: "The service is busy, try again in a minute"
 is different from "This text was refused".
 
 **After a refusal**, the same question gives the same result. A job can try once more with less: only the main text, without the
@@ -51,7 +51,7 @@ higher, and look at the tokens in the log. A filter that removes secrets from lo
 ## Signing in without a key
 
 The server has an identity, and this identity gets the role **Cognitive Services OpenAI User** on Azure OpenAI. There is no key that
-could be copied, and nothing to replace every three months. On your own computer `AzureCliCredential` uses your `az login`. Switch
+could be copied, and nothing to replace every three months. On your own computer, `SignIn: AzureCli` uses your `az login`. Switch
 keys off on the service (`disableLocalAuth`), so nobody can go back to them.
 
 Outside of Azure the key is a secret like every other. [Security](../security.md) shows where it belongs.
@@ -66,6 +66,27 @@ restarts the server. So the application only writes down what has to be done, an
 The table in your own database is the queue: [PostgreSQL](../../ai/jobs/postgresql.sql) or
 [SQL Server](../../ai/jobs/sqlserver.sql). Each file has a few short statements, tested with eight workers at the same time. For
 some thousand jobs a day you need no other service.
+
+In .NET, [`JobTable.cs`](../../ai/dotnet/AiParts/JobTable.cs) calls these statements and [`JobWorker.cs`](../../ai/dotnet/AiParts/JobWorker.cs)
+does the steps below, for both databases. You write one class for each kind of job:
+
+```csharp
+builder.Services.AddSingleton<DbDataSource>(NpgsqlDataSource.Create(connection));
+builder.Services.AddJobs(builder.Configuration.GetSection("Jobs"), "postgresql");
+builder.Services.AddKeyedScoped<IJobHandler, SummaryJob>("summary");
+
+public sealed class SummaryJob([FromKeyedServices("writer")] IChatClient model) : IJobHandler
+{
+    public async Task<JobResult> RunAsync(Job job, Action<string> progress, CancellationToken cancel)
+    {
+        progress("writing"); // the person who waits sees it
+        var summary = await ModelCall.AskAsync<Summary>(model, ..., CallBudget.Job, cancel: cancel);
+        return new JobResult(Save: (transaction, last) => ...); // in one transaction with the word "done"
+    }
+}
+```
+
+The whole class is in the [example](../../ai/dotnet/Example/Summaries.cs). What the worker does:
 
 1. **Enqueue** when the person clicks. There is one open job for each document, so a second click finds the first one.
 2. **Claim** in a loop, in every copy of the application. Several workers can ask at once, and each gets another job.
@@ -83,14 +104,14 @@ What is easy to forget:
 - **Write the last status also while the application is shutting down.** What cancels the work must not cancel this write.
 - **A part can fail.** If a step that is not essential fails, save the result and say in it what is missing. Ten minutes of work are not
   thrown away because one of five parts is not there.
-- **A switch that takes no new jobs** and lets the running ones finish. With the number of running jobs in the
+- **A switch that takes no new jobs** and lets the running ones finish: `Jobs:Paused`. With the number of running jobs in the
   [health page](../operations.md), you see when it is a good moment for an update.
 - **Count limits in the table**, such as "two open jobs for each person". A counter in memory is wrong with the second server.
 
 ## Embeddings
 
 An embedding is a list of numbers for a text. Similar texts have similar numbers. One costs almost nothing, but ten thousand of
-them take time:
+them take time. [`EmbeddingBatches.cs`](../../ai/dotnet/AiParts/EmbeddingBatches.cs) does the following:
 
 - Send them in groups of about 100. When a group is refused, cut it in half and try both halves, until the one bad text is alone.
   When the service is full, wait and send the same group again. Two halves would be more calls for a service that has no room.
@@ -98,3 +119,10 @@ them take time:
 - Give a short name its context: "Java, programming language" is a better text than "Java".
 - Save the name of the model and a hash of the text next to each vector. Then only texts that changed are done again, and vectors of
   two models are never compared. Such a comparison gives numbers, and they mean nothing.
+
+```csharp
+var changed = entries.Where(entry => saved.GetValueOrDefault(entry.Id) != EmbeddingBatches.Hash("my-embeddings", 1536, entry.Text));
+await foreach (var (id, vector) in EmbeddingBatches.CreateAsync(embeddings, changed.Select(entry => KeyValuePair.Create(entry.Id, entry.Text)),
+    onRefused: (id, error) => logger.LogWarning(error, "No vector for {Id}", id), cancel: cancel))
+    await SaveAsync(id, vector); // at once, so a stop costs nothing that is paid for
+```

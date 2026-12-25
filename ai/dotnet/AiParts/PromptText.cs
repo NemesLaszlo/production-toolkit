@@ -38,7 +38,9 @@ public static class PromptText
 
     private static bool IsHidden(Rune rune) => rune.Value is not ('\t' or '\n' or '\r') &&
         (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.PrivateUse
-         || rune.Value is (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF));
+         // The other characters that Unicode calls "default ignorable": fillers, selectors, the grapheme joiner
+         || rune.Value is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or 0x2065 or 0x3164
+             or (>= 0xFE00 and <= 0xFE0F) or 0xFFA0 or (>= 0xFFF0 and <= 0xFFF8) or (>= 0xE0000 and <= 0xE0FFF));
 
     private static string Tag(string tag) => tag.Length > 0 && tag.All(c => char.IsAsciiLetterLower(c) || c == '_')
         ? tag

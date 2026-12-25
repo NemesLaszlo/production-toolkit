@@ -37,10 +37,19 @@ public class TextTests
     [InlineData("D1", "the migration took two weeks", false)]
     [InlineData("D2", "migration took three weeks", false)] // right words, wrong document
     [InlineData("D1", "the", false)] // proves nothing
+    [InlineData("D2", "ne day costs 900", false)] // "able to deliver" is no quote from "unable to deliver"
+    [InlineData("D2", "One day costs 900 eur", false)]
     public void A_quote_is_looked_up(string marker, string quote, bool verified)
     {
         var citation = Assert.Single(Citations.Check(Documents, [new Citation(marker, quote, "similar project")]));
         Assert.Equal(verified, citation.Verified);
+    }
+
+    [Fact]
+    public void Languages_without_spaces_have_quotes_too()
+    {
+        var text = "\u79FB\u884C\u306B\u306F\u4E09\u9031\u9593\u304B\u304B\u308A\u3001\u505C\u6B62\u306F\u3042\u308A\u307E\u305B\u3093\u3067\u3057\u305F";
+        Assert.True(Assert.Single(Citations.Check([new("D1", "a", "", [text])], [new Citation("D1", text[2..18], "")])).Verified);
     }
 
     [Fact]
@@ -49,6 +58,7 @@ public class TextTests
         Assert.Empty(Citations.Check(Documents, [new Citation("D9", "migration took three weeks", ""), new Citation("7f3a", "x", "")]));
         Assert.Equal("Three weeks [D1], cheaply.", Citations.RemoveUnknownMarkers("Three weeks [D1], cheaply [D9].", Documents));
         Assert.Equal("Three weeks.", Citations.RemoveUnknownMarkers("Three weeks [D[D9]9].", Documents));
+        Assert.Equal("Three weeks.", Citations.RemoveUnknownMarkers("Three weeks [D\u200B9].", Documents));
     }
 
     [Fact]

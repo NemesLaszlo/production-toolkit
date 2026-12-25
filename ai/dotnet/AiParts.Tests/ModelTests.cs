@@ -1,10 +1,4 @@
-using System.ClientModel;
-using System.ClientModel.Primitives;
-using System.Net;
-using System.Text;
-using System.Text.Json;
 using Microsoft.Extensions.AI;
-using OpenAI;
 
 namespace AiParts.Tests;
 
@@ -18,7 +12,7 @@ public class ModelTests
     [Fact]
     public async Task An_answer_has_the_type_that_was_asked_for_and_is_logged()
     {
-        using var service = new FakeService(Reply(Good));
+        using var service = new FakeService(FakeService.Reply(Good));
         CallRecord? record = null;
         var answer = await Ask(service, log: r => record = r);
         Assert.Equal(new Answer("Hello", 7), answer);
@@ -29,11 +23,30 @@ public class ModelTests
     [Fact]
     public async Task It_waits_as_long_as_the_service_says_and_asks_again()
     {
-        using var service = new FakeService((429, "{}", "1"), (503, "{}", "0"), Reply(Good));
+        using var service = new FakeService((429, "{}", "1"), (503, "{}", "0"), FakeService.Reply(Good));
         CallRecord? record = null;
         await Ask(service, log: r => record = r);
         Assert.Equal((3, 3), (service.Requests, record!.Attempts));
         Assert.InRange(record.Time.TotalSeconds, 0.9, 10);
+    }
+
+    [Fact]
+    public async Task The_service_can_also_say_a_date()
+    {
+        using var service = new FakeService((429, "{}", DateTimeOffset.UtcNow.AddHours(1).ToString("R")));
+        await Fails(CallProblem.Unavailable, service);
+        Assert.Equal(1, service.Requests); // an hour is longer than the budget, so it does not even try
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Ask(service, budget: new CallBudget(0, TimeSpan.FromSeconds(1))));
+    }
+
+    [Fact]
+    public async Task A_name_that_two_entries_have_is_no_answer()
+    {
+        CatalogueEntry[] twins = [new("a&b", "Lamp"), new("2", "Lamp")];
+        var catalogue = new Catalogue(twins, new VectorIndex<string>(twins.Select(entry =>
+            KeyValuePair.Create(entry.Id, (ReadOnlyMemory<float>)FakeEmbeddings.Vector(entry.Name)))), new FakeEmbeddings());
+        var resolved = await catalogue.ResolveAsync([new(null, "lamp"), new("a&amp;b", "lamp")], twins, cancel: TestContext.Current.CancellationToken);
+        Assert.Equal([null, "a&b"], resolved.Select(entry => entry?.Id));
     }
 
     [Fact]
@@ -68,11 +81,11 @@ public class ModelTests
     {
         using var question = new FakeService((400, """{"error":{"code":"content_filter","message":"The prompt was filtered"}}""", null));
         await Fails(CallProblem.Refused, question);
-        using var answer = new FakeService(Reply("", "content_filter"));
+        using var answer = new FakeService(FakeService.Reply("", "content_filter"));
         await Fails(CallProblem.Refused, answer);
         using var policy = new FakeService((400, """{"error":{"code":"invalid_prompt","message":"Your prompt was flagged"}}""", null));
         await Fails(CallProblem.Refused, policy);
-        using var words = new FakeService(Reply(null, refusal: "I cannot help with that."));
+        using var words = new FakeService(FakeService.Reply(null, refusal: "I cannot help with that."));
         await Fails(CallProblem.Refused, words);
         Assert.Equal((1, 1, 1, 1), (question.Requests, answer.Requests, policy.Requests, words.Requests));
     }
@@ -80,11 +93,11 @@ public class ModelTests
     [Fact]
     public async Task A_bad_answer_never_reaches_the_application()
     {
-        using var half = new FakeService(Reply("""{"title":"He""", "length"));
+        using var half = new FakeService(FakeService.Reply("""{"title":"He""", "length"));
         await Fails(CallProblem.BadAnswer, half);
-        using var prose = new FakeService(Reply("Sure! Here is your title."));
+        using var prose = new FakeService(FakeService.Reply("Sure! Here is your title."));
         await Fails(CallProblem.BadAnswer, prose);
-        using var rule = new FakeService(Reply(Good));
+        using var rule = new FakeService(FakeService.Reply(Good));
         await Fails(CallProblem.BadAnswer, rule, check: answer => answer.Points > 5 ? "Too many points." : null);
     }
 
@@ -103,7 +116,7 @@ public class ModelTests
     [Fact]
     public async Task An_attempt_that_hangs_leaves_time_for_the_next_one()
     {
-        using var service = new FakeService((0, "", null), Reply(Good));
+        using var service = new FakeService((0, "", null), FakeService.Reply(Good));
         await Ask(service, budget: new CallBudget(2, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1)));
         Assert.Equal(2, service.Requests);
     }
@@ -183,13 +196,6 @@ public class ModelTests
         Assert.Equal((expected, expected), (error.Problem, record!.Problem));
     }
 
-    private static (int, string, string?) Reply(string? text, string finish = "stop", string? refusal = null) => (200, JsonSerializer.Serialize(new
-    {
-        id = "1", @object = "chat.completion", created = 1, model = "test-model",
-        choices = new[] { new { index = 0, finish_reason = finish, message = new { role = "assistant", content = text, refusal } } },
-        usage = new { prompt_tokens = 11, completion_tokens = 5, total_tokens = 16 },
-    }), null);
-
     /// <summary>Counts words, so similar texts get similar vectors.</summary>
     private sealed class FakeEmbeddings : IEmbeddingGenerator<string, Embedding<float>>
     {
@@ -203,56 +209,5 @@ public class ModelTests
 
         public object? GetService(Type type, object? key) => null;
         public void Dispose() { }
-    }
-
-    /// <summary>A real HTTP server on this computer that answers like the service, and the real client that talks to it.</summary>
-    private sealed class FakeService : IDisposable
-    {
-        private readonly HttpListener _listener = new();
-
-        public FakeService(params (int Status, string Body, string? RetryAfter)[] replies)
-        {
-            var port = FreePort();
-            _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-            _listener.Start();
-            _ = Serve(replies);
-            Client = new OpenAIClient(new ApiKeyCredential("test"), new OpenAIClientOptions
-            {
-                Endpoint = new Uri($"http://127.0.0.1:{port}/openai/v1/"), RetryPolicy = new ClientRetryPolicy(0),
-            }).GetChatClient("test-model").AsIChatClient();
-        }
-
-        public IChatClient Client { get; }
-        public int Requests { get; private set; }
-        public string LastRequest { get; private set; } = "";
-
-        private async Task Serve((int Status, string Body, string? RetryAfter)[] replies)
-        {
-            while (_listener.IsListening)
-            {
-                HttpListenerContext context;
-                try { context = await _listener.GetContextAsync(); } catch (Exception) { return; }
-                using (var reader = new StreamReader(context.Request.InputStream)) LastRequest = await reader.ReadToEndAsync();
-                var (status, body, retryAfter) = replies[Math.Min(Requests++, replies.Length - 1)];
-                if (status == 0) continue; // never answers
-                context.Response.StatusCode = status;
-                context.Response.ContentType = "application/json";
-                if (retryAfter is not null) context.Response.Headers["Retry-After"] = retryAfter;
-                context.Response.Close(Encoding.UTF8.GetBytes(body), true);
-            }
-        }
-
-        private static int FreePort()
-        {
-            using var socket = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-            socket.Start();
-            return ((IPEndPoint)socket.LocalEndpoint).Port;
-        }
-
-        public void Dispose()
-        {
-            _listener.Close();
-            Client.Dispose();
-        }
     }
 }

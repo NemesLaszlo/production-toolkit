@@ -10,7 +10,7 @@ it, so the design has to live with it.
 
 [`PromptText.Fence`](../../ai/dotnet/AiParts/PromptText.cs) does three things, always in this order:
 
-1. **Clean:** characters that no person sees are removed. A whole sentence can be written with them.
+1. **Clean:** known invisible characters are removed, because a whole sentence can be written with them. It makes an attack harder, and does not stop it.
 2. **Cut** to a length that you choose. A long text pushes your instructions out of the attention of the model, and costs money.
 3. **Escape and fence:** the text goes between tags such as `<mail>`, and cannot close them.
 
@@ -38,7 +38,7 @@ text, or allow only links and pictures of your own.
 - **Form:** a type with a schema, limits for length and number.
 - **Ids:** only those that the model got. See [matching](matching.md).
 - **Quotes:** looked up. See [RAG](rag.md#a-question).
-- **Links:** only those that were in the text that the model got.
+- **Links:** only to your own application, or to a list of addresses. A link that was in the text can be a trap too.
 - **Never run it:** not as HTML, SQL, a command, a path or an address.
 - **Say that it is from a model.** For many applications in the EU this is also the law.
 
@@ -55,7 +55,7 @@ text, or allow only links and pictures of your own.
 - [ ] The provider does not train with your data, and you know how long it keeps it.
 - [ ] Prompts and answers are not in the log. If you keep some to improve the feature: with consent, few people, and a date when they are deleted.
 - [ ] Deleting a document or a person also deletes pieces, vectors, saved answers and jobs.
-- [ ] Limits for each person and for everybody together, so that one script cannot use up the budget of a month.
+- [ ] Limits for each person and for everybody together, so that one script cannot use up the budget of a month. The [example](configuration.md#a-switch-and-a-limit) has a simple one.
 
 ## Tests for it
 

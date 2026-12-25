@@ -23,9 +23,10 @@ Most features are the last box: one call, one narrow question. Start there. The 
 
 | You want to | Guide | Parts to copy |
 |---|---|---|
-| Ask a model, right away or in the background | [Calling a model](model-calls.md) | `ModelCall.cs`, `AzureOpenAi.cs`, [`ai/jobs`](../../ai/jobs) |
-| Answer from your own documents, with sources | [RAG with Azure AI Search](rag.md) | [`ai/search`](../../ai/search), `PromptContext.cs`, `Citations.cs` |
-| Find skills in a CV, products in a mail, people for a project | [Matching](matching.md) | `Catalogue.cs`, `VectorIndex.cs`, `ScoreCheck.cs` |
+| Choose services, models and keys in the settings | [Services and models](configuration.md) | `AiSetup.cs` |
+| Ask a model, right away or in the background | [Calling a model](model-calls.md) | `ModelCall.cs`, `JobTable.cs`, `JobWorker.cs`, [`ai/jobs`](../../ai/jobs) |
+| Answer from your own documents, with sources | [RAG with Azure AI Search](rag.md) | [`ai/search`](../../ai/search), `FileCheck.cs`, `DocumentSearch.cs`, `PromptContext.cs`, `Citations.cs` |
+| Find skills in a CV, products in a mail, people for a project | [Matching](matching.md) | `EmbeddingBatches.cs`, `Catalogue.cs`, `VectorIndex.cs`, `ScoreCheck.cs` |
 | Work on a request over days, with drafts and approvals | [Document workflows](documents.md) | `Section.cs` |
 | Let a model read text from outside | [Safety](safety.md) | `PromptText.cs` |
 | Know if it is good, and if it stays good | [Quality](quality.md) | `search.py measure`, the tests |
@@ -34,16 +35,23 @@ Most features are the last box: one call, one narrow question. Start there. The 
 The C# files are in [`ai/dotnet/AiParts`](../../ai/dotnet/AiParts). They are short. Copy what you need into your project, change the
 namespace, and make it yours. It is no package on purpose: your next feature will want to change it.
 
+[`ai/dotnet/Example`](../../ai/dotnet/Example) is a small web application that uses them together: settings, one call while somebody waits,
+the same as a job, a switch and a limit for each person. Start with a copy of it, or look up how the parts are connected.
+
 | File | Needs |
 |---|---|
-| `PromptText.cs`, `Section.cs`, `ScoreCheck.cs`, `VectorIndex.cs` | nothing |
+| `PromptText.cs`, `Section.cs`, `ScoreCheck.cs`, `VectorIndex.cs`, `FileCheck.cs` | nothing |
 | `PromptContext.cs`, `Citations.cs` | `PromptText.cs` |
 | `Catalogue.cs` | `PromptText.cs`, `VectorIndex.cs` and the package `Microsoft.Extensions.AI` |
 | `ModelCall.cs` | the package `Microsoft.Extensions.AI.OpenAI`, because it knows the errors of this client |
-| `AzureOpenAi.cs` | the packages `Microsoft.Extensions.AI.OpenAI` and `Azure.Identity` |
+| `AiSetup.cs` | the packages `Microsoft.Extensions.AI.OpenAI` and `Azure.Identity` |
+| `EmbeddingBatches.cs` | `PromptText.cs` and the package `Microsoft.Extensions.AI.OpenAI` |
+| `JobTable.cs` | a file of [`ai/jobs`](../../ai/jobs), and the ADO.NET package of your database: `Npgsql` or `Microsoft.Data.SqlClient` |
+| `JobWorker.cs` | `JobTable.cs`, `ModelCall.cs` |
+| `DocumentSearch.cs` | `PromptContext.cs`, `AiSetup.cs` |
 
 The ideas do not depend on C# or Azure. `Microsoft.Extensions.AI` has one interface for the models of all providers, so only
-`AzureOpenAi.cs` knows Azure. A provider with another client library also needs its errors in `Classify` in `ModelCall.cs`.
+`AiSetup.cs` and `DocumentSearch.cs` know Azure. A provider with another client library also needs its errors in `Classify` in `ModelCall.cs`.
 
 ## Before you start
 

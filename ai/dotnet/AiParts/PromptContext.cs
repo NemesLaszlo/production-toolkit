@@ -37,7 +37,7 @@ public static class PromptContext
             foreach (var (found, picked) in documents.Where(document => document.Found.Count > round))
             {
                 var length = PromptText.Escape(found[round].Text).Length;
-                if (chunks == limits.Chunks || characters + length > limits.Characters) continue;
+                if (chunks >= limits.Chunks || characters + length > limits.Characters) continue;
                 picked.Add(found[round].Text);
                 chunks++;
                 characters += length;
@@ -55,11 +55,13 @@ public static class PromptContext
         var prompt = new StringBuilder("<documents>\n");
         foreach (var document in documents)
         {
-            var title = PromptText.Escape(PromptText.Clean(document.Title, 200)).Replace("\"", "&quot;").ReplaceLineEndings(" ");
-            prompt.Append("<document id=\"").Append(document.Marker).Append("\" title=\"").Append(title).Append("\">\n");
+            prompt.Append("<document id=\"").Append(Attribute(document.Marker, 20)).Append("\" title=\"").Append(Attribute(document.Title, 200)).Append("\">\n");
             prompt.AppendJoin("\n...\n", document.Texts.Select(PromptText.Escape));
             prompt.Append("\n</document>\n");
         }
         return prompt.Append("</documents>").ToString();
     }
+
+    private static string Attribute(string text, int maxLength) =>
+        PromptText.Escape(PromptText.Clean(text, maxLength)).Replace("\"", "&quot;").ReplaceLineEndings(" ");
 }
