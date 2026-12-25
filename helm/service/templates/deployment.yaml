@@ -1,0 +1,30 @@
+{{- include "service.validate" . }}
+{{- if not .Values.schedule }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "service.fullname" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  {{- if include "service.singleWriter" . }}
+  # The new pod may not get the volume while the old one holds it, so a rolling update could wait forever.
+  strategy:
+    type: Recreate
+  {{- else }}
+  # The old pod goes only when the new one is ready.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "service.podTemplate" . | nindent 4 }}
+{{- end }}

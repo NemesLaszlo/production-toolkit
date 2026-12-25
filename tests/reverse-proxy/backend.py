@@ -1,0 +1,52 @@
+"""The application behind the proxy: answers with what it received, and accepts WebSockets."""
+import base64
+import hashlib
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            self.accept_websocket()
+        else:
+            self.answer()
+
+    def do_POST(self):
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            received = 0
+            while size := int(self.rfile.readline(), 16):
+                received += len(self.rfile.read(size))
+                self.rfile.readline()
+            self.rfile.readline()
+        else:
+            received = len(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        self.answer(received)
+
+    def answer(self, received=0):
+        body = json.dumps({"path": self.path, "received": received, "headers": dict(self.headers)}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def accept_websocket(self):
+        # The fixed text is part of the protocol, RFC 6455.
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+        self.end_headers()
+        # Not real frames: the test only wants to see bytes pass in both directions.
+        self.wfile.write(b"echo:" + self.rfile.read(4))
+        self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+
+ThreadingHTTPServer(("", 8080), Handler).serve_forever()

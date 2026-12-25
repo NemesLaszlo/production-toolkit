@@ -1,0 +1,54 @@
+{{- if and .Values.service.enabled (not .Values.schedule) }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "service.fullname" . }}-test
+  labels:
+    app.kubernetes.io/name: {{ include "service.fullname" . }}-test
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test
+      image: {{ .Values.test.image | quote }}
+      command: [sh, -c]
+      args:
+        - |
+          for attempt in 1 2 3 4 5; do
+            {{- if .Values.probes.readinessPath }}
+            wget -q -T 5 -O /dev/null "http://$HOST:$PORT$REQUEST_PATH" && exit 0
+            {{- else }}
+            nc -z -w 5 "$HOST" "$PORT" && exit 0
+            {{- end }}
+            sleep 2
+          done
+          echo "$HOST:$PORT did not answer" >&2
+          exit 1
+      env:
+        - name: HOST
+          value: {{ include "service.fullname" . | quote }}
+        - name: PORT
+          value: {{ .Values.service.port | quote }}
+        - name: REQUEST_PATH
+          value: {{ .Values.probes.readinessPath | quote }}
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+{{- end }}

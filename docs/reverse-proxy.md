@@ -1,0 +1,152 @@
+# Reverse proxy
+
+An application should not face the internet itself. nginx or Apache in front of it takes care of HTTPS, the ports 80 and
+443, upload limits and slow clients, and the application needs no special rights.
+
+| | File | Oldest version |
+|---|---|---|
+| nginx | [`reverse-proxy/nginx/app.conf`](../reverse-proxy/nginx/app.conf) | 1.18 (Ubuntu 22.04) |
+| Apache | [`reverse-proxy/apache/app.conf`](../reverse-proxy/apache/app.conf) | 2.4.47 (Ubuntu 22.04, RHEL 9) |
+
+Both do the same: HTTP goes to HTTPS, TLS 1.2 and 1.3, WebSockets, 50 MB per upload, 5 minutes of silence before a
+connection is closed. Take nginx unless Apache already runs on the server.
+
+## First: close the direct way
+
+The proxy only protects what cannot be reached around it. Let the application listen on `127.0.0.1`, not on all
+addresses. For a container that means publishing the port as `127.0.0.1:8080:80`. With `8080:80` it is open to the
+network, **even when ufw blocks the port**: Docker adds its own firewall rules, which come first.
+
+## Set up nginx
+
+```bash
+sudo apt-get install nginx        # Debian, Ubuntu
+sudo dnf install nginx            # RHEL, Rocky, AlmaLinux
+
+sed -e 's|__SERVER_NAME__|app.example.com|g' \
+    -e 's|__UPSTREAM__|127.0.0.1:8080|g' \
+    -e 's|__CERTIFICATE__|/etc/ssl/app/fullchain.pem|g' \
+    -e 's|__CERTIFICATE_KEY__|/etc/ssl/app/privkey.pem|g' \
+    reverse-proxy/nginx/app.conf | sudo tee /etc/nginx/conf.d/app.conf > /dev/null
+
+sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload nginx
+```
+
+## Set up Apache
+
+```bash
+# Debian, Ubuntu
+sudo apt-get install apache2
+sudo a2enmod ssl headers proxy proxy_http rewrite
+target=/etc/apache2/sites-available/app.conf
+
+# RHEL, Rocky, AlmaLinux: the modules are on when the packages are installed
+sudo dnf install httpd mod_ssl
+target=/etc/httpd/conf.d/app.conf
+
+sed -e 's|__SERVER_NAME__|app.example.com|g' \
+    -e 's|__UPSTREAM__|127.0.0.1:8080|g' \
+    -e 's|__CERTIFICATE__|/etc/ssl/app/fullchain.pem|g' \
+    -e 's|__CERTIFICATE_KEY__|/etc/ssl/app/privkey.pem|g' \
+    reverse-proxy/apache/app.conf | sudo tee "$target" > /dev/null
+
+# Debian, Ubuntu
+sudo a2ensite app && sudo apache2ctl configtest && sudo systemctl restart apache2
+
+# RHEL, Rocky, AlmaLinux
+sudo httpd -t && sudo systemctl enable httpd && sudo systemctl restart httpd
+```
+
+## RHEL family: SELinux and the firewall
+
+SELinux does not let a web server open connections, and the only sign is the error 502 or 503. This allows it, for nginx
+too:
+
+```bash
+sudo setsebool -P httpd_can_network_connect 1
+sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo firewall-cmd --reload
+```
+
+## Certificates
+
+The certificate file holds your certificate first and the intermediates after it. Without the intermediates, browsers
+often work and programs fail. The key belongs to root with mode 600: the server reads it before it gives up its rights.
+
+[Let's Encrypt](https://certbot.eff.org) certificates are renewed by a timer, but the server only uses the new one after
+a reload:
+
+```bash
+sudo certbot certonly --nginx -d app.example.com --deploy-hook "systemctl reload nginx"
+```
+
+Run it while nginx still has its default configuration, because `app.conf` does not load without the files. It needs the
+packages `certbot` and `python3-certbot-nginx`; for Apache, use `--apache` and `python3-certbot-apache`. The files are
+then `/etc/letsencrypt/live/app.example.com/fullchain.pem` and `privkey.pem`.
+
+## What the application must know
+
+Behind a proxy, every request seems to come over HTTP from `127.0.0.1`. The real values are in headers:
+
+| Header | Value |
+|---|---|
+| `Host`, `X-Forwarded-Host` | The name in the browser |
+| `X-Forwarded-Proto` | `https` |
+| `X-Forwarded-For`, `X-Real-IP` | The address of the client |
+
+Most frameworks ignore them until they are told to trust the proxy: `UseForwardedHeaders` in ASP.NET Core,
+`app.set('trust proxy', 'loopback')` in Express, `ProxyFix` in Flask, `SECURE_PROXY_SSL_HEADER` in Django. Without that,
+expect redirect loops, links with `http://` and one address for all users in the log.
+
+**These files replace `X-Forwarded-For`.** Most examples on the internet append to it (`$proxy_add_x_forwarded_for`).
+The header then starts with whatever the client sent, and an application that reads the first entry believes it: anybody
+gets around an address filter or a login limit.
+
+### Another proxy in front
+
+Behind a load balancer or a CDN, the address of the client is that of the balancer. Name the balancer, and only that,
+so that its header counts. For nginx, at the top of `app.conf`:
+
+```nginx
+set_real_ip_from  10.0.0.5;
+real_ip_header    X-Forwarded-For;
+real_ip_recursive on;
+```
+
+For Apache, inside the virtual host for port 443, with the module `remoteip` (`sudo a2enmod remoteip`):
+
+```apache
+RemoteIPHeader        X-Forwarded-For
+RemoteIPInternalProxy 10.0.0.5
+```
+
+## Limits to adapt
+
+| Limit | nginx | Apache |
+|---|---|---|
+| Upload size | `client_max_body_size` | the number of bytes in the first `RewriteCond` |
+| Silence before a connection is closed | `proxy_read_timeout`, `proxy_send_timeout` | `timeout=` in `ProxyPass` |
+
+Keep the upload limit a little above that of the application, so that users see its message and not the plain 413 of the
+server. A WebSocket on which nobody talks is closed after 5 minutes too: let the application send a ping every minute
+or so.
+
+**Apache ignores `LimitRequestBody` for a proxied application**, although many guides use it. The tests of this
+repository sent 60 MB through a limit of 50 MB. The rules in `app.conf` work, and refuse uploads that do not state their
+size.
+
+## Problems
+
+| What you see | What to do |
+|---|---|
+| 502 or 503 | Does `curl http://127.0.0.1:8080` work on the server? If yes, on the RHEL family it is SELinux, see above. |
+| 504 after 5 minutes | The request took longer without sending anything. Raise the timeout, or better, let the work run in the background. |
+| 413 | The upload limit, see above. |
+| 411 (Apache) | The client did not state the size of its upload. The comment in `app.conf` says which lines to remove. |
+| WebSockets fall back to polling | Another proxy in front does not pass on the upgrade. |
+| The welcome page appears | The name in the browser is not `server_name`, or on Ubuntu the default site is still on: remove `/etc/nginx/sites-enabled/default`, or run `sudo a2dissite 000-default`. |
+| Server-sent events arrive in blocks (nginx) | Let the application send the header `X-Accel-Buffering: no`. |
+
+## Tests
+
+`tests/reverse-proxy.sh` starts both servers in Docker, in the oldest supported version and a current one, and checks
+the redirect, TLS, the headers (forged ones too), a WebSocket and the upload limit from the outside.

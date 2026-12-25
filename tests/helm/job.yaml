@@ -1,0 +1,5 @@
+image: { repository: ghcr.io/example/backup, tag: "1.2.3" }
+schedule: "0 3 * * *"
+job: { timeZone: Europe/Budapest, backoffLimit: 2 }
+persistence: { enabled: true, existingClaim: backups }
+networkPolicy: { enabled: true }

@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 4 * * 1" # new versions of Docker, Windows and the images can break things too
+  workflow_dispatch:
+  workflow_call: # release.yml runs these checks before it publishes
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh .claude/scripts/*.sh .claude/skills/*/scripts/*.sh
+      - name: actionlint
+        if: success() || failure()
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+      - name: PSScriptAnalyzer
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Force
+          Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1 -EnableExit
+      - name: Links
+        if: success() || failure()
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --no-progress --include-fragments --max-retries 3 --accept 200..=299,403,429 --exclude '/service-deployment-toolkit/(security|releases|compare)' --exclude '^http://(127\.0\.0\.1|localhost)' './*.md' './docs/*.md'
+
+  linux:
+    name: Linux (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Ubuntu, image: "ubuntu:24.04" }
+          - { name: Debian, image: "debian:13" }
+          - { name: Rocky, image: "rockylinux/rockylinux:9" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tests/linux/run-in-docker.sh "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+
+  windows:
+    name: Windows (${{ matrix.part }})
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [Unit, Task, Job, Native, Docker]
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          Install-PackageProvider NuGet -Force | Out-Null
+          Install-Module Pester -RequiredVersion 6.3.0 -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 6.3.0
+          $config = New-PesterConfiguration
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          if ($env:PART -eq 'Unit') { $config.Run.Path = 'tests/windows/Config.Tests.ps1', 'tests/windows/Run.Tests.ps1' }
+          else { $config.Run.Path = 'tests/windows/Services.Tests.ps1'; $config.Filter.Tag = $env:PART }
+          Invoke-Pester -Configuration $config
+      - name: PowerShell 7
+        if: matrix.part == 'Unit'
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 6.3.0 -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 6.3.0
+          Invoke-Pester -Path tests/windows/Config.Tests.ps1, tests/windows/Run.Tests.ps1 -Output Detailed -CI
+      # The installation itself, started from PowerShell 7, with the example from the README
+      - name: Example in PowerShell 7
+        if: matrix.part == 'Unit'
+        shell: pwsh
+        run: |
+          $toolkit = 'C:\Program Files\toolkit'
+          Copy-Item -Recurse . $toolkit
+          & "$toolkit\windows\install.ps1" -Config "$toolkit\examples\program\service.conf"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          curl.exe --fail http://127.0.0.1:18080/
+          & "$toolkit\windows\service.ps1" status example-program
+          & "$toolkit\windows\uninstall.ps1" -Name example-program
+          exit $LASTEXITCODE
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - run: bash tests/helm.sh
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: test
+      - run: bash tests/helm-install.sh
+
+  proxy:
+    name: Reverse proxy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tests/reverse-proxy.sh
+
+  dependencies:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate

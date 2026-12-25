@@ -1,0 +1,42 @@
+# Which way to run it
+
+![Which way to run it](diagrams/choosing.png)
+
+## The short answer
+
+| You have | Take |
+|---|---|
+| One program on a server | `TYPE=program` |
+| One container | `TYPE=docker` |
+| Containers that belong together | `TYPE=compose` |
+| Something that runs at night | any program or container, with `SCHEDULE` |
+| Several servers, updates without a gap | the [Helm chart](kubernetes.md) on Kubernetes |
+
+Stay with the simplest one that works. Kubernetes on a single server adds a system that needs care of its own, and
+nothing gets more reliable: when the server is down, everything is down.
+
+## When you do not need this toolkit
+
+- **Containers only, Linux, and you are happy with Docker.** `docker run --restart unless-stopped`, or `restart:
+  unless-stopped` in Compose, brings them back after a crash and a reboot. The toolkit adds checks before an update, the
+  way back to the old version, one log and one way to work for programs, containers and jobs.
+- **Podman.** [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) builds systemd units from
+  a similar file and is part of Podman.
+- **ASP.NET Core on Windows with IIS already there.** IIS starts, restarts and updates it.
+- **Many servers.** Ansible, or whatever manages them already, should write the units.
+- **A Windows program that must appear in the Services console**, but was not written as a service.
+  [WinSW](https://github.com/winsw/winsw) wraps it. The toolkit uses a scheduled task instead, so that no additional
+  program has to be downloaded, trusted and updated.
+
+## Program or container?
+
+| | Program | Container |
+|---|---|---|
+| What has to be on the server | The runtime, such as Python or Java, in the right version | Docker |
+| Rights | An account with few rights, in a sandbox | Whoever controls Docker controls the server |
+| Going back | Keep the old folder | Name the old image tag |
+| Hardware, USB, GPU | Direct | Needs options |
+| On Windows Server | Works everywhere | Windows containers, whose images must match the version of Windows. Docker Desktop is [not supported on Windows Server](https://docs.docker.com/desktop/setup/install/windows-install/) |
+
+A single self-contained binary gains little from a container. An application with a runtime, native libraries and helper
+programs gains a lot.

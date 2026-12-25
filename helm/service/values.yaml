@@ -1,0 +1,246 @@
+# Values of the "service" chart. Only image.repository and image.tag are required.
+# Unknown keys are refused (values.schema.json), so a typing error stops the installation and not your application.
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What runs
+# ---------------------------------------------------------------------------------------------------------------------
+image:
+  repository: ""
+  # A fixed version. With a moving tag such as "latest", a restarted pod can run another version than its neighbour, and
+  # a rollback changes nothing.
+  tag: ""
+  # Optional, "sha256:...". Pins the exact image, whatever happens to the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Names of existing Secrets of the type kubernetes.io/dockerconfigjson, for a private registry.
+imagePullSecrets: []
+#  - my-registry
+
+# Empty keeps the ENTRYPOINT and CMD of the image.
+command: []
+args: []
+
+# Copies that run at the same time. Two or more survive the loss of a node.
+# Ignored with autoscaling.enabled.
+replicas: 1
+
+# A cron expression turns the application into a scheduled job: a CronJob instead of a Deployment, without a Service.
+# Example: "0 3 * * *" runs every night at 03:00.
+schedule: ""
+
+# Only used with a schedule.
+job:
+  # The time zone of the schedule. Without one, Kubernetes uses the zone of its control plane.
+  timeZone: Etc/UTC
+  # Forbid: a run that is due while the last one still works is skipped. Also: Allow, Replace.
+  concurrencyPolicy: Forbid
+  # A run that could not start in time (cluster down, or the last one still running) may start this much later.
+  startingDeadlineSeconds: 300
+  # A run is stopped after this time, so that one that hangs does not block all later ones.
+  activeDeadlineSeconds: 3600
+  # How often a failed run is tried again. Raise it only when the job can safely run twice.
+  backoffLimit: 0
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  suspend: false
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------------------------------------------------
+# Environment variables, as Kubernetes writes them. Values are texts: put numbers and true/false in quotes.
+env: []
+#  - name: LOG_LEVEL
+#    value: "info"
+#  - name: DATABASE_PASSWORD
+#    valueFrom:
+#      secretKeyRef: { name: my-app, key: database-password }
+
+# Existing Secrets and ConfigMaps whose keys all become environment variables.
+# The chart never creates a Secret: values end up in the release history, in shell histories and in Git. Create it with
+# kubectl, External Secrets, Sealed Secrets or your cloud's CSI driver, and name it here.
+envFromSecrets: []
+envFromConfigMaps: []
+
+# Files that are not secret, by their full path in the container. A change restarts the pods.
+configFiles: {}
+#  /app/appsettings.json: |
+#    { "Logging": { "LogLevel": { "Default": "Information" } } }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Network
+# ---------------------------------------------------------------------------------------------------------------------
+# The port the application listens on.
+containerPort: 8080
+
+service:
+  # Switch off for an application that listens on no port, such as a queue worker. The probes go with it.
+  enabled: true
+  type: ClusterIP
+  port: 80
+  # For example, for an internal load balancer of your cloud.
+  annotations: {}
+
+# Gateway API, the successor of Ingress. Needs a Gateway in the cluster.
+httpRoute:
+  enabled: false
+  annotations: {}
+  # The Gateway that this route belongs to.
+  parentRefs: []
+  #  - name: public
+  #    namespace: gateways
+  #    sectionName: https
+  hostnames: []
+  #  - app.example.com
+  path: /
+  # The longest time one request may take, such as "60s". Empty keeps the default of the Gateway.
+  requestTimeout: ""
+
+ingress:
+  enabled: false
+  # The ingress controller, for example "traefik" or "haproxy". Empty uses the default of the cluster.
+  className: ""
+  # Upload limits and timeouts are set here, with keys that depend on the controller.
+  annotations: {}
+  host: ""
+  path: /
+  # An existing Secret of the type kubernetes.io/tls, or the name that cert-manager should create.
+  tlsSecretName: ""
+
+networkPolicy:
+  # Only works with a network plugin that enforces it (Calico, Cilium, ...). Others accept the object and ignore it.
+  enabled: false
+  # Who may connect to the container port. Empty allows everybody, but only to this port.
+  allowFrom: []
+  #  - namespaceSelector:
+  #      matchLabels: { kubernetes.io/metadata.name: gateways }
+  # True blocks every connection the application opens itself, except DNS and the rules in egress.
+  restrictEgress: false
+  egress: []
+  #  - to:
+  #      - ipBlock: { cidr: 10.0.0.0/16 }
+  #    ports:
+  #      - { protocol: TCP, port: 5432 }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Health and resources
+# ---------------------------------------------------------------------------------------------------------------------
+probes:
+  enabled: true
+  # "Can it take requests?" No: the pod gets no traffic. May check what the application needs, such as its database.
+  # Empty only checks that the port is open.
+  readinessPath: ""
+  # "Is it stuck?" No: the container is restarted. Must not check a database: when that is down, restarting every pod
+  # makes things worse.
+  livenessPath: ""
+  # The time an application may need to start before the liveness probe begins.
+  startupSeconds: 120
+  periodSeconds: 10
+  timeoutSeconds: 3
+
+resources:
+  # What the pod is sure to get. The scheduler and the autoscaler calculate with it, so measure and set it.
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  # Over the memory limit, the container is killed and restarted. There is no CPU limit on purpose: it slows the
+  # application down even when the node has nothing else to do.
+  limits:
+    memory: 256Mi
+
+# The time the application gets to finish its work after SIGTERM, before it is killed. preStopSeconds is part of it.
+terminationGracePeriodSeconds: 30
+# Kubernetes stops a pod and removes it from the Service at the same moment, so a request can still arrive for a short
+# time. The pod waits this long before the application is told to stop. 0 switches it off.
+preStopSeconds: 5
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  # Percent of resources.requests.cpu. Needs the metrics server.
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  # Keeps a drain (a node update) from stopping all pods at once. Only created with two or more replicas.
+  enabled: true
+  maxUnavailable: 1
+
+# Prefers to place the replicas on different nodes. Pods still start when there is only one node.
+topologySpread: true
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------------------------------------------------
+# The root file system is read-only. These folders are writable, empty in every new pod and lost with it.
+writablePaths:
+  - /tmp
+# The most that each of them may hold. A pod that goes over it is stopped and replaced.
+writablePathSizeLimit: 128Mi
+
+persistence:
+  # A volume that survives restarts and updates.
+  enabled: false
+  mountPath: /data
+  size: 1Gi
+  # Empty uses the default of the cluster.
+  storageClass: ""
+  # ReadWriteOnce: one node at a time. The chart then refuses more replicas, and an update stops the old pod before it
+  # starts the new one, which means a short gap. ReadWriteMany needs storage that supports it, such as NFS.
+  accessMode: ReadWriteOnce
+  # A claim that already exists. The chart then creates none. accessMode must say what that claim allows.
+  existingClaim: ""
+  # Keeps the claim, and so the data, on "helm uninstall". Delete it yourself with kubectl delete pvc.
+  keepOnUninstall: true
+
+# More volumes, as Kubernetes writes them, for example to mount an existing Secret as a file.
+extraVolumes: []
+#  - name: tls
+#    secret: { secretName: my-app-tls }
+extraVolumeMounts: []
+#  - name: tls
+#    mountPath: /tls
+#    readOnly: true
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Security. The defaults meet the "restricted" Pod Security Standard.
+# ---------------------------------------------------------------------------------------------------------------------
+podSecurityContext:
+  # Refuses an image that runs as root. When Kubernetes reports a "non-numeric user", the image names its user: add
+  # runAsUser with the number.
+  runAsNonRoot: true
+  # The group that volumes belong to, so that a user other than root can write to them.
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+serviceAccount:
+  create: true
+  # Empty uses the name of the release. With create: false, an existing account, or "default".
+  name: ""
+  # For example, the cloud role that the application takes on.
+  annotations: {}
+  # True mounts a token for the Kubernetes API. Only an application that talks to that API needs it.
+  automountToken: false
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The rest
+# ---------------------------------------------------------------------------------------------------------------------
+# All objects are named after the release. This replaces the name.
+fullnameOverride: ""
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# The pod that "helm test" starts to call the Service.
+test:
+  image: busybox:1.38.0

@@ -1,0 +1,43 @@
+# Everything that can be on at the same time, for the template and schema checks.
+image:
+  repository: registry.example.com:5000/team/app
+  tag: 1.2.3
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+imagePullSecrets: [my-registry]
+command: [/app/server]
+args: [--port, "8080"]
+env:
+  - { name: LOG_LEVEL, value: "info" }
+  - { name: PASSWORD, valueFrom: { secretKeyRef: { name: my-app, key: password } } }
+envFromSecrets: [my-app]
+envFromConfigMaps: [shared]
+configFiles:
+  /app/appsettings.json: |
+    { "Text": "quotes \" and {{ braces }}" }
+  /etc/app/other.ini: "a = 1\n"
+service: { type: LoadBalancer, port: 443, annotations: { example.com/internal: "true" } }
+httpRoute:
+  enabled: true
+  parentRefs: [{ name: public, namespace: gateways, sectionName: https }]
+  hostnames: [app.example.com]
+  requestTimeout: 60s
+ingress:
+  enabled: true
+  className: traefik
+  host: app.example.com
+  tlsSecretName: app-tls
+networkPolicy:
+  enabled: true
+  allowFrom: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: gateways } } }]
+  restrictEgress: true
+  egress: [{ to: [{ ipBlock: { cidr: 10.0.0.0/16 } }], ports: [{ protocol: TCP, port: 5432 }] }]
+probes: { readinessPath: /ready, livenessPath: /live }
+autoscaling: { enabled: true }
+writablePaths: [/tmp, /var/cache/app]
+persistence: { enabled: true, accessMode: ReadWriteMany, storageClass: nfs }
+extraVolumes: [{ name: tls, secret: { secretName: my-app-tls } }]
+extraVolumeMounts: [{ name: tls, mountPath: /tls, readOnly: true }]
+podAnnotations: { example.com/team: platform }
+podLabels: { team: platform }
+nodeSelector: { kubernetes.io/os: linux }
+tolerations: [{ key: dedicated, operator: Equal, value: app, effect: NoSchedule }]

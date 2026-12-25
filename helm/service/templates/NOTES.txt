@@ -1,0 +1,32 @@
+{{- $name := include "service.fullname" . -}}
+{{ $name }} runs {{ include "service.image" . }}{{ if .Values.schedule }} on the schedule "{{ .Values.schedule }}" ({{ .Values.job.timeZone }}){{ end }}.
+{{ if .Values.schedule }}
+Run it now, and read its output:
+  kubectl create job -n {{ .Release.Namespace }} --from=cronjob/{{ $name }} {{ $name }}-manual
+  kubectl logs -n {{ .Release.Namespace }} job/{{ $name }}-manual --follow
+{{- else }}
+See whether it is ready, and its log:
+  kubectl rollout status -n {{ .Release.Namespace }} deployment/{{ $name }}
+  kubectl logs -n {{ .Release.Namespace }} deployment/{{ $name }} --follow
+{{- if .Values.service.enabled }}
+
+Test the connection:
+  helm test -n {{ .Release.Namespace }} {{ .Release.Name }}
+{{- if .Values.ingress.enabled }}
+
+Address: http{{ if .Values.ingress.tlsSecretName }}s{{ end }}://{{ .Values.ingress.host }}{{ .Values.ingress.path }}
+{{- else if .Values.httpRoute.enabled }}
+
+Host names on the Gateway: {{ .Values.httpRoute.hostnames | join ", " | default "all" }}
+{{- else }}
+
+Open it on this computer at http://localhost:8080:
+  kubectl port-forward -n {{ .Release.Namespace }} service/{{ $name }} 8080:{{ .Values.service.port }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.persistence.enabled .Values.persistence.keepOnUninstall (not .Values.persistence.existingClaim) }}
+
+"helm uninstall" keeps the data. To delete it afterwards:
+  kubectl delete pvc -n {{ .Release.Namespace }} {{ $name }}
+{{- end }}

@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# Installs, updates, breaks and removes real services. Needs root, systemd and Docker, and leaves nothing behind.
+# Run it on a machine for tests, such as a CI runner, or in a container with tests/linux/run-in-docker.sh.
+#   sudo tests/linux/services.sh [filter]    for example test_docker_
+# The groups program, update, job, docker and compose do not depend on each other and can run at the same time. The group
+# engine restarts Docker, so it runs alone.
+. "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
+
+ROOT=/opt/sdt-tests
+[ "$(id -u)" -eq 0 ] || { echo "This needs root." >&2; exit 2; }
+
+# app <name> <line...>: a folder with service.conf; prints its path
+app() {
+    local dir="$ROOT/$1"
+    mkdir -p "$dir"
+    chmod 755 "$ROOT" "$dir"
+    printf '%s\n' "NAME=$1" "${@:2}" > "$dir/service.conf"
+    echo "$dir"
+}
+
+# script <file>: an executable shell script from stdin
+script() {
+    { echo '#!/bin/sh'; cat; } > "$1"
+    chmod 755 "$1"
+}
+
+install_app() { "$INSTALL" --config "$ROOT/$1/service.conf"; }
+
+remove_app() {
+    [ ! -f "$ROOT/$1/service.conf" ] || "$UNINSTALL" --name "$1" > /dev/null 2>&1 || true
+    ! id "$1" > /dev/null 2>&1 || userdel "$1" 2> /dev/null || true
+    rm -rf "${ROOT:?}/$1" "/var/lib/$1"
+}
+
+active() { systemctl is-active --quiet "$1"; }
+log() { journalctl -u "$1" --no-pager -o cat; }
+log_has() { grep -qF -- "$2" <<< "$(log "$1")"; }
+
+# example <folder> <name>: a copy of an example under another path, so that the repository stays clean
+example() {
+    mkdir -p "$ROOT"
+    chmod 755 "$ROOT"
+    cp -R "$REPO/examples/$1" "$ROOT/$2"
+    chmod -R go-w "$ROOT/$2"
+    chmod -R a+rX "$ROOT/$2"
+}
+
+test_program_example_works_and_keeps_its_data() {
+    trap 'remove_app example-program' EXIT
+    example program example-program
+    expect "example-program is running" install_app example-program
+    expect "Hello from a service" curl -fsS http://127.0.0.1:18080/
+    expect "enabled" systemctl is-enabled example-program
+    [ "$(stat -c %U "/proc/$(systemctl show -p MainPID --value example-program)")" == example-program ] || die "wrong account"
+    systemctl restart example-program
+    wait_for 10 curl -fsS http://127.0.0.1:18080/
+    [ "$(cat "$ROOT/example-program/data/visits.txt")" -ge 3 ] || die "the counter started again"
+    wait_for 5 log_has example-program "Stopped cleanly"
+    expect "was removed" "$UNINSTALL" --config "$ROOT/example-program/service.conf"
+    [ -f "$ROOT/example-program/data/visits.txt" ] || die "the data is gone"
+    [ ! -e /etc/systemd/system/example-program.service ] || die "the unit is still there"
+}
+
+test_program_receives_arguments_and_variables_unchanged() {
+    trap 'remove_app sdt-args' EXIT
+    local dir
+    dir=$(app sdt-args TYPE=program COMMAND=./app 'ARGUMENT=a "b" $HOME ${X} 100% \n '"'c'" 'ARGUMENT=' 'ENV=TEXT=50% "x" $y \z' ENV_FILE=./secrets.env)
+    printf 'SECRET=from the file\n' > "$dir/secrets.env"
+    chmod 600 "$dir/secrets.env"
+    script "$dir/app" << 'EOT'
+printf 'arg=[%s]\n' "$@"
+echo "env=[$TEXT] [$SECRET] state=$STATE_DIRECTORY"
+exec sleep 1000
+EOT
+    install_app sdt-args > /dev/null
+    wait_for 5 log_has sdt-args 'arg=[a "b" $HOME ${X} 100% \n '"'c']"
+    wait_for 5 log_has sdt-args 'env=[50% "x" $y \z] [from the file] state=/var/lib/sdt-args'
+}
+
+test_program_cannot_change_itself() {
+    trap 'remove_app sdt-write' EXIT
+    local dir
+    dir=$(app sdt-write TYPE=program COMMAND=./app WRITABLE_PATH=./data)
+    script "$dir/app" << 'EOT'
+if echo x 2> /dev/null > app; then echo "program: writable"; else echo "program: protected"; fi
+if echo x > data/file; then echo "data: writable"; fi
+if echo x > "$STATE_DIRECTORY/file"; then echo "state: writable"; fi
+exec sleep 1000
+EOT
+    install_app sdt-write > /dev/null
+    wait_for 5 log_has sdt-write "state: writable"
+    log_has sdt-write "program: protected" || die "$(log sdt-write)"
+    log_has sdt-write "data: writable" || die "$(log sdt-write)"
+}
+
+test_program_low_port_without_root() {
+    trap 'remove_app sdt-port' EXIT
+    app sdt-port TYPE=program COMMAND=python3 ARGUMENT=-m ARGUMENT=http.server ARGUMENT=--bind ARGUMENT=127.0.0.1 ARGUMENT=81 \
+        ALLOW_LOW_PORTS=yes HEALTH_URL=http://127.0.0.1:81/ > /dev/null
+    expect "sdt-port is running" install_app sdt-port
+}
+
+test_program_crash_is_restarted_but_exit_78_is_not() {
+    trap 'remove_app sdt-crash' EXIT
+    local dir pid
+    dir=$(app sdt-crash TYPE=program COMMAND=./app RESTART_DELAY=1 WRITABLE_PATH=./data)
+    script "$dir/app" << 'EOT'
+[ ! -e data/stop ] || exit 78
+exec sleep 1000
+EOT
+    install_app sdt-crash > /dev/null
+    pid=$(systemctl show -p MainPID --value sdt-crash)
+    kill -9 "$pid"
+    sleep 2
+    wait_for 5 active sdt-crash
+    [ "$(systemctl show -p MainPID --value sdt-crash)" != "$pid" ] || die "still the same process"
+    touch "$dir/data/stop"
+    kill -9 "$(systemctl show -p MainPID --value sdt-crash)"
+    sleep 4
+    [ "$(systemctl show -p ActiveState --value sdt-crash)" == failed ] || die "exit code 78 was restarted"
+}
+
+test_update_that_fails_puts_the_old_version_back() {
+    trap 'remove_app sdt-rollback' EXIT
+    local dir
+    dir=$(app sdt-rollback TYPE=program COMMAND=./app ARGUMENT=1)
+    script "$dir/app" << 'EOT'
+echo "version $1"
+[ "$1" = 1 ] || exit 3
+exec sleep 1000
+EOT
+    install_app sdt-rollback > /dev/null
+    sed -i 's/ARGUMENT=1/ARGUMENT=2/' "$dir/service.conf"
+    refuse 1 "Putting the previous version back" install_app sdt-rollback
+    wait_for 5 active sdt-rollback
+    expect '"1"' grep ExecStart /etc/systemd/system/sdt-rollback.service
+}
+
+test_update_first_install_that_fails_leaves_no_service() {
+    trap 'remove_app sdt-first' EXIT
+    local dir
+    dir=$(app sdt-first TYPE=program COMMAND=./app)
+    script "$dir/app" <<< 'echo "I am broken"; exit 5'
+    refuse 1 "I am broken" install_app sdt-first
+    [ ! -e /etc/systemd/system/sdt-first.service ] || die "the unit is still there"
+}
+
+test_update_check_that_fails_leaves_the_old_version_running() {
+    trap 'chmod 755 $ROOT/sdt-check; remove_app sdt-check' EXIT
+    local dir pid
+    dir=$(app sdt-check TYPE=program COMMAND=./app)
+    script "$dir/app" <<< 'exec sleep 1000'
+    install_app sdt-check > /dev/null
+    pid=$(systemctl show -p MainPID --value sdt-check)
+    chmod 777 "$dir"
+    refuse 2 "Other users can change what this service runs" install_app sdt-check
+    chmod 755 "$dir"
+    chmod o-x "$dir/app"
+    refuse 2 "cannot run $dir/app" install_app sdt-check
+    [ "$(systemctl show -p MainPID --value sdt-check)" == "$pid" ] || die "the service was restarted"
+}
+
+test_update_check_changes_nothing() {
+    local dir
+    dir=$(app sdt-dry TYPE=program COMMAND=./app WRITABLE_PATH=./data)
+    trap 'rm -rf "$ROOT/sdt-dry"' EXIT
+    script "$dir/app" <<< 'exec sleep 1000'
+    expect "All checks passed" "$INSTALL" --config "$dir/service.conf" --check
+    ! id sdt-dry > /dev/null 2>&1 || die "the account was created"
+    [ ! -e "$dir/data" ] && [ ! -e /etc/systemd/system/sdt-dry.service ] || die "something was created"
+}
+
+test_update_leaves_a_foreign_service_alone() {
+    local dir
+    dir=$(app sdt-foreign TYPE=program COMMAND=./app)
+    script "$dir/app" <<< 'exec sleep 1000'
+    trap 'rm -rf "$ROOT/sdt-foreign" /etc/systemd/system/sdt-foreign.service; systemctl daemon-reload' EXIT
+    printf '[Service]\nExecStart=/bin/sleep 1000\n' > /etc/systemd/system/sdt-foreign.service
+    systemctl daemon-reload
+    refuse 2 "did not create it" install_app sdt-foreign
+    refuse 2 "left alone" "$UNINSTALL" --name sdt-foreign
+    [ -f /etc/systemd/system/sdt-foreign.service ] || die "the unit is gone"
+}
+
+test_program_native_service_reports_that_it_is_ready() {
+    trap 'remove_app sdt-notify' EXIT
+    local dir
+    dir=$(app sdt-notify TYPE=program COMMAND=python3 ARGUMENT=app.py NATIVE_SERVICE=yes)
+    cat > "$dir/app.py" << 'EOT'
+import os, socket, time
+time.sleep(2)
+address = os.environ["NOTIFY_SOCKET"]
+with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+    s.sendto(b"READY=1", "\0" + address[1:] if address[0] == "@" else address)
+time.sleep(1000)
+EOT
+    expect "sdt-notify is running" install_app sdt-notify
+}
+
+test_job_runs_on_schedule_and_on_demand() {
+    trap 'remove_app sdt-job' EXIT
+    local dir
+    dir=$(app sdt-job TYPE=program COMMAND=./app "SCHEDULE=every 1m" WRITABLE_PATH=./data)
+    script "$dir/app" <<< 'date +%s >> data/runs'
+    expect "Next run" install_app sdt-job
+    [ ! -e "$dir/data/runs" ] || die "it ran at once"
+    systemctl start sdt-job
+    [ "$(wc -l < "$dir/data/runs")" -eq 1 ] || die "it did not run on demand"
+    # The first planned run is one minute after the installation.
+    wait_for 70 sh -c "[ \$(wc -l < $dir/data/runs) -ge 2 ]"
+}
+
+test_docker_example_works_and_keeps_its_volume() {
+    trap 'remove_app example-docker; docker volume rm example-docker-data > /dev/null 2>&1' EXIT
+    example docker example-docker
+    expect "example-docker is running" install_app example-docker
+    expect "Hello from a container" curl -fsS http://127.0.0.1:18081/
+    docker exec example-docker sh -c 'echo kept > /data/file'
+    # The death of the docker command must not leave a container behind that blocks the restart.
+    kill -9 "$(systemctl show -p MainPID --value example-docker)"
+    sleep 6
+    wait_for 20 curl -fsS http://127.0.0.1:18081/
+    expect "kept" docker exec example-docker cat /data/file
+    expect "docker volume rm example-docker-data" "$UNINSTALL" --config "$ROOT/example-docker/service.conf"
+    ! docker container inspect example-docker > /dev/null 2>&1 || die "the container is still there"
+    expect "example-docker-data" docker volume ls
+}
+
+test_docker_health_check_of_the_image_decides() {
+    trap 'remove_app sdt-health' EXIT
+    local dir
+    dir=$(app sdt-health TYPE=docker IMAGE=nginx:1.30-alpine "DOCKER_OPTION=--health-cmd=true" DOCKER_OPTION=--health-interval=1s)
+    expect "sdt-health is running" install_app sdt-health
+    sed -i 's/--health-cmd=true/--health-cmd=false/' "$dir/service.conf"
+    refuse 1 "reports unhealthy" install_app sdt-health
+    wait_for 10 active sdt-health
+    expect "--health-cmd=true" cat /etc/systemd/system/sdt-health.service
+}
+
+test_docker_leaves_a_foreign_container_alone() {
+    trap 'docker rm -f sdt-other > /dev/null; remove_app sdt-other' EXIT
+    app sdt-other TYPE=docker IMAGE=nginx:1.30-alpine > /dev/null
+    docker run -d --name sdt-other nginx:1.30-alpine > /dev/null
+    refuse 2 "this toolkit did not create it" install_app sdt-other
+    expect true docker inspect -f '{{.State.Running}}' sdt-other
+}
+
+test_engine_restart_brings_the_container_back() {
+    trap 'remove_app sdt-engine' EXIT
+    app sdt-engine TYPE=docker IMAGE=nginx:1.30-alpine PORT=127.0.0.1:18090:80 HEALTH_URL=http://127.0.0.1:18090/ > /dev/null
+    install_app sdt-engine > /dev/null
+    systemctl restart docker
+    wait_for 40 curl -fsS http://127.0.0.1:18090/
+}
+
+test_compose_example_works_and_keeps_its_volume() {
+    trap 'remove_app example-compose; docker volume rm example-compose_cache-data > /dev/null 2>&1' EXIT
+    example compose example-compose
+    expect "example-compose is running" install_app example-compose
+    expect "nginx" curl -fsS http://127.0.0.1:18082/
+    docker exec example-compose-cache-1 redis-cli set key kept > /dev/null
+    systemctl restart example-compose
+    wait_for 40 curl -fsS http://127.0.0.1:18082/
+    expect "kept" docker exec example-compose-cache-1 redis-cli get key
+    expect "example-compose_cache-data" "$UNINSTALL" --config "$ROOT/example-compose/service.conf"
+    [ -z "$(docker ps -aq --filter label=com.docker.compose.project=example-compose)" ] || die "containers are left"
+}
+
+test_job_example_writes_a_backup() {
+    trap 'remove_app example-job; docker volume rm example-docker-data > /dev/null 2>&1' EXIT
+    example job example-job
+    docker volume create example-docker-data > /dev/null
+    docker run --rm -v example-docker-data:/data alpine:3.25 sh -c 'echo content > /data/file'
+    expect "Next run" install_app example-job
+    systemctl start example-job
+    expect "./file" tar -tzf "$ROOT/example-job/backups/data-$(date -u +%Y-%m-%d).tar.gz"
+    ! docker container inspect example-job > /dev/null 2>&1 || die "the container is still there"
+}
+
+test_job_that_hangs_is_stopped() {
+    trap 'remove_app sdt-hang' EXIT
+    app sdt-hang TYPE=docker IMAGE=alpine:3.25 "SCHEDULE=daily 03:00" JOB_TIMEOUT=1 STOP_TIMEOUT=1 ARGUMENT=sleep ARGUMENT=1000 > /dev/null
+    install_app sdt-hang > /dev/null
+    # One minute is the shortest limit. A drop-in shortens it for the test.
+    mkdir -p /etc/systemd/system/sdt-hang.service.d
+    printf '[Service]\nTimeoutStartSec=5\n' > /etc/systemd/system/sdt-hang.service.d/test.conf
+    systemctl daemon-reload
+    ! systemctl start sdt-hang 2> /dev/null || die "the job did not run into its limit"
+    rm -r /etc/systemd/system/sdt-hang.service.d
+    ! docker container inspect sdt-hang > /dev/null 2>&1 || die "the container runs on"
+}
+
+run_tests "$@"

@@ -1,0 +1,116 @@
+# Operations
+
+What it takes to run a service for years: updates, the way back, logs, backups, monitoring. Most of it applies to any
+service, with or without this toolkit.
+
+## Update
+
+Change `service.conf`, for example the version in `IMAGE`, and run the installer again. The same command installs and
+updates.
+
+![What the installer does](diagrams/install.png)
+
+The order is the point. The new image is downloaded, the Compose file checked and the rights examined **while the old
+version still serves its users**. The service is down only from the stop of the old version to the start of the new one.
+
+The new version counts as working when
+
+- `HEALTH_URL` answers without an error, or
+- the `HEALTHCHECK` of the Docker image says "healthy" and `HEALTH_URL` answers, when both exist, or
+- without either: it ran for five seconds without a crash. That only finds the worst mistakes, so set a `HEALTH_URL`.
+
+Otherwise the previous version is put back and started, and the exit code is 1.
+
+## What a rollback cannot do
+
+The toolkit puts the previous **settings** back: image, arguments, variables, port. It does not touch data.
+
+When the new version has already changed the database, the old one may not be able to read it. Two habits help:
+
+- Make a backup right before an update that changes the database.
+- Change the database in steps that the old version can live with: add a column in one version, stop using the old one in
+  the next, delete it in a third.
+
+To go back later, write the old version into `service.conf` and install.
+
+## Versions
+
+**Always name a version, never `latest`.** With `IMAGE=my-app:latest`, nobody can say which version runs, two servers
+with the same settings run different ones, and going back is impossible: the old settings also say `latest`. The toolkit
+also downloads an image only when it is not on the computer yet, so a tag that was moved is not noticed.
+
+To rule out that a tag is moved, name the digest: `IMAGE=nginx:1.30-alpine@sha256:...`
+
+**For a program, give each version a folder of its own.** The rollback brings back the settings, not files that were
+overwritten:
+
+```text
+/opt/my-app/service.conf        COMMAND=./releases/1.4.0/my-app
+/opt/my-app/releases/1.3.2/
+/opt/my-app/releases/1.4.0/
+/opt/my-app/data/               WRITABLE_PATH=./data
+```
+
+An update means: unpack `1.4.0` next to the old version, change `COMMAND`, install. On Windows this is the only way
+anyway, since a running `.exe` cannot be overwritten.
+
+## An application that fits
+
+A service is easy to run when the application plays along:
+
+| It should | Because |
+|---|---|
+| Stop on SIGTERM, on Windows on Ctrl+C, within `STOP_TIMEOUT` | Otherwise it is cut off in the middle of its work, at every update |
+| Write its log to stdout | The journal, Docker and `service.log` collect it, rotate it and delete old entries |
+| End with exit code 78 when its configuration is wrong | Trying again every five seconds cannot help, and buries the message. 78 is `EX_CONFIG` in the old list `sysexits.h` |
+| End, and not hang, when it cannot go on | Then it is started again |
+| Wait for its database at the start | After a reboot, everything starts at once |
+| Offer an address such as `/health` | So that the installer, the proxy and the monitoring can ask |
+
+Two addresses are better than one: "I am alive" without looking at anything else, and "I am ready", which also asks the
+database. Whatever **restarts** the application must only ask the first one. Otherwise a short database failure restarts
+every copy of the application at the worst moment.
+
+## Logs
+
+| | Where | Size |
+|---|---|---|
+| Linux | `journalctl -u my-app` | At most 4 GB for all services, or 10 % of the disk |
+| Windows | `C:\Program Files\service-deployment-toolkit\my-app\logs` | 60 MB |
+| Native Windows service | The event log, if the program writes there | |
+
+Some distributions keep the journal only in memory, and it is gone after a reboot, exactly when you want to know why.
+This keeps it: `sudo mkdir -p /var/log/journal && sudo systemctl restart systemd-journald`.
+
+## Backups
+
+Neither the installer nor the uninstaller deletes data. They do not back it up either. What to save:
+
+- `service.conf` and `ENV_FILE`. The first belongs in Git, the second in a password manager.
+- each `WRITABLE_PATH`, and `/var/lib/<name>`
+- the Docker volumes
+
+[`examples/job`](../examples/job/service.conf) is a nightly backup of a volume. Store a copy on another computer.
+
+## Monitoring
+
+`Restart=always` hides problems: an application that crashes every hour seems to work. Watch these:
+
+- **From outside:** does the address answer? A check that runs on the same server is silent when the server is down.
+- **Restarts:** `systemctl show -p NRestarts --value my-app`, or `service.ps1 status my-app`
+- **Disk space.** A full disk is the most frequent reason why everything stops at once.
+- **The end of the certificate.**
+- **Jobs that did not run,** see [Scheduled jobs](scheduled-jobs.md#what-to-know).
+
+## Move to another server
+
+1. Install Docker, or the runtime of the program, on the new server.
+2. Copy the folder with `service.conf`, and the secrets.
+3. Stop the service on the old server, then copy its data. For a volume:
+
+   ```bash
+   docker run --rm -v my-app-data:/from:ro -v "$PWD:/to" alpine tar -czf /to/data.tar.gz -C /from .
+   docker run --rm -v my-app-data:/to -v "$PWD:/from:ro" alpine tar -xzf /from/data.tar.gz -C /to
+   ```
+
+4. Run the installer on the new server.

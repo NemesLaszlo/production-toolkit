@@ -1,0 +1,25 @@
+services:
+  web:
+    image: nginx:1.30-alpine
+    # The service restarts the project as a whole. This line restarts one container that crashes.
+    restart: on-failure
+    ports:
+      - "127.0.0.1:18082:80"
+    depends_on:
+      cache:
+        condition: service_healthy
+
+  cache:
+    image: redis:8-alpine
+    restart: on-failure
+    command: redis-server --save 60 1
+    volumes:
+      - cache-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  cache-data:

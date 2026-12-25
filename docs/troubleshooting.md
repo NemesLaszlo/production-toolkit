@@ -1,0 +1,69 @@
+# Troubleshooting
+
+Start with the log. It has the answer more often than not.
+
+```bash
+systemctl status my-app
+journalctl -u my-app -n 100 --no-pager
+```
+
+```powershell
+.\windows\service.ps1 status my-app
+.\windows\service.ps1 log my-app
+```
+
+Then run the application by hand, with the account and the folder of the service. "It works when I start it" usually
+means that your account, your PATH or your folder makes the difference:
+
+```bash
+cd /opt/my-app && sudo -u my-app ./my-app
+```
+
+## Linux
+
+| What you see | Reason and remedy |
+|---|---|
+| `status=203/EXEC` | The program cannot be started. The execute right is missing (`chmod +x`), the `#!` line names an interpreter that is not there or ends with a Windows line ending (`sed -i 's/\r$//' file`), the program is for another processor, or SELinux forbids it (`sudo restorecon -R /opt/my-app`) |
+| `status=200/CHDIR` | The account cannot open the folder. Usually it is below `/home` |
+| `status=226/NAMESPACE` | A `WRITABLE_PATH` was deleted. Install again |
+| "Read-only file system" | The program writes outside of its folders. Add a `WRITABLE_PATH`, or use the path in `STATE_DIRECTORY` |
+| "Permission denied" on port 80 or 443 | `ALLOW_LOW_PORTS=yes`, or better a [reverse proxy](reverse-proxy.md) |
+| `NATIVE_SERVICE=yes`, and the start hangs | The program does not call `sd_notify`. Use `no` |
+| It stops when you log out | It was never a service. Look for the process that somebody started by hand |
+| Nothing in the log | The program holds its output back. Python: `ENV=PYTHONUNBUFFERED=1` |
+
+## Windows
+
+| What you see | Reason and remedy |
+|---|---|
+| "Other users can change what this service runs" | The folder is directly below `C:\`. See [where to put the application](windows.md#where-to-put-the-application) |
+| "running scripts is disabled on this system" | `powershell -ExecutionPolicy Bypass -File .\windows\install.ps1` |
+| Error 1053 for a native service | The program was not written as a service. Leave `NATIVE_SERVICE` out |
+| "COMMAND was not found in the PATH of the machine" | The program was installed for your user only, as Python does by default. Install it for all users, or write the full path. Python from the Microsoft Store does not work for services |
+| It works by hand, but not as a service | Drive letters of network drives exist only for your user: write `\\server\share`, and choose an [account](windows.md#accounts) that may open it |
+| "Waiting for the Docker engine" | Docker Desktop runs only after a user has signed in |
+| The state is "failed" | The program ended with exit code 78, which means a mistake in its configuration. Repair it, then `service.ps1 start` |
+| "Programs cannot be stopped with Ctrl+C on this computer" in the log | A policy of the company (AppLocker or App Control) restricts PowerShell. Programs are ended without a warning |
+| A native service does not come up | `Get-WinEvent -LogName System, Application -MaxEvents 20 \| Format-List` |
+
+## Docker
+
+| What you see | Reason and remedy |
+|---|---|
+| "permission denied" in a volume | The image runs as a user who does not own the folder. See [the container is disposable](docker.md#the-container-is-disposable) |
+| "is a directory" for a file | The file did not exist when the container was created. Delete the empty folder, create the file |
+| "port is already allocated" | `sudo ss -ltnp \| grep :8080` shows who has it. On Windows: `Get-NetTCPConnection -LocalPort 8080` |
+| "exec format error" | The image is for another processor. `docker image inspect -f '{{.Architecture}}' IMAGE` |
+| Exit code 137 | It was killed: too little memory (`journalctl -k \| grep -i oom`), or it did not stop within `STOP_TIMEOUT` |
+| Every stop takes exactly 30 seconds | The application does not get the signal. See [an image that fits](docker.md#an-image-that-fits) |
+| "connection refused" to a database on the same host | Inside a container, `localhost` is the container. `DOCKER_OPTION=--add-host=host.docker.internal:host-gateway`, then `host.docker.internal` |
+| "no space left on device" | `docker system df`. `docker image prune -a` deletes images without a container, also the one that you would go back to |
+
+## Installer
+
+| What you see | Reason and remedy |
+|---|---|
+| "already exists, and this toolkit did not create it" | Something else has the name. The toolkit never touches it. From one of the [old repositories](migration.md)? Uninstall it with its own script first |
+| "did not answer within 60 seconds" | Try the address on the server: `curl -v http://127.0.0.1:8080/health`. Does the start only take longer? Raise `HEALTH_TIMEOUT` |
+| `$'\r': command not found` | A Windows program changed the line endings of the scripts. `sed -i 's/\r$//' linux/*.sh` |
+| The new image is not used | The tag was moved, and the old image is still on the computer. Name [versions](operations.md#versions), or run `docker pull` first |

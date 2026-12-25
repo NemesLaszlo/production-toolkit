@@ -1,0 +1,37 @@
+# Copy this file next to your application as service.conf, fill in one of the three types and delete the rest.
+# All keys: docs/configuration.md
+
+# Lower-case letters, digits and hyphens. The name of the service, the container and the account.
+NAME=my-app
+DESCRIPTION=My application
+
+# ---- A program ------------------------------------------------------------------------------------------------------
+TYPE=program
+# The program, and its arguments with one line for each. No quotes are needed.
+COMMAND=./my-app
+#WINDOWS_COMMAND=./my-app.exe
+#ARGUMENT=--port
+#ARGUMENT=8080
+#ENV=LOG_LEVEL=info
+# The only folders that it may write to
+#WRITABLE_PATH=./data
+
+# ---- A Docker container ---------------------------------------------------------------------------------------------
+#TYPE=docker
+#IMAGE=ghcr.io/me/my-app:1.2.3
+#PORT=127.0.0.1:8080:80
+#VOLUME=my-app-data:/data
+#VOLUME=./settings.json:/app/settings.json:ro
+#DOCKER_OPTION=--memory=1g
+
+# ---- A Docker Compose project ---------------------------------------------------------------------------------------
+#TYPE=compose
+#COMPOSE_FILE=compose.yaml
+
+# ---- For all types --------------------------------------------------------------------------------------------------
+# Secrets, one NAME=value in each line. Let only root or administrators read the file, and keep it out of Git.
+#ENV_FILE=./my-app.env
+# The installer waits for an answer here. Without one it puts the previous version back.
+#HEALTH_URL=http://127.0.0.1:8080/health
+# With a schedule it is a job and not a service: daily 03:00 | weekly Mon,Thu 03:00 | every 15m | every 6h
+#SCHEDULE=daily 03:00

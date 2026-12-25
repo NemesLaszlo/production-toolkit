@@ -1,0 +1,15 @@
+apiVersion: v2
+name: service
+description: Runs one application from one container image on Kubernetes, as a permanent service or on a schedule, with safe defaults.
+type: application
+version: 1.0.0
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/NemesLaszlo/service-deployment-toolkit
+sources:
+  - https://github.com/NemesLaszlo/service-deployment-toolkit
+keywords: [deployment, cronjob, gateway-api, ingress, pod-security]
+maintainers:
+  - name: László Nemes
+    url: https://github.com/NemesLaszlo
+annotations:
+  artifacthub.io/license: MIT

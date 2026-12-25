@@ -1,0 +1,6 @@
+# Listens on no port, has nothing writable, and two replicas.
+image: { repository: ghcr.io/example/worker, digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+replicas: 2
+service: { enabled: false }
+writablePaths: []
+serviceAccount: { create: false }

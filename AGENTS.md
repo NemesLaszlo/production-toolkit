@@ -1,0 +1,106 @@
+# Agent workflow
+
+How work happens in this repository, for any person or coding agent. Claude Code imports this file from `CLAUDE.md`.
+The setup is [claude-code-harness](https://github.com/NemesLaszlo/claude-code-harness), cut down to what a small
+toolkit needs. Contributors do not have to use it; `CONTRIBUTING.md` is enough for a pull request.
+
+## The loop
+
+| Step | Skill | What happens |
+|---|---|---|
+| Start | `start-work` | Reads the repo's state and sizes the change. Small: build it. Otherwise `plan-feature` drafts `_Plans/<topic>-YYYY-MM/PLAN.md`, `review-plan` reviews it, the owner approves. No code before that. |
+| Build | `implement`, or directly for a small change | One builder agent per task, each with its test. |
+| Review | `review-code` | Scope resolved with git, depth by size and risk, every finding refuted with quoted evidence, fixes re-reviewed until clean. |
+| Finish | `finish-work` | Docs moved, checks with their numbers, a report with proposed commit messages. |
+
+Also: `investigate` (root cause before fixing a bug you do not understand), `security-scan` (before a release),
+`unslop` (every text a person will read).
+
+A change is **small** when it touches a few files and none of the keys of `service.conf`, the installation order,
+accounts and rights, or the workflows. Anything else gets a plan.
+
+## How a change lands
+
+- Nothing is committed or pushed unless the owner asks. Never stash, reset, clean or check out over uncommitted work.
+- Contributors open a pull request against `main`; the checks in `ci.yml` and `codeql.yml` must pass.
+- A commit holds one coherent change with its tests and docs, staged by name. The subject says what changed, in the
+  imperative; the body says why. No plan or finding ids, no AI co-author trailers or "Generated with" lines.
+- Never force-push `main`.
+
+## Plans and evidence
+
+Plans (`_Plans/`) and review packs (`.local/`) are git-ignored: they stay on the machine. A claim that something works
+points at its proof: a test that fails without the change, the output of a
+real installation, or a measured number. Say
+plainly what was not verified, above all what only the pipeline can run.
+
+## Models
+
+Agents that plan, investigate or review correctness run on **fable**; agents that build, and the design side of
+reviews, run on **opus**. A review's serious findings are refuted by the model that did not find them. When fable is
+not available, name opus for the run and record that the second opinion was lost.
+
+## Working together
+
+- Uncommitted changes that are not yours belong to someone: never overwrite, stage or revert them; ask.
+- Test runs for different distributions may run at the same time, if the memory allows it (about 1 GB each). Review
+  agents read, never run them.
+
+## Never
+
+- Write code for a plan-size change before the plan is approved, or call work done before `review-code` is clean.
+- Read or print secrets. Never put a key or the name of a real server in code, a test, a sample, a doc or a commit.
+- Weaken a test, an analyzer, a warning setting or a review step to make a change pass.
+- Change an invariant below without the owner's decision recorded.
+
+## This repository
+
+### Layout
+
+| Path | What |
+|---|---|
+| `linux/` | `install.sh`, `uninstall.sh` and `lib.sh`: from `service.conf` to systemd units |
+| `windows/` | `install.ps1`, `uninstall.ps1`, `service.ps1`, `lib.ps1`, and `run.ps1`, which looks after an installed service |
+| `helm/service/` | The chart for Kubernetes |
+| `reverse-proxy/` | Configurations for nginx and Apache |
+| `examples/` | One folder for each type. The tests install them |
+| `tests/` | See the table in `docs/design.md` |
+| `docs/` | Guides linked from `README.md`, and the diagrams (`.drawio` with its `.png`) |
+
+### Commands and checks
+
+```bash
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh
+bash tests/linux/run-in-docker.sh ubuntu:24.04      # also debian:13 and rockylinux/rockylinux:9
+bash tests/helm.sh
+bash tests/reverse-proxy.sh
+```
+
+```powershell
+Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1
+Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1      # with PowerShell 5.1 and 7
+```
+
+`tests/windows/Services.Tests.ps1` and `tests/helm-install.sh` change the machine or a cluster. Leave them to the
+pipeline, or to a machine for tests.
+
+### Hard invariants and one-way doors
+
+- A `service.conf` that worked keeps working: keys are added, never renamed or removed, and a default does not change
+  without a major version. The same goes for the values of the chart.
+- `service.conf` is parsed, never sourced or executed.
+- Every check comes before the first change. Exit codes: 0 done, 1 rolled back, 2 nothing changed.
+- Never delete data. Never stop, change or remove a service, task or container without the marker or label of the
+  toolkit.
+- The marker line in units, the label `service-deployment-toolkit.service`, the task folder and
+  `%ProgramFiles%\service-deployment-toolkit` stay: they are how installed services are found again.
+- An installed Linux service does not need the toolkit to run.
+- No new dependencies on the server: Bash and the usual tools, or Windows PowerShell 5.1. Files in `windows/` stay ASCII.
+- Text in the scripts is meant for the person who has to repair something: what is wrong, and the command that helps.
+- Nothing from a private project: no product names, server names or internal details in examples, tests and docs.
+
+### Releasing
+
+Set `version` in `helm/service/Chart.yaml`, move the Unreleased lines in `CHANGELOG.md` under the new version, commit,
+then push the tag `v<version>`. `release.yml` runs the checks of `ci.yml`, packs the toolkit and the chart, and creates
+the GitHub release with checksums and attestations. A tag is the owner's to push.

@@ -1,0 +1,4 @@
+external-sources=true
+source-path=SCRIPTDIR
+# Texts such as '$HOME' are meant to stay as they are, above all in the tests.
+disable=SC2016

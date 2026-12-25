@@ -1,0 +1,32 @@
+# What the examples write
+examples/program/data/
+examples/job/backups/*
+!examples/job/backups/.gitkeep
+
+# Build output
+dist/
+*.tgz
+
+# Editors
+.vs/
+.vscode/
+.idea/
+
+# Secrets never belong in the repository
+*.env
+.env*
+*.pem
+*.key
+*.pfx
+secrets.json
+
+# Claude Code: local settings, review packs, and plans, which stay on the machine
+.claude/settings.local.json
+.claude/worktrees/
+.local/
+_Plans/
+.playwright-mcp/
+
+# Operating systems
+.DS_Store
+Thumbs.db
