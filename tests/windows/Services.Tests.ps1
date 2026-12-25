@@ -307,6 +307,7 @@ class App : ServiceBase {
 
 Describe 'Docker as a scheduled task' -Tag Docker {
     BeforeAll {
+        if (Get-Service docker -ErrorAction SilentlyContinue) { Start-Service docker } # not always running on a new build machine
         $build = [Environment]::OSVersion.Version.Build
         $image = "mcr.microsoft.com/windows/nanoserver:$(if ($build -ge 26100) { 'ltsc2025' } else { 'ltsc2022' })"
         $null = docker pull --quiet $image
