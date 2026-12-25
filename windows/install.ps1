@@ -276,6 +276,7 @@ function Write-Plan($Plan) {
     # A file from a downloaded archive is marked, and some policies then refuse to run it.
     Unblock-File -LiteralPath (Join-Path $folder 'run.ps1'), (Join-Path $folder 'lib.ps1')
     [System.IO.File]::WriteAllText((Join-Path $folder 'service.json'), ($Plan | ConvertTo-Json -Depth 5))
+    if ($Plan.ComposeText) { [System.IO.File]::WriteAllText((Join-Path $folder 'compose.yaml'), $Plan.ComposeText) }
 }
 
 function Get-Trigger($Plan) {

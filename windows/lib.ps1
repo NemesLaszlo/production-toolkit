@@ -240,7 +240,7 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
         Name = $name; Type = $type; Description = $(if ($Config.DESCRIPTION) { $Config.DESCRIPTION } else { $name })
         ConfigFile = $Config.File; Folder = $Config.Folder; Native = $native; Account = $Config.ACCOUNT
         DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; SecretFile = $envFile; WritablePaths = @(); ReadFiles = @($Config.File)
-        Image = $Config.IMAGE; ComposeArguments = @(); Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
+        Image = $Config.IMAGE; ComposeArguments = @(); ComposeText = ''; Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
         RestartDelay = Get-Number $Config 'RESTART_DELAY' 5; NoRestartExitCode = $noRestart
         HealthUrl = $Config.HEALTH_URL; HealthTimeout = Get-Number $Config 'HEALTH_TIMEOUT' 60
     }
@@ -281,9 +281,13 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
             $file = Resolve-ConfigPath $Config $(if ($Config.COMPOSE_FILE) { $Config.COMPOSE_FILE } else { 'compose.yaml' })
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Check "COMPOSE_FILE $file does not exist." }
             $plan.ReadFiles += $file
-            $plan.ComposeArguments = @('compose', '--project-name', $name, '--file', $file)
-            if ($envFile) { $plan.ComposeArguments += '--env-file', $envFile }
-            $plan.Arguments = $plan.ComposeArguments + @('up', '--remove-orphans', '--timeout', "$stopTimeout")
+            # The service runs with a copy, and not with a file that somebody edits: going back needs the old one. Paths in it
+            # stay relative to the folder of the original.
+            $plan.ComposeText = [System.IO.File]::ReadAllText($file)
+            $start = @('compose', '--project-name', $name, '--project-directory', (Split-Path $file -Parent))
+            if ($envFile) { $start += '--env-file', $envFile }
+            $plan.ComposeArguments = $start + @('--file', $file)
+            $plan.Arguments = $start + @('--file', (Join-Path (Get-InstallFolder $name) 'compose.yaml'), 'up', '--remove-orphans', '--timeout', "$stopTimeout")
         }
     }
     if ($type -ne 'program') { $plan.Account = 'SYSTEM' }

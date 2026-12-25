@@ -417,6 +417,12 @@ Describe 'Docker as a scheduled task' -Tag Docker {
             Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c `"echo text `${TEXT} & ping -t 127.0.0.1 >nul`""
             Install-App 'sdt-compose' | Should -BeLike '*sdt-compose is running*'
             Get-Log 'sdt-compose' | Should -BeLike '*text from the file*'
+            # An update that fails brings the old file back, although the one on the disk still holds the mistake.
+            Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c exit 3"
+            Install-App 'sdt-compose' 1 | Should -BeLike '*Putting the previous version back*'
+            Wait-Until { Test-Running 'sdt-compose' }
+            Wait-Until { docker ps -q --filter label=com.docker.compose.project=sdt-compose } 60
+            Get-Content "$(Get-InstallFolder 'sdt-compose')\compose.yaml" -Raw | Should -BeLike '*ping -t*'
             (Invoke-Script 'uninstall' '-Name', 'sdt-compose').Code | Should -Be 0
             docker ps -aq --filter label=com.docker.compose.project=sdt-compose | Should -BeNullOrEmpty
         } finally { Remove-App 'sdt-compose' }

@@ -7,6 +7,8 @@ readonly LABEL="service-deployment-toolkit.service"
 # The description of a system account that install.sh created
 # shellcheck disable=SC2034 # install.sh and uninstall.sh use it
 readonly ACCOUNT_COMMENT="service-deployment-toolkit"
+# The Compose files of installed projects. A service runs with what was installed, and not with a file that somebody edits.
+readonly COMPOSE_DIR=/etc/service-deployment-toolkit
 
 readonly SINGLE_KEYS=" NAME DESCRIPTION TYPE COMMAND ACCOUNT NATIVE_SERVICE ALLOW_LOW_PORTS IMAGE COMPOSE_FILE\
  ENV_FILE SCHEDULE JOB_TIMEOUT STOP_TIMEOUT RESTART_DELAY NO_RESTART_EXIT_CODE HEALTH_URL HEALTH_TIMEOUT HARDENING "
@@ -318,9 +320,10 @@ build_docker_args() {
     DOCKER_ARGS+=("${LIST_DOCKER_OPTION[@]}" "${CONF[IMAGE]}" "${LIST_ARGUMENT[@]}")
 }
 
-# Sets COMPOSE, the start of every docker compose command.
+# build_compose_command <file>: sets COMPOSE, the start of every docker compose command. Paths in the file are relative to
+# the folder of the original, wherever the copy is.
 build_compose_command() {
-    COMPOSE=("$DOCKER_BIN" compose --project-name "$NAME" --file "$COMPOSE_FILE")
+    COMPOSE=("$DOCKER_BIN" compose --project-name "$NAME" --project-directory "$(dirname "$COMPOSE_FILE")" --file "$1")
     [ -z "$ENV_FILE" ] || COMPOSE+=(--env-file "$ENV_FILE")
 }
 
@@ -378,7 +381,7 @@ render_docker() {
 }
 
 render_compose() {
-    build_compose_command
+    build_compose_command "$COMPOSE_DIR/$NAME.yaml"
     echo "WorkingDirectory=$CONFIG_DIR"
     echo "ExecStart=$(exec_line "${COMPOSE[@]}" up --remove-orphans --timeout "${CONF[STOP_TIMEOUT]}")"
     echo "ExecStop=-$(exec_line "${COMPOSE[@]}" down --timeout "${CONF[STOP_TIMEOUT]}")"

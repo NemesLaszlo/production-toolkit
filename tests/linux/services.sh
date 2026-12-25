@@ -357,6 +357,23 @@ test_compose_example_works_and_keeps_its_volume() {
     [ -z "$(docker ps -aq --filter label=com.docker.compose.project=example-compose)" ] || die "containers are left"
 }
 
+# The file on the disk still holds the mistake, so the service must not depend on it.
+test_compose_update_that_fails_brings_the_old_file_back() {
+    trap 'remove_app example-compose; docker volume rm example-compose_cache-data > /dev/null 2>&1' EXIT
+    example compose example-compose
+    local dir="$ROOT/example-compose"
+    install_app example-compose > /dev/null
+    sed -i 's/18082:8080/18082:9999/' "$dir/compose.yaml"
+    echo HEALTH_TIMEOUT=10 >> "$dir/service.conf"
+    refuse 1 "Putting the previous version back" install_app example-compose
+    wait_for 40 curl -fsS http://127.0.0.1:18082/
+    systemctl restart example-compose
+    wait_for 40 curl -fsS http://127.0.0.1:18082/
+    [ "$(stat -c '%U %a' /etc/service-deployment-toolkit/example-compose.yaml)" == "root 600" ] || die "others can read the installed file"
+    "$UNINSTALL" --name example-compose > /dev/null
+    [ ! -e /etc/service-deployment-toolkit/example-compose.yaml ] || die "the installed file is left"
+}
+
 # Every step of docs/production/docker.md that does not need the internet.
 test_production_example_survives_the_loss_of_its_data() {
     trap 'remove_app example-production-offsite; remove_app example-production-backup; remove_app example-production

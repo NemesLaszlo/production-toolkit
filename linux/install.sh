@@ -116,7 +116,7 @@ check_docker() {
     else
         docker compose version > /dev/null 2>&1 || fail "The Compose plugin of Docker is not installed." \
             "See https://docs.docker.com/compose/install/linux/"
-        build_compose_command
+        build_compose_command "$COMPOSE_FILE"
         "${COMPOSE[@]}" config --quiet || fail "Docker Compose does not accept $COMPOSE_FILE."
         if ! is_installed && [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$NAME")" ]; then
             fail "A Compose project named $NAME already exists, and this toolkit did not start it." \
@@ -185,6 +185,11 @@ write_unit() {
     mv -f "$1.new" "$1"
 }
 
+# Only for root: a Compose file can hold passwords.
+write_compose_file() {
+    [ ! -f "$1" ] || install -D -m 600 "$1" "$COMPOSE_DIR/$NAME.yaml"
+}
+
 stop_units() {
     systemctl stop "$NAME.timer" 2> /dev/null || true
     systemctl stop "$NAME.service" 2> /dev/null || true
@@ -192,7 +197,7 @@ stop_units() {
 
 remove_units() {
     systemctl disable "$NAME.timer" "$NAME.service" > /dev/null 2>&1 || true
-    rm -f "$UNIT_DIR/$NAME.service" "$UNIT_DIR/$NAME.timer"
+    rm -f "$UNIT_DIR/$NAME.service" "$UNIT_DIR/$NAME.timer" "$COMPOSE_DIR/$NAME.yaml"
     systemctl daemon-reload
     systemctl reset-failed "$NAME.service" "$NAME.timer" 2> /dev/null || true
 }
@@ -273,8 +278,9 @@ restore_previous() {
     fi
     echo "Putting the previous version back" >&2
     if ! write_unit "$UNIT_DIR/$NAME.service" < "$BACKUP/$NAME.service" ||
-        { [ -f "$BACKUP/$NAME.timer" ] && ! write_unit "$UNIT_DIR/$NAME.timer" < "$BACKUP/$NAME.timer"; }; then
-        echo "It could not be written. Copy $BACKUP/$NAME.* to $UNIT_DIR, then run: sudo systemctl daemon-reload" >&2
+        { [ -f "$BACKUP/$NAME.timer" ] && ! write_unit "$UNIT_DIR/$NAME.timer" < "$BACKUP/$NAME.timer"; } ||
+        ! write_compose_file "$BACKUP/$NAME.yaml"; then
+        echo "It could not be written. Copy $BACKUP/$NAME.yaml to $COMPOSE_DIR, the rest to $UNIT_DIR, then run: sudo systemctl daemon-reload" >&2
         BACKUP="" # keep the files
         return
     fi
@@ -294,8 +300,10 @@ install_units() {
     BACKUP=$(mktemp -d)
     render_service > "$BACKUP/new"
     [ -z "$TIMER_LINES" ] || render_timer > "$BACKUP/new-timer"
+    [ "$TYPE" != compose ] || cp "$COMPOSE_FILE" "$BACKUP/new-compose"
     if is_installed; then
         cp -p "$UNIT_DIR/$NAME.service" "$BACKUP/"
+        [ ! -f "$COMPOSE_DIR/$NAME.yaml" ] || cp -p "$COMPOSE_DIR/$NAME.yaml" "$BACKUP/"
         [ ! -f "$UNIT_DIR/$NAME.timer" ] || cp -p "$UNIT_DIR/$NAME.timer" "$BACKUP/"
         ! systemctl is-active --quiet "$NAME.service" "$NAME.timer" || WAS_ACTIVE=yes
     fi
@@ -308,6 +316,7 @@ install_units() {
         remove_units
     fi
     echo "Writing $UNIT_DIR/$NAME.service"
+    write_compose_file "$BACKUP/new-compose"
     write_unit "$UNIT_DIR/$NAME.service" < "$BACKUP/new"
     [ -z "$TIMER_LINES" ] || write_unit "$UNIT_DIR/$NAME.timer" < "$BACKUP/new-timer"
     if ! start_units; then

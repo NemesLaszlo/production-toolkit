@@ -58,7 +58,7 @@ main() {
     ! grep -qsF "$MARKER" "$UNIT_DIR/$name.timer" || systemctl disable --now "$name.timer" > /dev/null 2>&1 || true
     systemctl stop "$name.service" || echo "WARNING: $name did not stop cleanly. See: journalctl -u $name" >&2
     systemctl disable "$name.service" > /dev/null 2>&1 || true
-    rm -f "$unit"
+    rm -f "$unit" "$COMPOSE_DIR/$name.yaml"
     ! grep -qsF "$MARKER" "$UNIT_DIR/$name.timer" || rm -f "$UNIT_DIR/$name.timer"
     systemctl daemon-reload
     systemctl reset-failed "$name.service" 2> /dev/null || true
