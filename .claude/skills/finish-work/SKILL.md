@@ -28,10 +28,14 @@ asks (`AGENTS.md`, How a change lands).
    parallel collide): shellcheck and PSScriptAnalyzer with their finding count, the tests with their pass count, then the contract steps the
    change calls for (the throwaway machines for anything that installs, kind for the chart). Fix every failure through the builder
    agent that owns the file; never weaken a test, a check or an analyzer to pass. Record the numbers.
-4. **Review:** `review-code` must be `clean` for exactly this working tree. If the last clean round's pack exists,
-   run `scope.sh next` on it: an empty delta means the review still holds; anything else is another round. If there
-   was no review yet, run it now.
-5. **Evidence** (`AGENTS.md`, Evidence): every behaviour claim in the report points at a test, a capture, a request
+4. **Review:** `review-code` must be `clean` for exactly this working tree. If the last clean round's pack exists, run
+   `scope.sh next` on it: an empty delta means the review still holds; anything else is another round. This also works
+   after the commit. After a pull or a rebase, start a new `since <repo> <upstream branch>` pack instead: it holds
+   everything that is not on the upstream branch, committed or not, and none of the commits you pulled. A `commits`
+   pack has no next round: run `scope.sh new <a new pack> since <repo> <the commit in the old pack's end file>`. "The
+   scope is empty" means the review still holds; anything else is unreviewed. A `paths` audit reviews no change: the
+   change needs a review of its own. If there was no review yet, run it now.
+5. **Evidence** (`AGENTS.md`, Plans and evidence): every behaviour claim in the report points at a test, a capture, a request
    and response pair or a measured number, saved under `<plan folder>/evidence/` (or `.local/evidence/<slug>/`). Tick
    the plan's verification checklist only with its evidence. Say plainly what was not verified and why.
 6. **Report**, per repo:
@@ -48,8 +52,7 @@ asks (`AGENTS.md`, How a change lands).
    - commit with the agreed message, as the owner: no `Co-Authored-By`, "Generated with" or session lines;
    - push only when asked: `git -C <repo> pull --rebase` first, rerun the checks if it brought changes, then
      `git -C <repo> push`. Never force-push. A conflict you cannot resolve confidently stops the push and is
-     reported;
-   - projects that use this library as a submodule or package are updated afterwards, in their own repos.
+     reported.
 8. **Close:** when the owner says the work is done, set the plan's `status: done`, and on their word move the
    folder to `_Plans/_Done/`. Copy captures the owner wants kept from `.playwright-mcp/` into `evidence/`, then
    offer to delete the leftovers there (they can hold personal data). Work that turned up along the way goes into
