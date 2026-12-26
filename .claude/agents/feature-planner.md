@@ -316,11 +316,12 @@ If the feature changes or new information surfaces:
 
 ## Project notes (production-toolkit)
 
-- A new key names: `linux/lib.sh`, `windows/lib.ps1`, a test on each side, `service.conf.example`, `docs/configuration.md` and the line in
+- A new key needs a change in: `linux/lib.sh`, `windows/lib.ps1`, a test on each side, `service.conf.example`, `docs/configuration.md` and the line in
   `CHANGELOG.md`. Where one platform cannot do it, the plan says how it is refused, or
   where the difference is documented.
 - Think of a service that an older version installed: is it still found, updated and removed?
-- A chart value names: `values.yaml`, `values.schema.json`, `tests/helm.sh`, `version` in `Chart.yaml`, `docs/kubernetes.md` and
+- A chart value needs a change in: `values.yaml`, `values.schema.json` and `version` in `Chart.yaml`, all in `helm/service/`,
+  `tests/helm.sh`, `docs/kubernetes.md` and
   the line in `CHANGELOG.md`.
 - A part in `ai/` is copied and not referenced. It stays short, says what it needs, and its guide names what was not tried
   against a real service.

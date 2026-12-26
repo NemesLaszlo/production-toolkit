@@ -41,7 +41,8 @@ the same as a job, a switch and a limit for each person. Start with a copy of it
 | File | Needs |
 |---|---|
 | `PromptText.cs`, `Section.cs`, `ScoreCheck.cs`, `VectorIndex.cs`, `FileCheck.cs` | nothing |
-| `PromptContext.cs`, `Citations.cs` | `PromptText.cs` |
+| `PromptContext.cs` | `PromptText.cs` |
+| `Citations.cs` | `PromptContext.cs`, `PromptText.cs` |
 | `Catalogue.cs` | `PromptText.cs`, `VectorIndex.cs` and the package `Microsoft.Extensions.AI` |
 | `ModelCall.cs` | the package `Microsoft.Extensions.AI.OpenAI`, because it knows the errors of this client |
 | `AiSetup.cs` | the packages `Microsoft.Extensions.AI.OpenAI`, `Azure.Identity` and `Microsoft.Extensions.Configuration.Binder` |

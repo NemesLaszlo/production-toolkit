@@ -25,13 +25,13 @@ default branch); nothing here creates branches, commits or pushes (`AGENTS.md`, 
 2. **Check the repos** above:
    - a repo the task touches has uncommitted changes that are not this task's: stop and ask. Another session or the
      owner may be mid-task, and the working tree may be the only copy.
-   - a repo is behind its upstream: `git fetch` (`git -C <repo> fetch` for another repo) and say so; pull only when the owner says so.
+   - a repo is behind its upstream: `git fetch` and say so; pull only when the owner says so.
    - a repo is on a branch that is not its default: work there (the owner chose it), and say so once.
    - an open plan under `_Plans/` touches the same files: name it and ask how they relate.
 3. **Read before sizing:** the code the task touches, the tests that cover it, the hard
    invariants in `AGENTS.md`, and `REVIEW.md`. Never plan from memory of the code.
 4. **Size it**, and say which and why in one line:
-   - **small:** a few files, no change to the keys of `service.conf`, chart values, the installation order, accounts or rights, nothing on a sensitive
+   - **small:** a few files, no change to the workflows, the keys of `service.conf`, chart values, the installation order, accounts or rights, nothing on a sensitive
      area (`REVIEW.md`). No plan; build it directly, then `review-code` and `finish-work`.
    - **plan:** anything else. When unsure, plan; recommend it for anything that touches `service.conf`, chart values, the installation order, accounts and rights or a
      sensitive area or more than one repo.

@@ -104,7 +104,8 @@ pipeline, or to a machine for tests.
 - .NET 10 for `ai/dotnet`, Python 3.10 for `ai/search`, Node.js 24 for `site/`. The parts for AI are tested with
   small servers that answer like a model, and the job queue in real databases in Docker. No test needs a key or an account.
 - Services on Windows, IIS and the chart in a cluster need a machine for tests or kind; the pipeline runs them, and also
-  actionlint and the check of external links. No test here reaches Azure AI Search, a model or a cloud. Each guide names what
+  actionlint and the check of external links. No test here uses Azure AI Search, a model or a service
+  in a cloud. Each guide names what
   was not tested.
 
 ### Hard invariants and one-way doors

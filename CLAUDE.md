@@ -11,6 +11,8 @@ own repositories, so everything here has to run once its placeholders are filled
 
 ## Where to work
 
+A file without a folder is in the folder of the one before it, a test class in the test project.
+
 | If the task touches... | Work in | Read first | Proven by |
 |---|---|---|---|
 | A key of `service.conf` | `linux/lib.sh` **and** `windows/lib.ps1` | `docs/configuration.md` | `tests/linux/config.sh`, `tests/windows/Config.Tests.ps1` |
@@ -22,7 +24,7 @@ own repositories, so everything here has to run once its placeholders are filled
 | AI features | `ai/` | `docs/ai/README.md` | `ai/dotnet/AiParts.Tests`, `tests/ai/jobs.sh`, `tests/ai/search_test.py` |
 | The skeleton for coding agents in other repositories | `agents/` | `docs/ai/coding-agents.md` | `tests/ai/factory.sh`; the workflows only by actionlint in the pipeline |
 | A guide or a diagram | `docs/` | the guide next to it | `npm --prefix site run build`, which finds broken links between the pages; the pipeline checks the others |
-| The website | `site/` | the comments in `site/build.mjs` | the same build, and a look at `run preview` |
+| The website | `site/` | the comments in `site/build.mjs` | the same build, and a look at `npm --prefix site run preview` |
 
 `agents/` is a product of this repository. The rules for working **on** it are in `AGENTS.md` and `.claude/`. Do not mix them
 up.
@@ -71,4 +73,4 @@ Each agent ends with project notes: what matters in this repo for its job.
   the builder that owns each file → `review-code`.
 - A new key: one task for both platforms with their tests, then one for `docs/configuration.md`, `service.conf.example`, the
   guides and `CHANGELOG.md`.
-- A new guide: Clean Code Architect (text, diagram, its line in `site/build.mjs`) → a look at the built website.
+- A new guide: Clean Code Architect (text, diagram, and of `site/` only its line in the list of pages) → a look at the built website.
