@@ -1,6 +1,6 @@
 ---
 name: start-work
-description: Use at the start of any code change, before the first edit ("add X", "fix Y", "let's support RANGE parameters", "pick up the plan in _Plans/..."), and when resuming work from a _Plans folder. Reads the state of every repo in the workspace, checks nothing else is in flight, sizes the change, and for anything non-trivial gets a plan written into _Plans/<topic>-YYYY-MM/, reviewed with review-plan and approved by the owner before code starts.
+description: Use at the start of any code change, before the first edit ("add X", "fix Y", "let's add a key for the memory limit", "pick up the plan in _Plans/..."), and when resuming work from a _Plans folder. Reads the state of every repo in the workspace, checks nothing else is in flight, sizes the change, and for anything non-trivial gets a plan written into _Plans/<topic>-YYYY-MM/, reviewed with review-plan and approved by the owner before code starts.
 argument-hint: "[task, or a _Plans folder to resume]"
 allowed-tools: Bash(bash .claude/scripts/repos.sh*), Bash(git fetch*), Bash(git status*), Bash(git log*), Bash(git branch*)
 ---
@@ -25,15 +25,15 @@ default branch); nothing here creates branches, commits or pushes (`AGENTS.md`, 
 2. **Check the repos** above:
    - a repo the task touches has uncommitted changes that are not this task's: stop and ask. Another session or the
      owner may be mid-task, and the working tree may be the only copy.
-   - a repo is behind its upstream: `git -C <repo> fetch` and say so; pull only when the owner says so.
+   - a repo is behind its upstream: `git fetch` (`git -C <repo> fetch` for another repo) and say so; pull only when the owner says so.
    - a repo is on a branch that is not its default: work there (the owner chose it), and say so once.
    - an open plan under `_Plans/` touches the same files: name it and ask how they relate.
 3. **Read before sizing:** the code the task touches, the tests that cover it, the hard
    invariants in `AGENTS.md`, and `REVIEW.md`. Never plan from memory of the code.
 4. **Size it**, and say which and why in one line:
-   - **small:** a few files, no public API or type mapping change, nothing on a sensitive
+   - **small:** a few files, no change to the keys of `service.conf`, chart values, the installation order, accounts or rights, nothing on a sensitive
      area (`REVIEW.md`). No plan; build it directly, then `review-code` and `finish-work`.
-   - **plan:** anything else. When unsure, plan; recommend it for anything that touches the public API, the type mapping or a
+   - **plan:** anything else. When unsure, plan; recommend it for anything that touches `service.conf`, chart values, the installation order, accounts and rights or a
      sensitive area or more than one repo.
 5. **Write the plan** (plan size): create `_Plans/<topic>-YYYY-MM/` and run `plan-feature` with the task, the folder
    path and what step 3 found. It writes `PLAN.md` from `plan-template.md` (this folder). Ask the owner the open

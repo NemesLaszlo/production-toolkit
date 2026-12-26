@@ -205,7 +205,7 @@ Once tasks are validated, build and validate the implementation plan.
 - **File coverage**: Are all files that need changes identified? Missing files?
 - **Implementation order**: Are steps in the right order? Are there hidden dependencies between steps?
 - **Testing strategy**: Sufficient coverage? Unit tests for logic, integration tests for boundaries, e2e for critical paths?
-- **Compatibility**: Does the public API, a connection string key, the type mapping or an error message change? What must users of the library do?
+- **Compatibility**: Does a key of `service.conf`, a chart value, an option, an exit code or the way installed services are found change? What must the owner of an installed service do?
 - **Risk areas**: Complex integrations, breaking changes, performance concerns, third-party API limits?
 - **Verification plan**: How do we prove it works? Manual test steps + automated test expectations
 - **Evidence plan**: What before/after proof each task will produce (AGENTS.md, Plans and evidence): a test that fails without the change, request and response pairs, or measured numbers
@@ -314,3 +314,15 @@ If the feature changes or new information surfaces:
 3. **Update the plan** — Show what changed and why
 4. **Re-confirm agent assignments** — Ensure they still make sense
 
+## Project notes (production-toolkit)
+
+- A new key names: `linux/lib.sh`, `windows/lib.ps1`, a test on each side, `service.conf.example`, `docs/configuration.md` and the line in
+  `CHANGELOG.md`. Where one platform cannot do it, the plan says how it is refused, or
+  where the difference is documented.
+- Think of a service that an older version installed: is it still found, updated and removed?
+- A chart value names: `values.yaml`, `values.schema.json`, `tests/helm.sh`, `version` in `Chart.yaml`, `docs/kubernetes.md` and
+  the line in `CHANGELOG.md`.
+- A part in `ai/` is copied and not referenced. It stays short, says what it needs, and its guide names what was not tried
+  against a real service.
+
+- `REVIEW.md` has the project lenses `safe-update`, `both-platforms` and `least-privilege`. Answer them in the plan.
