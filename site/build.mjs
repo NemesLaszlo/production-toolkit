@@ -18,9 +18,9 @@ const dist = path.join(site, 'dist');
 // Every page: [file, address, label in the navigation, note on the start page]
 const groups = [
   { title: 'Start here', icon: 'flag', lead: 'What it does, and which way fits your application.', pages: [
-    ['README.md', 'overview', 'Overview', 'What you get, and how it works'],
+    ['README.md', 'overview', 'Overview', 'What you get, how it works'],
     ['docs/new-project.md', 'new-project', 'Start a new project', 'From the idea to production'],
-    ['docs/choosing.md', 'choosing', 'Which way to run it', 'Program, container, Compose or Kubernetes'],
+    ['docs/choosing.md', 'choosing', 'Which way to run it', 'Program, container or cluster'],
     ['docs/configuration.md', 'configuration', 'service.conf', 'Every key of the one file'],
   ] },
   { title: 'Production guides', icon: 'server', lead: 'From an empty server or cluster to the first users, step by step.', pages: [
@@ -55,7 +55,7 @@ const groups = [
     ['docs/security.md', 'security', 'Security', 'Rights, secrets, a checklist'],
     ['docs/hardening.md', 'hardening', 'Hardening', 'Every setting, and why'],
     ['docs/operations.md', 'operations', 'Operations', 'Updates, versions, backups'],
-    ['docs/troubleshooting.md', 'troubleshooting', 'Troubleshooting', 'From the message to the reason'],
+    ['docs/troubleshooting.md', 'troubleshooting', 'Troubleshooting', 'From message to reason'],
   ] },
   { title: 'Project', icon: 'book', lead: 'Why it is built like this, what is new, and how to help.', pages: [
     ['docs/design.md', 'design', 'Design', 'Decisions, lessons and tests'],
