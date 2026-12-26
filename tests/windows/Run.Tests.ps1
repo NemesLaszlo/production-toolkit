@@ -75,7 +75,8 @@ while ([DateTime]::Now -lt $end) {
         $writer = Start-Process $exe -WindowStyle Hidden -PassThru -ArgumentList (ConvertTo-CommandLine @(
                 '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$TestDrive\writer.ps1", $log))
         while (-not (Test-Path $log)) { Start-Sleep -Milliseconds 100 }
-        while (-not $writer.HasExited) { $lines = @(Get-LogTail 'a' 20) }
+        while (-not $writer.HasExited) { $null = Get-LogTail 'a' 20 }
+        $lines = @(Get-LogTail 'a' 20)
         $lines | Should -HaveCount 20
         $lines[-1] | Should -BeLike 'line 60 *'
     }
