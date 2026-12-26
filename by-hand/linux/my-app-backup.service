@@ -1,0 +1,25 @@
+# An encrypted copy of the data in another place, with restic. my-app-backup.timer starts it every night.
+# Guide: docs/by-hand/linux.md
+[Unit]
+Description=Backup of my-app
+Wants=network-online.target
+After=network-online.target
+# When the backup goes to a folder where another computer is mounted: without the mount, there is no backup and an error
+#RequiresMountsFor=/mnt/backup
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/my-app-backup/restic.env
+Environment=RESTIC_CACHE_DIR=/var/cache/my-app-backup
+CacheDirectory=my-app-backup
+# What is saved. --host is the name in the list of backups
+ExecStart=/usr/bin/restic backup --host my-app /var/lib/my-app /opt/my-app/my-app.env /etc/systemd/system/my-app.service
+# What stays: the last 14 days, and one for each of the last 6 months
+ExecStart=/usr/bin/restic forget --host my-app --keep-daily 14 --keep-monthly 6 --prune
+# Can it still be read? Another part of it every night
+ExecStart=/usr/bin/restic check --read-data-subset=5%%
+TimeoutStartSec=2h
+# Not "strict": the backup may go to a folder of this server.
+ProtectSystem=full
+PrivateTmp=yes
+NoNewPrivileges=yes

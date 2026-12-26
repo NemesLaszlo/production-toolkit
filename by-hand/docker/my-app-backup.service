@@ -1,0 +1,11 @@
+# A copy of the volume every night. my-app-backup.timer starts it. Guide: docs/by-hand/docker.md
+[Unit]
+Description=Backup of my-app
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# The volume, the folder for the copies, and how many days they stay
+ExecStart=/opt/my-app/backup.sh my-app_data /var/backups/my-app 14
+TimeoutStartSec=2h

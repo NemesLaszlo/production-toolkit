@@ -1,0 +1,36 @@
+# One application with its volume, in the strict way. Guide: docs/by-hand/docker.md
+# Copy it to /opt/my-app, and change the lines below CHANGE.
+name: my-app
+services:
+  app:
+    # CHANGE: your image. Always a fixed version, never latest
+    image: ghcr.io/me/my-app:1.0.0
+    # After a crash, and after a restart of the server
+    restart: unless-stopped
+    ports:
+      # CHANGE: the port on this server, then the one in the container. Only this server can reach it: without 127.0.0.1, the
+      # port is open to everybody, past the firewall.
+      - "127.0.0.1:8080:8080"
+    # CHANGE: the settings. Passwords belong into my-app.env
+    environment:
+      LOG_LEVEL: info
+    env_file: my-app.env
+    volumes:
+      # CHANGE: the folder in the container that has to survive an update. Everything outside of it is gone then.
+      - data:/data
+    # No rights of root, no way to get more, and no writing outside of /data and /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    # The most that it may use. "docker stats" shows what it needs.
+    mem_limit: 1g
+    pids_limit: 500
+    # The default log grows until the disk is full.
+    logging: { driver: local }
+    stop_grace_period: 30s
+    # update.sh needs a health check to find out whether a new version works. When the image has none, and curl is in it:
+    #healthcheck: { test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"], interval: 10s, start_period: 30s }
+
+volumes:
+  data:

@@ -1,0 +1,58 @@
+# One program as a systemd service, with few rights. Guide: docs/by-hand/linux.md
+# Copy it to /etc/systemd/system, and change the lines below CHANGE.
+[Unit]
+Description=my-app
+Wants=network-online.target
+After=network-online.target
+# Try again for as long as it takes. Otherwise systemd gives up after five quick failures.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=my-app
+WorkingDirectory=/opt/my-app/current
+# CHANGE: what starts it, with the whole path
+ExecStart=/usr/bin/dotnet MyApp.dll
+# CHANGE: the settings. 127.0.0.1: only this server can reach it, and a reverse proxy makes it public
+Environment=ASPNETCORE_URLS=http://127.0.0.1:8080
+Environment=DATA_FOLDER=/var/lib/my-app
+EnvironmentFile=/opt/my-app/my-app.env
+
+# It comes back after a crash, and gets 30 seconds to finish its work when it stops.
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+# What .NET and Java return after an ordinary stop
+SuccessExitStatus=143
+
+# The only folder that it can write to: /var/lib/my-app
+StateDirectory=my-app
+StateDirectoryMode=0750
+UMask=0027
+
+# Everything else is closed. What each line does: docs/hardening.md
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

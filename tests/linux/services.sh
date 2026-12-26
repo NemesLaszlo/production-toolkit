@@ -682,6 +682,381 @@ test_compose_update_asks_which_image() {
     [[ "$out" == *"FIX   service.conf, or the toolkit, has changed"* ]] || die "$out"
 }
 
+# The guides in docs/by-hand promise that their commands work, so these tests take them from the page and run them.
+sudo() { "$@"; }
+# An editor needs a person. A test says in edit() what this person would do.
+sudoedit() {
+    [ -f "$1" ] || die "$1 does not exist"
+    ! declare -F edit > /dev/null || edit "$1"
+}
+apt-get() { [[ "$*" =~ ^(update|install\ -y\ (restic|nginx|apache2))$ ]] || die "apt-get $*"; } # restic comes from its image, the others are in the machine
+
+# section <page> <start of the heading> [sed expression...]: runs the bash blocks below this heading, with changes
+# Below a line that starts with "Ubuntu and Debian" or "Rocky, AlmaLinux and RHEL", the blocks count for these systems only, until a line
+# that starts with **.
+section() {
+    local page="$REPO/docs/by-hand/$1" heading="$2" code other="Ubuntu and Debian"
+    [ ! -e /etc/debian_version ] || other="Rocky, AlmaLinux and RHEL"
+    shift 2
+    code=$(awk -v heading="## $heading" -v other="$other" '
+        /^## / { on = index($0 " ", heading " ") == 1 }
+        /^(## |\*\*|Ubuntu and Debian|Rocky, AlmaLinux and RHEL)/ { skip = index($0, other) == 1 }
+        /^```/ { if (block) { block = 0; next } block = on && !skip && $0 == "```bash"; next }
+        block' "$page")
+    [ -n "$code" ] || die "there are no commands below '$heading'"
+    [ "$#" -eq 0 ] || code=$(sed -E "${@/#/-e}" <<< "$code")
+    RAN+=("$heading")
+    eval "$code"
+}
+
+# every_section_ran <page>: a new step without a test must not go unnoticed
+every_section_ran() {
+    local heading
+    while read -r heading; do
+        [[ " ${RAN[*]} " == *" ${heading%% *} "* ]] || die "nothing has run the commands below: $heading"
+    done < <(awk '/^## / { heading = substr($0, 4) } /^```bash/ { print heading }' "$REPO/docs/by-hand/$1" | sort -u)
+}
+
+# The guides get the toolkit from GitHub. Here it is this working copy.
+git() { [ "$*" == "clone https://github.com/NemesLaszlo/production-toolkit.git /opt/production-toolkit" ] || die "git $*"; }
+ln -sfn "$REPO" /opt/production-toolkit
+BY_HAND=/opt/production-toolkit/by-hand
+
+test_by_hand_linux() {
+    trap 'set +e; systemctl disable --now my-app my-app-backup.timer; rm -rf /etc/systemd/system/my-app* /opt/my-app /etc/my-app-backup /var/lib/my-app /tmp/publish /tmp/restored /mnt/ptk-repository /usr/bin/restic; systemctl daemon-reload; userdel my-app' EXIT
+    local version RAN=() out update=("$BY_HAND/linux/update.sh" my-app)
+    local address=http://127.0.0.1:8080/health
+    # publish <version>: what a person has built and copied to the server
+    publish() {
+        rm -rf /tmp/publish
+        mkdir -p /tmp/publish
+        sed "s/VERSION/$1/" > /tmp/publish/server.py << 'EOT'
+import http.server, os, time
+assert "VERSION" != "9.0.0", "this version is broken"
+open(os.environ["DATA_FOLDER"] + "/marker", "a").write("VERSION\n")
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if "VERSION" == "9.1.0": time.sleep(600)
+        self.send_response(200); self.end_headers(); self.wfile.write(b"VERSION " + os.environ["SECRET"].encode())
+http.server.ThreadingHTTPServer(("127.0.0.1", 8080), Handler).serve_forever()
+EOT
+    }
+    # shellcheck disable=SC2329 # sudoedit calls it
+    edit() {
+        case "$1" in
+            */my-app.env) grep -q SECRET "$1" || echo SECRET=from-the-file >> "$1" ;;
+            */my-app.service) sed -i 's|^ExecStart=.*|ExecStart=/usr/bin/python3 server.py|' "$1" ;;
+            */restic.env) printf '%s\n' RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x > "$1" ;;
+        esac
+    }
+    publish 1.0.0
+    section linux.md 1
+    section linux.md 2
+    section linux.md 3
+    # Once more, as somebody does who is not sure whether it worked: the password is still there, and still closed.
+    section linux.md 2 '/useradd/d'
+    section linux.md 3
+    [ "$(cat /opt/my-app/my-app.env)" == SECRET=from-the-file ] || die "the second time has emptied the file with the passwords"
+    [ "$(stat -c '%U %a' /opt/my-app/my-app.env)" == "root 600" ] || die "others can read the passwords"
+    section linux.md 4
+    out=$(systemd-analyze verify /etc/systemd/system/my-app.service 2>&1) || true
+    ! grep -q my-app <<< "$out" || die "$out"
+    out=$(section linux.md 5 2>&1) || die "$out"
+    [[ "$out" == *"It answers."* ]] || die "$out"
+    grep -q '127.0.0.1:8080' <<< "$out" || die "the page does not show where it listens: $out"
+    RAN+=(5)
+    expect "1.0.0 from-the-file" curl -fsS http://127.0.0.1:8080/
+    expect enabled systemctl is-enabled my-app
+    [ "$(stat -c %U "/proc/$(systemctl show -p MainPID --value my-app)")" == my-app ] || die "wrong account"
+    out=$(systemd-analyze security my-app --no-pager | tail -n 1 | grep -oE '[0-9]+\.[0-9]')
+    awk -v score="$out" 'BEGIN { exit !(score < 2) }' || die "the page promises less than 2, and it is $out"
+
+    publish 1.1.0
+    section linux.md 6
+    expect "1.1.0 from-the-file" curl -fsS http://127.0.0.1:8080/
+    refuse 2 "runs 1.1.0 already" "${update[@]}" 1.1.0 "$address"
+    refuse 2 "There is no folder" "${update[@]}" 7.0.0 "$address"
+    refuse 2 "is not a version" "${update[@]}" ../1.0.0 "$address"
+    refuse 2 "is not an address" "${update[@]}" 1.0.0 127.0.0.1:8080
+    refuse 2 "There is no /etc/systemd/system/other.service" "${update[0]}" other 1.0.0 "$address"
+    for version in 9.0.0 9.1.0; do # one that ends at once, and one that accepts a request and never answers
+        publish "$version"
+        cp -R /tmp/publish "/opt/my-app/releases/$version"
+        chmod o+w "/opt/my-app/releases/$version/server.py"
+        refuse 2 "Not only root can change" "${update[@]}" "$version" "$address"
+        chmod -R u=rwX,go=rX "/opt/my-app/releases/$version"
+        refuse 1 "releases/1.1.0 runs again." "${update[@]}" "$version" "$address" 8
+        expect "1.1.0 from-the-file" curl -fsS http://127.0.0.1:8080/
+    done
+    # A lost connection in the middle
+    "${update[@]}" 9.1.0 "$address" 60 > /dev/null 2>&1 &
+    for _ in $(seq 20); do [ "$(readlink /opt/my-app/current)" != releases/9.1.0 ] || break; sleep 0.5; done
+    refuse 2 "Another update of my-app is running" "${update[@]}" 1.0.0 "$address"
+    kill -HUP $!
+    ! wait $! || die "it should end with an error"
+    expect "1.1.0 from-the-file" curl -fsS http://127.0.0.1:8080/
+    # The same when the terminal is gone, or whoever reads the messages: the way back must not end at its first message.
+    python3 - "${update[@]}" 9.1.0 "$address" 8 << 'EOT' || die "without its terminal, it ends with another exit code"
+import os, pty, sys, time
+pid, terminal = pty.fork()
+if pid == 0: os.execv(sys.argv[1], sys.argv[1:])
+time.sleep(3)
+os.close(terminal)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) != 1)
+EOT
+    expect "1.1.0 from-the-file" curl -fsS http://127.0.0.1:8080/
+    code=0
+    "${update[@]}" 9.1.0 "$address" 8 2>&1 | true || code=${PIPESTATUS[0]}
+    [ "$code" -eq 1 ] || die "exit code $code without a reader"
+    expect "1.1.0 from-the-file" curl -fsS http://127.0.0.1:8080/
+    # The link cannot be changed: that is not a success
+    mkdir /opt/my-app/current.new
+    refuse 2 "could not be changed" "${update[@]}" 1.0.0 "$address"
+    rm -r /opt/my-app/current.new
+    chmod 777 /opt/my-app/releases
+    refuse 2 "Not only root can change /opt/my-app/releases." "${update[@]}" 1.0.0 "$address"
+    chmod 755 /opt/my-app/releases
+    # A proxy of the company knows nothing about this server
+    expect "1.0.0 runs" env http_proxy=http://127.0.0.1:9 "${update[@]}" 1.0.0 "$address"
+    kill -9 "$(systemctl show -p MainPID --value my-app)"
+    wait_for 20 curl -fsS http://127.0.0.1:8080/
+
+    # The real restic, with a folder in the place of the storage
+    docker create --name ptk-restic-binary restic/restic:0.20.0 > /dev/null
+    docker cp -q ptk-restic-binary:/usr/bin/restic /usr/bin/restic
+    docker rm ptk-restic-binary > /dev/null
+    section linux.md 7
+    expect "Result=success" systemctl show -p Result my-app-backup.service
+    expect "my-app-backup.timer" systemctl list-timers --no-pager
+    systemctl start my-app-backup || die "the second run fails: $(log my-app-backup)"
+    RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x restic restore latest --target /tmp/restored > /dev/null
+    cmp /var/lib/my-app/marker /tmp/restored/var/lib/my-app/marker || die "the restored data is different"
+    # A place that is gone is an error, and not a new and empty repository
+    mv /mnt/ptk-repository /mnt/ptk-away
+    ! systemctl start my-app-backup 2> /dev/null || die "a backup without its place counts as good"
+    [ ! -e /mnt/ptk-repository ] || die "it has created a new place"
+    rm -rf /mnt/ptk-away
+
+    section linux.md 9
+    ! active my-app || die "it still runs"
+    [ -f /var/lib/my-app/marker ] && [ -f /opt/my-app/my-app.env ] || die "the data is gone"
+    every_section_ran linux.md
+}
+
+test_by_hand_docker() {
+    trap 'set +e; cd /; docker rm -f ptk-other; docker compose -p my-app down -v; systemctl disable --now my-app-backup.timer; rm -rf /etc/systemd/system/my-app-backup* /opt/my-app /var/backups/my-app; systemctl daemon-reload; docker rmi $(docker images -q ghcr.io/me/my-app)' EXIT
+    local version RAN=() out image=ghcr.io/me/my-app update=("$BY_HAND/docker/update.sh" /opt/my-app)
+    # An application with a data folder of its own and a health check. In 9.0.0, the check never succeeds.
+    # Nobody knows about 9.1.0 for a long time.
+    for version in 1.0.0 1.1.0 9.0.0 9.1.0; do
+        docker build -q -t "$image:$version" - > /dev/null << EOT
+FROM nginx/nginx-unprivileged:1.31-alpine
+USER root
+RUN mkdir /data && chown 101 /data && echo $version > /usr/share/nginx/html/health
+USER 101
+HEALTHCHECK --interval=$([ "$version" == 9.1.0 ] && echo 600 || echo 1)s --retries=3 CMD [ $version != 9.0.0 ] && wget -qO- http://127.0.0.1:8080/health
+EOT
+    done
+    # shellcheck disable=SC2329 # sudoedit calls it
+    edit() { [[ "$1" != *.env ]] || grep -q SECRET "$1" || echo "SECRET='from \$the #file'" >> "$1"; }
+    section docker.md 2
+    section docker.md 2
+    [ "$(stat -c '%U %a' /opt/my-app/my-app.env)" == "root 600" ] || die "others can read the passwords"
+    section docker.md 3
+    section docker.md 4
+    expect 1.0.0 curl -fsS http://127.0.0.1:8080/health
+    expect 'from $the #file' docker exec my-app-app-1 printenv SECRET
+    [ "$(docker port my-app-app-1)" == "8080/tcp -> 127.0.0.1:8080" ] || die "it is open to others: $(docker port my-app-app-1)"
+    expect '[ALL] true [no-new-privileges:true] 1073741824 500 local' docker inspect -f \
+        '{{.HostConfig.CapDrop}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.LogConfig.Type}}' my-app-app-1
+    docker exec my-app-app-1 sh -c 'echo kept > /data/marker'
+
+    section docker.md 5
+    expect 1.1.0 curl -fsS http://127.0.0.1:8080/health
+    cp /opt/my-app/compose.yaml /tmp/before.yaml
+    refuse 2 "is not a version" "${update[@]}" "$image:latest"
+    refuse 2 "is not an image with a version" "${update[@]}" "$image"
+    refuse 2 "has no line with this image" "${update[@]}" ghcr.io/me/other:1.0.0
+    refuse 2 "could not be downloaded" "${update[@]}" "$image:7.0.0"
+    refuse 1 "The version from before runs again." "${update[@]}" "$image:9.0.0" 30
+    cmp /tmp/before.yaml /opt/my-app/compose.yaml || die "the file has changed"
+    expect 1.1.0 curl -fsS http://127.0.0.1:8080/health
+    expect kept docker exec my-app-app-1 cat /data/marker
+    # Nobody reads the messages any more
+    code=0
+    "${update[@]}" "$image:9.0.0" 30 2>&1 | head -n 1 > /dev/null || code=${PIPESTATUS[0]}
+    [ "$code" -eq 1 ] || die "exit code $code without a reader"
+    cmp /tmp/before.yaml /opt/my-app/compose.yaml || die "the file has changed"
+    expect 1.1.0 curl -fsS http://127.0.0.1:8080/health
+    # The terminal is closed in the middle, which reaches everything that runs in it
+    setsid "${update[@]}" "$image:9.1.0" 100 > /dev/null 2>&1 &
+    wait_for 30 bash -c '[ "$(docker inspect -f "{{.Config.Image}}" my-app-app-1)" == ghcr.io/me/my-app:9.1.0 ]'
+    refuse 2 "Another update is running" "${update[@]}" "$image:1.0.0"
+    kill -HUP -- "-$!"
+    code=0
+    wait $! || code=$?
+    [ "$code" -eq 1 ] || die "exit code $code after the terminal was closed"
+    cmp /tmp/before.yaml /opt/my-app/compose.yaml || die "the file has changed"
+    expect 1.1.0 curl -fsS http://127.0.0.1:8080/health
+    # Ctrl+C, and once more during the way back. Docker listens for this key itself, and must not stop the version from before.
+    python3 - "${update[@]}" "$image:9.1.0" 100 << 'EOT' || die "Ctrl+C ends it with another exit code"
+import os, pty, subprocess, sys, threading, time
+pid, terminal = pty.fork()
+if pid == 0: os.execv(sys.argv[1], sys.argv[1:])
+output = bytearray()
+def read():
+    try:
+        while True: output.extend(os.read(terminal, 1000))
+    except OSError: pass
+threading.Thread(target=read, daemon=True).start()
+def wait_for(condition):
+    end = time.time() + 40
+    while not condition():
+        if time.time() > end: sys.exit("nothing happens: " + output.decode())
+        time.sleep(0.1)
+image = ["docker", "inspect", "-f", "{{.Config.Image}} {{.State.Running}}", "my-app-app-1"]
+wait_for(lambda: subprocess.run(image, capture_output=True, text=True).stdout.strip() == sys.argv[3] + " true")
+os.write(terminal, b"\x03")
+wait_for(lambda: b"Starting the version from before" in output)
+for _ in range(4):
+    time.sleep(0.5)
+    os.write(terminal, b"\x03")
+code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+sys.exit(0 if code == 1 and b"The version from before runs again." in output else f"exit code {code}: " + output.decode())
+EOT
+    cmp /tmp/before.yaml /opt/my-app/compose.yaml || die "the file has changed"
+    expect 1.1.0 curl -fsS http://127.0.0.1:8080/health
+    mkdir /opt/my-app/compose.yaml.update
+    refuse 2 "could not be written" "${update[@]}" "$image:1.0.0"
+    cmp /tmp/before.yaml /opt/my-app/compose.yaml || die "the file has changed"
+
+    # The backup, and the restore after a loss. The two blocks of this step run one after the other, so the loss is in between.
+    section docker.md 6 's|^file=|docker exec my-app-app-1 rm /data/marker; docker exec my-app-app-1 touch /data/later; &|'
+    expect "Result=success" systemctl show -p Result my-app-backup.service
+    expect kept docker exec my-app-app-1 cat /data/marker
+    ! docker exec my-app-app-1 test -e /data/later || die "a file from after the backup is still there"
+    expect ./later tar -tzf /var/backups/my-app/before-restore-*.tar.gz
+    [ "$(docker exec my-app-app-1 stat -c %u /data /data/marker | sort -u)" == 101 ] || die "the owner has changed"
+    docker exec my-app-app-1 touch /data/new || die "it cannot write any more"
+    [ "$(stat -c %a /var/backups/my-app)" == 700 ] || die "others can read the backups"
+    # A damaged or missing archive stops before anything is deleted
+    head -c 40 /var/backups/my-app/data-*.tar.gz > /tmp/damaged.tar.gz
+    refuse 2 "is not complete" "$BY_HAND/docker/restore.sh" /opt/my-app my-app_data /tmp/damaged.tar.gz
+    refuse 2 "There is no" "$BY_HAND/docker/restore.sh" /opt/my-app my-app_data /var/backups/my-app/
+    # A restore goes on when nobody reads its messages any more
+    docker exec my-app-app-1 touch /data/later
+    "$BY_HAND/docker/restore.sh" /opt/my-app my-app_data /var/backups/my-app/data-*.tar.gz 2>&1 | true
+    expect kept docker exec my-app-app-1 cat /data/marker
+    ! docker exec my-app-app-1 test -e /data/later || die "the restore has stopped in the middle"
+    docker run -d --name ptk-other -v my-app_data:/data alpine:3.25 sleep 600 > /dev/null
+    refuse 2 "Another container uses my-app_data: /ptk-other" "$BY_HAND/docker/restore.sh" /opt/my-app my-app_data /var/backups/my-app/data-*.tar.gz
+    docker rm -f ptk-other > /dev/null
+    expect kept docker exec my-app-app-1 cat /data/marker
+    refuse 2 "This needs a volume" "$BY_HAND/docker/backup.sh"
+    # Only old ones are deleted, and no volume is created by a typing error
+    touch -d "20 days ago" /var/backups/my-app/data-old.tar.gz
+    refuse 2 "nosuch" "$BY_HAND/docker/backup.sh" ptk_nosuch /var/backups/my-app
+    [ -e /var/backups/my-app/data-old.tar.gz ] || die "it has deleted something without a new backup"
+    "$BY_HAND/docker/backup.sh" my-app_data /var/backups/my-app 14 > /dev/null
+    [ ! -e /var/backups/my-app/data-old.tar.gz ] || die "the old one is still there"
+    ! docker volume inspect ptk_nosuch > /dev/null 2>&1 || die "it has created a volume"
+
+    section docker.md 8
+    [ -z "$(docker ps -aq --filter label=com.docker.compose.project=my-app)" ] || die "it is still there"
+    docker volume inspect my-app_data > /dev/null || die "the data is gone"
+    every_section_ran docker.md
+}
+
+# What both guides for HTTPS need, and what a test machine cannot do: a firewall, SELinux, and a certificate from the internet
+prepare_https() {
+    live=/etc/letsencrypt/live/app.example.com
+    # shellcheck disable=SC2329 # the commands of the page call them
+    {
+        dnf() { [[ "$*" =~ ^install\ -y\ (nginx|httpd\ mod_ssl)$ ]] || die "dnf $*"; }
+        ufw() { :; }
+        setsebool() { :; }
+        firewall-cmd() { :; }
+        certbot() {
+            mkdir -p "$live"
+            openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=app.example.com -addext subjectAltName=DNS:app.example.com \
+                -keyout "$live/privkey.pem" -out "$live/fullchain.pem" 2> /dev/null
+        }
+    }
+    echo "127.0.0.1 app.example.com" >> /etc/hosts
+    work=$(mktemp -d)
+    cat > "$work/server.py" << 'EOT'
+import http.server
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.send_response(200); self.end_headers()
+    def do_GET(self):
+        self.do_HEAD()
+        self.wfile.write(" ".join(self.headers.get(name, "-") for name in ("Host", "X-Forwarded-Proto", "X-Forwarded-For")).encode())
+http.server.HTTPServer(("127.0.0.1", 8080), Handler).serve_forever()
+EOT
+    systemd-run -q --unit ptk-backend python3 "$work/server.py"
+    wait_for 20 curl -fsS http://127.0.0.1:8080/
+    cd "$work"
+    touch fullchain.pem privkey.pem
+}
+
+# shellcheck disable=SC2329 # the traps call it
+clean_https() {
+    systemctl stop ptk-backend
+    rm -rf /etc/letsencrypt /etc/ssl/my-app "$work"
+    hosts=$(grep -v app.example.com /etc/hosts)
+    echo "$hosts" > /etc/hosts
+}
+
+# The steps after the installation are the same for both servers: https_works <page>
+https_works() {
+    local out
+    section "$1" 2
+    [ "$(stat -c %a /etc/ssl/my-app/privkey.pem)" == 600 ] || die "others can read the key"
+    section "$1" 3
+    # For a moment after a reload, processes with the old and the new configuration answer in turn
+    wait_for 20 bash -c 'for _ in $(seq 10); do curl -sI http://app.example.com | grep -i "^location: https" || exit 1; sleep 0.1; done'
+    out=$(section "$1" 5 's/^curl /curl --insecure /; s/:8080/:8081/')
+    grep -qi '^location: https://app.example.com/' <<< "$out" || die "HTTP does not lead to HTTPS: $out"
+    grep -q '^HTTP/.* 200' <<< "$out" || die "the application does not answer: $out"
+    grep -q '^refused, good' <<< "$out" || die "old TLS is accepted: $out"
+    RAN+=(5)
+    expect "app.example.com https 127.0.0.1" curl --insecure -fsS -H 'X-Forwarded-For: 1.2.3.4' https://app.example.com/
+    ! curl --insecure -sI https://app.example.com/ | grep -i strict-transport || die "it binds browsers to HTTPS too early"
+    [ "$1" == https.md ] || expect "the old site" curl -fsS http://www.example.com/
+    section "$1" 6
+    wait_for 10 bash -c 'curl --insecure -sI https://app.example.com/ | grep -i strict-transport-security'
+    section "$1" Remove
+    # On the RHEL family, Apache has a site for HTTPS of its own, which may answer now.
+    wait_for 10 bash -c '! curl --insecure -fsS https://app.example.com/ | grep "app.example.com https"'
+    every_section_ran "$1"
+}
+
+test_by_hand_https() {
+    trap 'set +e; systemctl disable --now nginx; rm -f /etc/nginx/conf.d/my-app.conf; clean_https' EXIT
+    local RAN=()
+    prepare_https
+    section https.md 1
+    systemctl start nginx # Debian starts it at the installation
+    https_works https.md
+}
+
+test_by_hand_apache() {
+    trap 'set +e; systemctl disable --now "$server"; rm -f /etc/apache2/sites-*/my-app.conf /etc/httpd/conf.d/{my-app,00-existing}.conf; clean_https' EXIT
+    # The trap needs the others also after the end of this function.
+    local RAN=()
+    server=httpd
+    [ ! -e /etc/debian_version ] || server=apache2
+    prepare_https
+    echo "127.0.0.1 www.example.com # app.example.com" >> /etc/hosts
+    echo "the old site" > /var/www/html/index.html
+    section https-apache.md 1
+    # The page says how a site that was there before survives
+    [ "$server" == apache2 ] || awk '/^```/ { on = $0 == "```apache"; next } on' "$REPO/docs/by-hand/https-apache.md" > /etc/httpd/conf.d/00-existing.conf
+    https_works https-apache.md
+    expect "the old site" curl -fsS http://www.example.com/
+}
+
 # Every step of docs/production/docker.md that does not need the internet.
 test_production_example_survives_the_loss_of_its_data() {
     trap 'remove_app example-production-offsite; remove_app example-production-backup; remove_app example-production

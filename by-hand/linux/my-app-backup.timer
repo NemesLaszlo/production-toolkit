@@ -1,0 +1,10 @@
+[Unit]
+Description=Backup of my-app every night
+
+[Timer]
+OnCalendar=*-*-* 03:00
+# When the server was off at that time, soon after it starts
+Persistent=true
+
+[Install]
+WantedBy=timers.target
