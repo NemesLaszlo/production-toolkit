@@ -2,6 +2,17 @@
 
 What users notice, newest first. There are no releases: `main` is what counts, and a server takes a fixed commit.
 
+## 2026-12-26
+
+- nginx, Apache and IIS: other sites cannot show the application in a frame any more, unless its own `X-Frame-Options` or
+  `frame-ancestors` in its content security policy allows it. A server gets this when you set up its proxy again, and with IIS and
+  win-acme at the next renewal after an update of the toolkit. If other sites are meant to embed the application, read
+  [Security headers](docs/reverse-proxy.md#security-headers) first.
+- IIS: `setup.ps1` has the switches `-Hsts` and `-AllowFrames`. `Strict-Transport-Security` that was switched on by hand in `web.config` got
+  lost at the next certificate renewal: use `-Hsts` instead.
+- Windows: an update that fails goes back to the old version also when the service writes into its log at that moment. Showing the last log
+  lines could end `install.ps1` before that.
+
 ## 2026-12-25
 
 The first version.

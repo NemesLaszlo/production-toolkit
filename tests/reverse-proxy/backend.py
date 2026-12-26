@@ -1,9 +1,11 @@
 """The application behind the proxy: answers with what it received, and accepts WebSockets."""
 import base64
+import gzip
 import hashlib
 import json
 import os
 import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -13,6 +15,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("Upgrade", "").lower() == "websocket":
             self.accept_websocket()
+        elif self.path == "/stream":
+            self.stream()
         else:
             self.answer()
 
@@ -29,11 +33,29 @@ class Handler(BaseHTTPRequestHandler):
 
     def answer(self, received=0):
         body = json.dumps({"server": socket.gethostname(), "path": self.path, "received": received, "headers": dict(self.headers)}).encode()
-        self.send_response(200)
+        self.send_response(404 if self.path == "/missing" else 200)
         self.send_header("Content-Type", "application/json")
+        if self.path == "/compressed":
+            body = gzip.compress(body)
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
+        if self.path == "/no-frames":
+            self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
         self.wfile.write(body)
+
+    def stream(self):
+        """Server-sent events: one at once, and one three seconds later."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("X-Accel-Buffering", "no")  # for nginx, see docs/reverse-proxy.md
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for data, pause in ((b"data: first\n\n", 3), (b"data: second\n\n", 0)):
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+            self.wfile.flush()
+            time.sleep(pause)
+        self.wfile.write(b"0\r\n\r\n")
 
     def accept_websocket(self):
         # The fixed text is part of the protocol, RFC 6455.

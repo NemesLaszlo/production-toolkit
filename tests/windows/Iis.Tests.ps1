@@ -53,6 +53,29 @@ Describe 'IIS as a reverse proxy' {
         $headers | Should -Not -Match 'X-Powered-By|Microsoft-IIS'
     }
 
+    It 'can switch HSTS on and allow frames, and back' {
+        $setup = @{ ServerName = $name; Upstream = '127.0.0.1:8080'; Thumbprint = $thumbprint }
+        $ask = { param($path) (curl.exe --silent --include --insecure --retry 5 --retry-all-errors --resolve "${name}:443:127.0.0.1" "https://$name$path") -join "`n" }
+        # Also when the whole server has the header already
+        $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
+        & $appcmd set config -section:system.webServer/httpProtocol "/+customHeaders.[name='Strict-Transport-Security',value='max-age=60']" /commit:apphost
+        $LASTEXITCODE | Should -Be 0
+        try {
+            & "$repo\reverse-proxy\iis\setup.ps1" @setup -Hsts -AllowFrames
+            $headers = & $ask '/'
+        } finally { & $appcmd set config -section:system.webServer/httpProtocol "/-customHeaders.[name='Strict-Transport-Security']" /commit:apphost }
+        $LASTEXITCODE | Should -Be 0
+        $headers | Should -Not -Match 'max-age=60'
+        $headers | Should -Match ' 200 '
+        $headers | Should -Match 'Strict-Transport-Security: max-age=31536000'
+        $headers | Should -Not -Match 'X-Frame-Options'
+        & $ask '/no-frames' | Should -Match 'X-Frame-Options: DENY'
+        & "$repo\reverse-proxy\iis\setup.ps1" @setup
+        $headers = & $ask '/'
+        $headers | Should -Match 'X-Frame-Options: SAMEORIGIN'
+        $headers | Should -Not -Match 'Strict-Transport-Security'
+    }
+
     It 'refuses a certificate that is not there' {
         { & "$repo\reverse-proxy\iis\setup.ps1" -ServerName $name -Upstream 127.0.0.1:8080 -Thumbprint ('0' * 40) } | Should -Throw '*no certificate*'
     }

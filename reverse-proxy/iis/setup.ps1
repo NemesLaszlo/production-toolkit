@@ -4,7 +4,8 @@ Puts IIS in front of one application, with HTTPS.
 
 .DESCRIPTION
 Run it as an administrator. It creates a site that holds nothing but the web.config from this folder. Run it again to
-change a value or to use a new certificate. Other sites stay as they are, except for the settings of Application Request
+change a value or to use a new certificate. Every run writes web.config anew, so changes made by hand in the site are
+lost: use the switches, or change the file in this folder. Other sites stay as they are, except for the settings of Application Request
 Routing, which IIS only has once for the whole server.
 
 Needs IIS with WebSockets, URL Rewrite and Application Request Routing, see docs/reverse-proxy.md.
@@ -18,6 +19,13 @@ Where the application listens, such as 127.0.0.1:8080.
 .PARAMETER Thumbprint
 The certificate in the store "Local Computer, Personal". This lists them: Get-ChildItem Cert:\LocalMachine\My
 
+.PARAMETER Hsts
+Browsers then refuse plain HTTP for this host for a year, also when HTTPS breaks. Use it when HTTPS has worked for some days.
+
+.PARAMETER AllowFrames
+For an application that other sites are meant to embed. Without it, they cannot show the application in a frame, unless the
+application itself says something else.
+
 .EXAMPLE
 .\reverse-proxy\iis\setup.ps1 -ServerName app.example.com -Upstream 127.0.0.1:8080 -Thumbprint 1A2B...
 #>
@@ -25,7 +33,9 @@ The certificate in the store "Local Computer, Personal". This lists them: Get-Ch
 param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$')][string]$ServerName,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9.-]+:\d+$')][string]$Upstream,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$Thumbprint
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$Thumbprint,
+    [switch]$Hsts,
+    [switch]$AllowFrames
 )
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
@@ -68,7 +78,22 @@ foreach ($name in 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_FOR
 # ---- The site
 $null = New-Item -ItemType Directory $Folder -Force
 $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'web.config'))
-[System.IO.File]::WriteAllText("$Folder\web.config", $text.Replace('__SERVER_NAME__', $ServerName).Replace('__UPSTREAM__', $Upstream))
+$config = New-Object System.Xml.XmlDocument
+$config.PreserveWhitespace = $true
+$config.LoadXml($text.Replace('__SERVER_NAME__', $ServerName).Replace('__UPSTREAM__', $Upstream))
+if ($AllowFrames) {
+    foreach ($rule in @($config.SelectNodes("//outboundRules/rule[match/@serverVariable='RESPONSE_X_Frame_Options']"))) { $null = $rule.ParentNode.RemoveChild($rule) }
+}
+# IIS refuses the whole file when a header is there twice, also when the other one is set for the whole server: remove it first.
+if ($Hsts -and -not $config.SelectSingleNode("//customHeaders/add[@name='Strict-Transport-Security']")) {
+    foreach ($element in 'remove', 'add') {
+        $header = $config.CreateElement($element)
+        $header.SetAttribute('name', 'Strict-Transport-Security')
+        if ($element -eq 'add') { $header.SetAttribute('value', 'max-age=31536000') }
+        $null = $config.SelectSingleNode('//customHeaders').AppendChild($header)
+    }
+}
+$config.Save("$Folder\web.config")
 if (-not (& $AppCmd list apppool "/name:$Site")) { Invoke-Checked $AppCmd @('add', 'apppool', "/name:$Site", '/managedRuntimeVersion:') }
 if (-not (& $AppCmd list site "/name:$Site")) {
     Invoke-Checked $AppCmd @('add', 'site', "/name:$Site", "/physicalPath:$Folder", "/bindings:http/*:80:$ServerName,https/*:443:$ServerName")

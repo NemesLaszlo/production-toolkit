@@ -239,7 +239,8 @@ Test-NetConnection app.example.com -Port 8080                # TcpTestSucceeded:
 ```
 
 What the configuration does: [Reverse proxy](../reverse-proxy.md). When all of this has worked for some days, switch on
-`Strict-Transport-Security` in `web.config`.
+`Strict-Transport-Security`: run `setup.ps1` again with `-Hsts`. With win-acme, run the command above again with `-Hsts` in
+`--scriptparameters`, otherwise the next renewal switches it off.
 
 ## 8 Backup and restore
 

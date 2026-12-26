@@ -43,6 +43,45 @@ BeforeAll {
     }
 }
 
+Describe 'Get-LogTail' {
+    BeforeEach {
+        $script:log = Join-Path $TestDrive 'tail.log'
+        Mock Get-LogFile { return $log }
+    }
+
+    It 'returns the last lines' {
+        Get-LogTail 'a' 3 | Should -BeNullOrEmpty -Because 'there is no file'
+        [System.IO.File]::WriteAllText($log, '')
+        Get-LogTail 'a' 3 | Should -BeNullOrEmpty
+        [System.IO.File]::WriteAllText($log, "a`r`nb")
+        Get-LogTail 'a' 3 | Should -Be @('a', 'b')
+        [System.IO.File]::WriteAllText($log, "a`r`nb`r`n`r`n$([char]0xe1)`r`n")
+        Get-LogTail 'a' 3 | Should -Be @('b', '', "$([char]0xe1)")
+    }
+
+    # install.ps1 shows these lines before it goes back to the old version, so an error here would stop that.
+    It 'does not fail while somebody writes the log' {
+        $ErrorActionPreference = 'Stop'
+        Set-Content "$TestDrive\writer.ps1" @'
+param([string]$File)
+$end = [DateTime]::Now.AddSeconds(8)
+while ([DateTime]::Now -lt $end) {
+    $out = New-Object System.IO.StreamWriter (New-Object System.IO.FileStream $File, 'Create', 'Write', 'ReadWrite, Delete')
+    $out.AutoFlush = $true
+    foreach ($i in 1..60) { $out.WriteLine("line $i " + ('x' * ($i * 7 % 90))) }
+    $out.Dispose()
+}
+'@
+        $writer = Start-Process $exe -WindowStyle Hidden -PassThru -ArgumentList (ConvertTo-CommandLine @(
+                '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$TestDrive\writer.ps1", $log))
+        while (-not (Test-Path $log)) { Start-Sleep -Milliseconds 100 }
+        while (-not $writer.HasExited) { $null = Get-LogTail 'a' 20 }
+        $lines = @(Get-LogTail 'a' 20)
+        $lines | Should -HaveCount 20
+        $lines[-1] | Should -BeLike 'line 60 *'
+    }
+}
+
 Describe 'run.ps1' {
     It 'logs the output, passes variables and stops a program with Ctrl+C' {
         $run = Start-Run 'polite' @'

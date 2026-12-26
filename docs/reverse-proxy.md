@@ -12,7 +12,8 @@ and 443, upload limits and slow clients, and the application needs no special ri
 | IIS | [`reverse-proxy/iis`](../reverse-proxy/iis) | Windows Server 2022, tested on 2025 |
 
 All of them do the same: HTTP goes to HTTPS, TLS 1.2 and 1.3, WebSockets, 50 MB per upload, 5 minutes of silence before a
-connection is closed. On Linux, take nginx unless Apache already runs on the server. On Windows, take IIS.
+connection is closed, and no [frames in other sites](#security-headers). On Linux, take nginx unless Apache already runs on
+the server. On Windows, take IIS.
 
 For several servers, [`reverse-proxy/haproxy`](../reverse-proxy/haproxy/haproxy.cfg) is a load balancer in front of them:
 [Several servers](production/several-servers.md).
@@ -142,6 +143,32 @@ RemoteIPHeader        X-Forwarded-For
 RemoteIPInternalProxy 10.0.0.5
 ```
 
+## Security headers
+
+Some headers of an answer tell the browser what a page may do. The proxy sends the first one here, and the second once you
+switch it on. The others are up to the application, and so are all of them in Kubernetes: the Gateway adds none.
+
+| Header | Who sends it | What it does |
+|---|---|---|
+| `X-Frame-Options` | the proxy, as `SAMEORIGIN`, when the application does not | Other sites cannot show the application in a frame and trick users into clicks they do not see |
+| `Strict-Transport-Security` | the proxy, once you switch it on | Browsers use HTTPS only. Switch it on when HTTPS has worked for some days, unless the application sends it already |
+| `Content-Security-Policy` | the application | Says where scripts, styles and pictures may come from. The strongest one against foreign scripts, and the one that needs testing |
+| `X-Content-Type-Options: nosniff` | the application | The browser believes the stated type of a file, which matters for uploads that users can open |
+| `Referrer-Policy` | the application | Which part of an address other sites get to see |
+
+**Is the application meant to be embedded in another site?** Then let it send
+`Content-Security-Policy: frame-ancestors 'self' https://portal.example.com` with the sites that may do so. Browsers follow it
+and ignore `X-Frame-Options`. Or switch it off in the proxy: remove the marked lines for nginx or Apache, and use
+`-AllowFrames` for IIS.
+
+**IIS:** every run of `setup.ps1` writes `web.config` anew, also the one after a certificate renewal. Changes made by hand in the
+site are lost then. Use the switches `-Hsts` and `-AllowFrames`, and with win-acme add them to `--scriptparameters`.
+
+In nginx, an `add_header` inside a `location` switches off all those outside of it. Repeat them there.
+
+Two sites check the headers of a public address: [Mozilla Observatory](https://developer.mozilla.org/en-US/observatory) and
+[securityheaders.com](https://securityheaders.com).
+
 ## Limits to adapt
 
 | Limit | nginx | Apache | IIS |
@@ -174,5 +201,5 @@ size.
 ## Tests
 
 `tests/reverse-proxy.sh` starts both servers in Docker, in the oldest supported version and a current one, and checks
-the redirect, TLS, the headers (forged ones too), a WebSocket and the upload limit from the outside.
+the redirect, TLS, the headers (forged ones too), frames, compressed and streamed answers, a WebSocket and the upload limit from the outside.
 `tests/windows/Iis.Tests.ps1` installs IIS on a machine for tests and runs the same checks against it.

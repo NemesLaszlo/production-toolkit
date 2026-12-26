@@ -12,6 +12,7 @@ import time
 
 host, name, certificate = sys.argv[1:]
 tls = ssl.create_default_context(cafile=certificate)
+tls.minimum_version = ssl.TLSVersion.TLSv1_2
 
 
 def ask():
