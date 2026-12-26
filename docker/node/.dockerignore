@@ -1,0 +1,24 @@
+# What Docker must not copy into the image: secrets, the history of Git, and what the build makes itself.
+.git
+.github
+**/.env*
+**/*.env
+**/.netrc
+**/.npmrc
+**/.pypirc
+**/credentials*.json
+**/*.sqlite3
+**/*.key
+**/*.p12
+**/*.pfx
+# A public certificate that the application needs has to be let in again, below this line: !certs/company-ca.pem
+**/*.pem
+Dockerfile
+.dockerignore
+service.conf
+compose*.yaml
+node_modules
+dist
+build
+coverage
+npm-debug.log*
