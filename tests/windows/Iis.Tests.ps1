@@ -58,12 +58,12 @@ Describe 'IIS as a reverse proxy' {
         $ask = { param($path) (curl.exe --silent --include --insecure --retry 5 --retry-all-errors --resolve "${name}:443:127.0.0.1" "https://$name$path") -join "`n" }
         # Also when the whole server has the header already
         $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
-        $forAll = "customHeaders.[name='Strict-Transport-Security',value='max-age=60']"
-        & $appcmd set config -section:system.webServer/httpProtocol "/+$forAll" /commit:apphost
+        & $appcmd set config -section:system.webServer/httpProtocol "/+customHeaders.[name='Strict-Transport-Security',value='max-age=60']" /commit:apphost
         $LASTEXITCODE | Should -Be 0
-        & "$repo\reverse-proxy\iis\setup.ps1" @setup -Hsts -AllowFrames
-        $headers = & $ask '/'
-        & $appcmd set config -section:system.webServer/httpProtocol "/-customHeaders.[name='Strict-Transport-Security']" /commit:apphost
+        try {
+            & "$repo\reverse-proxy\iis\setup.ps1" @setup -Hsts -AllowFrames
+            $headers = & $ask '/'
+        } finally { & $appcmd set config -section:system.webServer/httpProtocol "/-customHeaders.[name='Strict-Transport-Security']" /commit:apphost }
         $LASTEXITCODE | Should -Be 0
         $headers | Should -Not -Match 'max-age=60'
         $headers | Should -Match ' 200 '

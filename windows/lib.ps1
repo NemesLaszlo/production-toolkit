@@ -405,7 +405,18 @@ function Remove-InstallFolder([string]$Name) {
     if (Test-Path -LiteralPath $folder) { Write-Warning "The folder $folder could not be deleted: $($result.Error)" }
 }
 
+# Not with Get-Content -Tail, which can fail with a NullReferenceException while the service writes into the file.
 function Get-LogTail([string]$Name, [int]$Lines = 20) {
-    $file = Get-LogFile $Name
-    if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Tail $Lines -Encoding UTF8 }
+    $last = New-Object 'System.Collections.Generic.Queue[string]'
+    try {
+        $stream = New-Object System.IO.FileStream((Get-LogFile $Name), 'Open', 'Read', ([System.IO.FileShare]'ReadWrite, Delete'))
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { return }
+    try {
+        $reader = New-Object System.IO.StreamReader($stream) # UTF-8
+        while ($null -ne ($line = $reader.ReadLine())) {
+            $last.Enqueue($line)
+            if ($last.Count -gt $Lines) { $null = $last.Dequeue() }
+        }
+    } finally { $stream.Dispose() }
+    return $last.ToArray()
 }
