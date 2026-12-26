@@ -151,7 +151,7 @@ switch it on. The others are up to the application, and so are all of them in Ku
 | Header | Who sends it | What it does |
 |---|---|---|
 | `X-Frame-Options` | the proxy, as `SAMEORIGIN`, when the application does not | Other sites cannot show the application in a frame and trick users into clicks they do not see |
-| `Strict-Transport-Security` | the proxy, once you switch it on | Browsers use HTTPS only. Switch it on when HTTPS has worked for some days |
+| `Strict-Transport-Security` | the proxy, once you switch it on | Browsers use HTTPS only. Switch it on when HTTPS has worked for some days, unless the application sends it already |
 | `Content-Security-Policy` | the application | Says where scripts, styles and pictures may come from. The strongest one against foreign scripts, and the one that needs testing |
 | `X-Content-Type-Options: nosniff` | the application | The browser believes the stated type of a file, which matters for uploads that users can open |
 | `Referrer-Policy` | the application | Which part of an address other sites get to see |

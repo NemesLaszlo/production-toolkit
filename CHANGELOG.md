@@ -4,10 +4,10 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 
 ## 2026-12-26
 
-- nginx, Apache and IIS: other sites cannot show the application in a frame any more, unless it sends its own `X-Frame-Options` or a
-  content security policy with `frame-ancestors`. A server gets this when you set up its proxy again, and with
-  IIS and win-acme at the next renewal after an update of the toolkit. If other sites are meant to embed
-  the application, read [Security headers](docs/reverse-proxy.md#security-headers) first.
+- nginx, Apache and IIS: other sites cannot show the application in a frame any more, unless its own `X-Frame-Options` or
+  `frame-ancestors` in its content security policy allows it. A server gets this when you set up its proxy again, and with IIS and
+  win-acme at the next renewal after an update of the toolkit. If other sites are meant to embed the application, read
+  [Security headers](docs/reverse-proxy.md#security-headers) first.
 - IIS: `setup.ps1` has the switches `-Hsts` and `-AllowFrames`. `Strict-Transport-Security` that was switched on by hand in `web.config` got
   lost at the next certificate renewal: use `-Hsts` instead.
 

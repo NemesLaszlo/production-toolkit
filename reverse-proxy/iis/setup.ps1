@@ -84,12 +84,14 @@ $config.LoadXml($text.Replace('__SERVER_NAME__', $ServerName).Replace('__UPSTREA
 if ($AllowFrames) {
     foreach ($rule in @($config.SelectNodes("//outboundRules/rule[match/@serverVariable='RESPONSE_X_Frame_Options']"))) { $null = $rule.ParentNode.RemoveChild($rule) }
 }
-# IIS refuses the whole file when a header is in it twice.
+# IIS refuses the whole file when a header is there twice, also when the other one is set for the whole server: remove it first.
 if ($Hsts -and -not $config.SelectSingleNode("//customHeaders/add[@name='Strict-Transport-Security']")) {
-    $header = $config.CreateElement('add')
-    $header.SetAttribute('name', 'Strict-Transport-Security')
-    $header.SetAttribute('value', 'max-age=31536000')
-    $null = $config.SelectSingleNode('//customHeaders').AppendChild($header)
+    foreach ($element in 'remove', 'add') {
+        $header = $config.CreateElement($element)
+        $header.SetAttribute('name', 'Strict-Transport-Security')
+        if ($element -eq 'add') { $header.SetAttribute('value', 'max-age=31536000') }
+        $null = $config.SelectSingleNode('//customHeaders').AppendChild($header)
+    }
 }
 $config.Save("$Folder\web.config")
 if (-not (& $AppCmd list apppool "/name:$Site")) { Invoke-Checked $AppCmd @('add', 'apppool', "/name:$Site", '/managedRuntimeVersion:') }
