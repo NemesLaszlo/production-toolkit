@@ -1,7 +1,10 @@
-# How service.conf is read and what the plan looks like. Needs no administrator rights and no Docker.
+# How service.conf is read, what the plan looks like, what new.ps1 writes and what an update changes in the files. Needs no
+# administrator rights and no Docker.
 BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
+    . (Join-Path $repo 'windows\config.ps1')
+    . (Join-Path $repo 'windows\checks.ps1')
     $work = Join-Path $TestDrive 'my app'
     $null = New-Item -ItemType Directory $work
     Copy-Item "$env:SystemRoot\System32\where.exe" "$work\app.exe"
@@ -13,6 +16,11 @@ BeforeAll {
     }
     function Get-ProgramPlan([string[]]$Lines) { return Get-Plan (@('NAME=app', 'TYPE=program', 'COMMAND=./app.exe') + $Lines) }
     function Get-DockerPlan([string[]]$Lines) { return Get-Plan (@('NAME=app', 'TYPE=docker', 'IMAGE=nginx:1') + $Lines) }
+    function Get-SitePlan([string[]]$Lines) { return Get-Plan (@('NAME=app', 'TYPE=iis', 'SITE_FOLDER=./releases/1.0.0', 'HOST_NAME=App.example.com') + $Lines) }
+    # Runs one of the scripts as a user would. toolkit.ps1 is in the folder above.
+    function Invoke-Script([string]$Script, [string[]]$Arguments) {
+        return Invoke-Tool (Get-Process -Id $PID).Path (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\$Script.ps1") + $Arguments)
+    }
 }
 
 Describe 'service.conf' {
@@ -59,8 +67,32 @@ Describe 'service.conf' {
         @{ Line = 'SCHEDULE=*/5 * * * *'; Message = '*is not understood*' }
         @{ Line = 'SCHEDULE=daily 24:00'; Message = '*is not understood*' }
         @{ Line = 'SCHEDULE=every 100h'; Message = '*is not understood*' }
+        @{ Line = 'SITE_FOLDER=.'; Message = 'SITE_FOLDER cannot be used with TYPE=program*' }
+        @{ Line = 'HOST_NAME=x'; Message = 'HOST_NAME cannot be used with TYPE=program*' }
+        @{ Line = 'CERTIFICATE=x'; Message = 'CERTIFICATE cannot be used with TYPE=program*' }
+        @{ Line = 'WORKING_FOLDER=./missing'; Message = 'WORKING_FOLDER *missing does not exist.' }
     ) {
         { Get-ProgramPlan $Line } | Should -Throw $Message
+    }
+
+    It 'starts a program in WORKING_FOLDER, or next to service.conf without it' {
+        $null = New-Item -ItemType Directory "$work\releases\1.0.0\data" -Force
+        (Get-ProgramPlan @()).WorkingFolder | Should -Be $work
+        (Get-ProgramPlan 'WORKING_FOLDER=./releases/1.0.0').WorkingFolder | Should -Be "$work\releases\1.0.0"
+        { Get-ProgramPlan 'WORKING_FOLDER=./releases/1.0.0', 'WRITABLE_PATH=./releases' } | Should -Throw '*contains the program or service.conf*'
+        (Get-ProgramPlan 'WORKING_FOLDER=./releases/1.0.0', 'WRITABLE_PATH=./releases/1.0.0/data').WritablePaths | Should -Be "$work\releases\1.0.0\data"
+        { Get-ProgramPlan 'WORKING_FOLDER=./releases/1.0.0', 'NATIVE_SERVICE=yes' } | Should -Throw 'WORKING_FOLDER cannot be used with NATIVE_SERVICE=yes*'
+        { Get-DockerPlan 'WORKING_FOLDER=.' } | Should -Throw 'WORKING_FOLDER cannot be used with TYPE=docker*'
+    }
+
+    It 'says what runs, without arguments that can be secrets' {
+        $null = New-Item -ItemType Directory "$work\releases\1.0.0" -Force
+        (Get-ProgramPlan 'ARGUMENT=--password=x').Runs | Should -Be './app.exe'
+        (Get-ProgramPlan 'ARGUMENT=--password=x', 'ARGUMENT=releases/1.0.0/app.dll').Runs | Should -Be 'releases/1.0.0/app.dll'
+        (Get-ProgramPlan 'WORKING_FOLDER=./releases/1.0.0', 'ARGUMENT=releases/1.0.0/app.dll').Runs | Should -Be './releases/1.0.0'
+        (Get-DockerPlan @()).Runs | Should -Be 'nginx:1'
+        Set-Content "$work\two.yaml" 'services:', '  a:', '    image: "me/b:2" # new', '  b: { }', '    image: me/a:1', '#   image: me/c:1', '    image: me/a:1'
+        (Get-Plan 'NAME=app', 'TYPE=compose', 'COMPOSE_FILE=two.yaml').Runs | Should -Be 'me/a:1, me/b:2'
     }
 
     It 'refuses the name "<_>"' -ForEach '', 'App', 'my_app', '..\x', 'a b', '1app' {
@@ -120,6 +152,518 @@ Describe 'Docker' {
     }
 }
 
+Describe 'IIS' {
+    BeforeAll {
+        $site = "$work\releases\1.0.0"
+        $null = New-Item -ItemType Directory $site -Force
+        $script:thumbprint = 'ab' * 20
+    }
+    BeforeEach { Set-Content "$site\web.config" '<configuration><location path="."><system.webServer><aspNetCore processPath="dotnet" /></system.webServer></location></configuration>' }
+
+    It 'gives a site an account of its own' {
+        $plan = Get-SitePlan "CERTIFICATE=$thumbprint", 'ENV=A=b', 'WRITABLE_PATH=./data', 'HEALTH_URL=https://app.example.com/health', 'STOP_TIMEOUT=45'
+        $plan.Account | Should -Be 'IIS AppPool\app'
+        $plan.SiteFolder | Should -Be $site
+        $plan.HostName | Should -BeExactly 'app.example.com'
+        $plan.Certificate | Should -BeExactly $thumbprint.ToUpperInvariant()
+        $plan.WritablePaths | Should -Be "$work\data"
+        $plan.AspNetCore | Should -BeTrue
+        $plan.ErrorPages | Should -BeFalse
+        $plan.Runs | Should -Be './releases/1.0.0'
+        $plan.ReadFiles | Should -Contain "$site\web.config"
+        (Get-SitePlan 'ACCOUNT=DOMAIN\app$').Account | Should -Be 'DOMAIN\app$'
+    }
+
+    It 'knows the number of that account before IIS has created it' {
+        # From the documentation of Windows
+        Get-AccountSid 'IIS AppPool\DefaultAppPool' | Should -Be 'S-1-5-82-3006700770-424185619-1745488364-794895919-4004696415'
+    }
+
+    It 'keeps secrets out of what -Print shows' {
+        Set-Content "$work\site.env" 'PASSWORD=secret-in-file'
+        $null = Get-SitePlan 'ENV_FILE=./site.env'
+        $result = Invoke-Script 'windows\install' '-Config', "$work\service.conf", '-Print'
+        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+        $result.Output | Should -Not -BeLike '*secret-in-file*'
+    }
+
+    It 'refuses <Line>' -ForEach @(
+        @{ Line = 'COMMAND=x'; Message = 'COMMAND cannot be used with TYPE=iis*' }
+        @{ Line = 'WORKING_FOLDER=.'; Message = 'WORKING_FOLDER cannot be used with TYPE=iis*' }
+        @{ Line = 'SCHEDULE=daily 03:00'; Message = 'SCHEDULE cannot be used with TYPE=iis*' }
+        @{ Line = 'NO_RESTART_EXIT_CODE=3'; Message = 'NO_RESTART_EXIT_CODE cannot be used with TYPE=iis*' }
+        @{ Line = 'ACCOUNT=LOCAL SERVICE'; Message = '*managed service account*' }
+        @{ Line = 'CERTIFICATE=ab cd'; Message = '*40 characters*' }
+        @{ Line = 'WRITABLE_PATH=./releases'; Message = '*contains the site or service.conf*' }
+        @{ Line = 'WRITABLE_PATH=./releases/1.0.0/uploads'; Message = '*is in SITE_FOLDER*' }
+        @{ Line = 'HEALTH_URL=http://127.0.0.1/'; Message = '*has to start with http://app.example.com/*' }
+        @{ Line = 'HEALTH_URL=https://app.example.com/'; Message = '*has to start with http://app.example.com/*' }
+        @{ Line = 'HEALTH_URL=http://app.example.com.evil/'; Message = '*has to start with*' }
+        @{ Line = 'STOP_TIMEOUT=0'; Message = '*at least 1*' }
+    ) {
+        { Get-SitePlan $Line } | Should -Throw $Message
+    }
+
+    It 'refuses a site that would send service.conf to everybody' {
+        { Get-Plan 'NAME=app', 'TYPE=iis', 'SITE_FOLDER=.', 'HOST_NAME=a.example.com' } | Should -Throw '*the whole world could read it*'
+    }
+
+    It 'refuses a .NET application without web.config, and one that IIS cannot read' {
+        Set-Content "$site\web.config" '<configuration>'
+        { Get-SitePlan @() } | Should -Throw 'IIS cannot read*web.config*'
+        Remove-Item "$site\web.config"
+        (Get-SitePlan @()).AspNetCore | Should -BeFalse
+        Set-Content "$site\app.runtimeconfig.json" '{}'
+        try { { Get-SitePlan @() } | Should -Throw '*without its web.config*' } finally { Remove-Item "$site\app.runtimeconfig.json" }
+    }
+}
+
+Describe 'Another version' {
+    It 'accepts <_>' -ForEach '1.4.0', 'v1.4.0', '1355', '1.0', '2026.12.1-rc.1', 'sha-3f2a1b', ('1' * 128) { Test-Version $_ | Should -BeTrue }
+
+    It 'refuses "<_>"' -ForEach '', 'latest', 'whoami', '1.4.0; calc', '1.4.0 ', "1.4.0`n", '-1', '.1', '../1', '1/2', '1@sha256', '$1', ('1' * 129) { Test-Version $_ | Should -BeFalse }
+
+    It 'changes <Text>' -ForEach @(
+        @{ Before = 'releases/'; Text = 'COMMAND=./releases/1.0.0/app.exe'; Expected = 'COMMAND=./releases/2.0/app.exe' }
+        @{ Before = 'releases/'; Text = 'COMMAND=.\releases\v1.0.0-rc.1\app.exe'; Expected = 'COMMAND=.\releases\2.0\app.exe' }
+        @{ Before = 'releases/'; Text = "ARGUMENT=releases/1`r`n# ARGUMENT=releases/1`rWINDOWS_COMMAND=releases/1 releases/1`n"; Expected = "ARGUMENT=releases/2.0`r`n# ARGUMENT=releases/1`rWINDOWS_COMMAND=releases/2.0 releases/2.0`n" }
+        @{ Before = 'releases/'; Text = "ENV=NOTES=https://example.com/releases/latest`nLINUX_SITE_FOLDER=releases/1"; Expected = "ENV=NOTES=https://example.com/releases/latest`nLINUX_SITE_FOLDER=releases/2.0" }
+        @{ Before = 'releases/'; Text = "ENV_FILE=./releases/1/app.env`nWINDOWS_ENV_FILE=releases\1\app.env"; Expected = "ENV_FILE=./releases/2.0/app.env`nWINDOWS_ENV_FILE=releases\2.0\app.env" }
+        @{ Before = 'nginx:'; Text = "$([char]0xFEFF)IMAGE=nginx:1.0"; Expected = "$([char]0xFEFF)IMAGE=nginx:2.0" }
+        @{ Before = 'nginx:'; Text = "$([char]0xEF)$([char]0xBB)$([char]0xBF)IMAGE=nginx:1.0"; Expected = "$([char]0xEF)$([char]0xBB)$([char]0xBF)IMAGE=nginx:2.0" }
+        @{ Before = 'nginx:'; Text = "IMAGE=nginx:1.0`n  image: me/nginx:latest"; Expected = "IMAGE=nginx:2.0`n  image: me/nginx:latest" }
+        @{ Before = 'nginx:'; Text = "services:`n  nginx:`n    image: nginx:1`n    volumes: [nginx:/data]"; Expected = "services:`n  nginx:`n    image: nginx:2.0`n    volumes: [nginx:/data]" }
+        @{ Before = 'r:5000/a.b:'; Text = '- "image": "r:5000/a.b:1"'; Expected = '- "image": "r:5000/a.b:2.0"' }
+    ) {
+        (Get-VersionedText @{ f = $Text } $Before '2.0').f | Should -BeExactly $Expected
+    }
+
+    It 'looks at every line for a text that somebody has given' {
+        (Get-VersionedText @{ f = "TAG=v1`n# TAG=v1" } 'TAG=v' '2.0' -AnyLine).f | Should -BeExactly "TAG=v2.0`n# TAG=v1"
+        (Get-VersionedText @{ f = 'ENV=X=releases/1' } 'releases/' '2.0' -AnyLine).f | Should -BeExactly 'ENV=X=releases/2.0'
+        # It counts as it is, also in the middle of a word.
+        (Get-VersionedText @{ f = 'IMAGE=ghcr.io/me/my-app:1.0.0' } 'my-app:' '2.0' -AnyLine).f | Should -BeExactly 'IMAGE=ghcr.io/me/my-app:2.0'
+        { Get-VersionedText @{ f = 'IMAGE=ghcr.io/me/my-app:1.0.0' } 'my-app:' '2.0' } | Should -Throw "'my-app:' is not in*"
+    }
+
+    It 'names the lines that keep the version from before' {
+        $script:notes = @()
+        Mock Write-Host { $script:notes += "$Object" }
+        $text = "COMMAND=./releases/1.0.0/app.exe`nENV=LIBRARY=./releases/1.0.0/lib`n# ENV=releases/1.0.0`nENV=OLD=releases/0.9`nENV=LONG=releases/1.0.0-rc`nARGUMENT=releases\1.1\x`nENV=A=.\releases\1.1\a;releases/1.1"
+        (Get-VersionedText @{ 'a.conf' = $text } 'releases/' '2.0')['a.conf'] | Should -BeExactly $text.Replace('COMMAND=./releases/1.0.0', 'COMMAND=./releases/2.0').Replace('ARGUMENT=releases\1.1', 'ARGUMENT=releases\2.0')
+        $notes | Should -Be 'NOTE: these lines name the version from before as well, and stay as they are:', '  a.conf, line 2: releases/1.0.0', '  a.conf, line 7: releases/1.1'
+        $script:notes = @()
+        $null = Get-VersionedText @{ f = "IMAGE=app:1`nENV=NEXT=app:2" } 'app:' '3'
+        $notes | Should -BeNullOrEmpty
+    }
+
+    It 'refuses a file in the place of a folder for each version: <_>' -ForEach 'releases/app-1.0.0.jar', '.\releases\1.0.0.ZIP', 'releases/1.0.0.tar.gz --quiet' {
+        { Get-VersionedText @{ f = "#`nARGUMENT=$_" } 'releases/' '2.0' } | Should -Throw '*has to be a version*f, line 2'
+        { Get-VersionedText @{ f = "#`nARGUMENT=$_" } 'releases/' '2.0' -AnyLine } | Should -Throw '*has to be a version*f, line 2'
+    }
+
+    It 'names the file and the line of what is no version' {
+        { Get-VersionedText @{ 'a.conf' = "#`nIMAGE=app:1"; 'b.yaml' = "x:`r`n  y:`r`n    image: app:latest`r`n    image: app:1@sha256:0" } 'app:' '2.0' } |
+            Should -Throw "*Correct:*b.yaml, line 3*b.yaml, line 4"
+    }
+
+    It 'refuses <Text>' -ForEach @(
+        @{ Text = 'image: app:1.0.0@sha256:00'; Message = '*has to be a version*' }
+        @{ Text = 'image: app:${TAG}'; Message = '*has to be a version*' }
+        @{ Text = 'image: app:latest'; Message = '*has to be a version*' }
+        @{ Text = "image: app:1.0`nimage: app:1.0+x"; Message = '*has to be a version*' }
+        @{ Text = "# image: app:1.0`nimage: me/app:1.0"; Message = "'app:' is not in*" }
+    ) {
+        { Get-VersionedText @{ f = $Text } 'app:' '2.0' } | Should -Throw $Message
+    }
+
+    It 'finds out what stands in front of the version' {
+        $config = { param($Lines) [System.IO.File]::WriteAllLines("$work\service.conf", [string[]]$Lines); Read-ServiceConfig "$work\service.conf" }
+        Get-VersionPrefix (& $config 'TYPE=docker', 'IMAGE=r.example.com:5000/me/app:1.0') '' | Should -Be 'r.example.com:5000/me/app:'
+        Get-VersionPrefix (& $config 'TYPE=docker', 'IMAGE=app:1.0@sha256:00') '' | Should -Be 'app:'
+        Get-VersionPrefix (& $config 'TYPE=program', 'COMMAND=x') '' | Should -Be 'releases/'
+        Get-VersionPrefix (& $config 'TYPE=iis') '' | Should -Be 'releases/'
+        Set-Content "$work\one.yaml" '    image: me/app:1', '    image: me/app:1'
+        Get-VersionPrefix (& $config 'TYPE=compose') "$work\one.yaml" | Should -Be 'me/app:'
+        Add-Content "$work\one.yaml" '    image: postgres:18'
+        { Get-VersionPrefix (& $config 'TYPE=compose') "$work\one.yaml" } | Should -Throw '*names several images*-Image me/app*-Image postgres*'
+    }
+
+    It 'brings back every byte of <Name>' -ForEach @(
+        @{ Name = 'UTF-8 with a byte order mark'; Bytes = [byte[]](0xEF, 0xBB, 0xBF, 0x23, 0xC3, 0xA1, 13, 10) }
+        @{ Name = 'ANSI'; Bytes = [byte[]](0x23, 0xE1, 0x81, 0xFF, 10) }
+        @{ Name = 'UTF-16'; Bytes = [byte[]](0xFF, 0xFE, 0x23, 0, 0xE1, 0, 13, 0, 10, 0) }
+    ) {
+        $encoding = Get-FileEncoding $Bytes
+        $text = $encoding.GetString($Bytes)
+        $encoding.GetBytes($text) | Should -Be $Bytes
+        # The first line is a comment, also behind the byte order mark.
+        $changed = (Get-VersionedText @{ f = "$($text.TrimEnd())releases/1`nCOMMAND=releases/1" } 'releases/' '2').f
+        $changed | Should -BeLike "*releases/1`nCOMMAND=releases/2"
+        (Get-VersionedText @{ f = "$($text.TrimEnd())releases/1`nCOMMAND=releases/1" } 'releases/' '2' -AnyLine).f | Should -BeLike "*releases/1`nCOMMAND=releases/2"
+    }
+}
+
+Describe 'new.ps1' {
+    BeforeEach { $script:folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N')) }
+
+    It 'writes a service.conf that the installer accepts, for <Type>' -ForEach @(
+        @{ Type = 'docker'; Options = '-Image', 'r:5000/me/my-app:1.2.3', '-Port', '8081:80', '-Data', '/data', '-Health', '/health'; Health = 'http://127.0.0.1:8081/health' }
+        @{ Type = 'program'; Options = '-Program', 'releases\1.0.0\my-app.exe', '-Port', '8081', '-Data', '/data'; Health = 'http://127.0.0.1:8081/' }
+        @{ Type = 'compose'; Options = @('-Compose'); Health = 'http://127.0.0.1:8080/' }
+        @{ Type = 'iis'; Options = '-Site', 'releases\1.0.0\', '-HostName', 'app.example.com', '-Certificate', ('0a' * 20), '-Data', 'data'; Health = 'https://app.example.com/' }
+    ) {
+        $result = Invoke-Script 'toolkit' (@('new', 'my-app', '-Folder', $folder) + $Options)
+        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+        $result.Output | Should -BeLike "*Created $folder\service.conf*install*"
+        $null = New-Item -ItemType Directory "$folder\releases\1.0.0" -Force
+        Copy-Item "$work\app.exe" "$folder\releases\1.0.0\my-app.exe"
+        Set-Content "$folder\compose.yaml" 'services: {}'
+        $plan = New-ServicePlan (Read-ServiceConfig "$folder\service.conf")
+        $plan.Type | Should -Be $Type
+        $plan.HealthUrl | Should -Be $Health
+        $plan.SecretFile | Should -Be "$folder\my-app.env"
+        if ($Type -eq 'docker') { $plan.Arguments -join ' ' | Should -BeLike '*8081:80 --volume my-app-data:/data*--memory=1g*' }
+        if ('program', 'iis' -contains $Type) { $plan.WritablePaths | Should -Be "$folder\data" }
+        if ($Type -eq 'program') {
+            $plan.WorkingFolder | Should -Be "$folder\releases\1.0.0"
+            $plan.Environment | Should -Be 'PORT=8081'
+        }
+        # Nobody but administrators, Windows, and the service when it reads the file itself
+        $readers = (Get-Acl "$folder\my-app.env").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object
+        # Without administrator rights, also the user, who could not fill in the file otherwise.
+        $expected = @('S-1-5-18', 'S-1-5-32-544') + @(if ($Type -eq 'program') { 'S-1-5-19' }) + @(if (-not (Test-Administrator)) { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value })
+        $readers | Should -Be ($expected | Sort-Object)
+        [System.IO.File]::ReadAllText("$folder\service.conf") | Should -Not -Match '[^\x20-\x7e\n]'
+    }
+
+    It 'knows what runs <File>' -ForEach @(
+        @{ File = 'app.dll'; Lines = 'COMMAND=dotnet.exe', 'ARGUMENT=app.dll', 'ENV=ASPNETCORE_URLS=http://127.0.0.1:8080' }
+        @{ File = 'app.jar'; Lines = 'COMMAND=java.exe', 'ARGUMENT=-jar', 'ARGUMENT=app.jar', 'ENV=SERVER_PORT=8080', 'ENV=SERVER_ADDRESS=127.0.0.1' }
+        @{ File = 'server.js'; Lines = 'COMMAND=node.exe', 'ARGUMENT=server.js', 'ENV=PORT=8080' }
+        @{ File = 'app.py'; Lines = 'COMMAND=python.exe', 'ARGUMENT=app.py', 'ENV=PORT=8080' }
+    ) {
+        (Invoke-Script 'windows\new' 'my-app', '-Program', "releases\1.0.0\$File", '-Folder', $folder).Code | Should -Be 0
+        $content = Get-Content "$folder\service.conf"
+        foreach ($line in @('WORKING_FOLDER=./releases/1.0.0') + $Lines) { $content | Should -Contain $line }
+    }
+
+    It 'reads 08080 as 8080' {
+        (Invoke-Script 'windows\new' 'my-app', '-Program', 'app.exe', '-Port', '08080', '-Folder', $folder).Code | Should -Be 0
+        Get-Content "$folder\service.conf" | Should -Contain 'ENV=PORT=8080'
+    }
+
+    It 'says at once that it needs administrator rights' -Skip:([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) {
+        $result = Invoke-Script 'windows\new' @('ptk-missing')
+        $result.Code | Should -Be 2
+        $result.Output | Should -BeLike '*ptk-missing needs administrator rights*Run as administrator*'
+        (Invoke-Script 'windows\new' 'my-app', '-Compose', '-Folder', "$env:SystemRoot\System32\ptk-missing").Output | Should -BeLike '*cannot be written*'
+    }
+
+    It 'never overwrites a file' {
+        $null = New-Item -ItemType Directory $folder
+        Set-Content "$folder\my-app.env" 'A=b'
+        $result = Invoke-Script 'windows\new' 'my-app', '-Compose', '-Folder', $folder
+        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+        Get-Content "$folder\my-app.env" | Should -Be 'A=b'
+        $before = [System.IO.File]::ReadAllText("$folder\service.conf")
+        $result = Invoke-Script 'windows\new' 'my-app', '-Image', 'a:1', '-Folder', $folder
+        $result.Code | Should -Be 2
+        $result.Output | Should -BeLike '*exists already*'
+        [System.IO.File]::ReadAllText("$folder\service.conf") | Should -Be $before
+    }
+
+    It 'refuses <Options>' -ForEach @(
+        @{ Options = @(); Message = '*Say what my-app is*' }
+        @{ Options = '-Image', 'nginx'; Message = '*names no fixed version*' }
+        @{ Options = '-Image', 'nginx:latest'; Message = '*names no fixed version*' }
+        @{ Options = '-Image', 'localhost:5000/nginx'; Message = '*names no fixed version*such as localhost:5000/nginx:1.2.3*' }
+        @{ Options = '-Image', 'a:1', '-Port', '00'; Message = '*is not a port*' }
+        @{ Options = '-Image', 'a:1', '-Compose'; Message = '*only one of*' }
+        @{ Options = '-Image', 'a:1', '-Port', '99999'; Message = '*is not a port*' }
+        @{ Options = '-Program', 'a.exe', '-Port', '80:81'; Message = '*Give one number*' }
+        @{ Options = '-Site', 'releases\1'; Message = '*-HostName app.example.com*' }
+        @{ Options = '-Site', '.', '-HostName', 'a.example.com'; Message = '*secrets to everybody*' }
+        @{ Options = '-Compose', '-Health', 'health'; Message = '*is not an address*' }
+    ) {
+        $result = Invoke-Script 'windows\new' (@('my-app', '-Folder', $folder) + $Options)
+        $result.Code | Should -Be 2 -Because "$($result.Output) $($result.Error)"
+        $result.Output | Should -BeLike $Message
+        Test-Path $folder | Should -BeFalse
+    }
+}
+
+Describe 'toolkit.ps1' {
+    It 'shows what it can do' {
+        $result = Invoke-Script 'toolkit' @()
+        $result.Code | Should -Be 0
+        $result.Output | Should -BeLike 'Runs applications*new NAME*check NAME*install NAME*audit NAME*docs/first-app.md'
+    }
+
+    It 'knows <_>' -ForEach '-h', '--help', 'help' { (Invoke-Script 'toolkit' @($_)).Output | Should -BeLike 'Runs applications*' }
+
+    It 'finds service.conf in a folder' {
+        $null = Get-ProgramPlan @()
+        $result = Invoke-Script 'toolkit' 'show', $work
+        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+        ($result.Output | ConvertFrom-Json).Program | Should -Be "$work\app.exe"
+    }
+
+    It 'refuses <Arguments>' -ForEach @(
+        @{ Arguments = @('deploy'); Message = "*Unknown command 'deploy'*" }
+        @{ Arguments = @('install'); Message = '*Which one?*' }
+        @{ Arguments = 'update', 'ptk-missing'; Message = '*Which version?*' }
+        @{ Arguments = 'install', 'ptk-missing'; Message = '*is not installed, and there is no*toolkit.ps1* new ptk-missing*' }
+        @{ Arguments = 'install', 'ptk-missing', '-Follow'; Message = '*-Follow cannot be used with "install"*' }
+        @{ Arguments = 'install', 'Not a name'; Message = '*is not a name*' }
+        @{ Arguments = 'check', '.\missing.conf'; Message = '*missing.conf does not exist*' }
+    ) {
+        $result = Invoke-Script 'toolkit' $Arguments
+        $result.Code | Should -Be 2 -Because "$($result.Output) $($result.Error)"
+        $result.Output | Should -BeLike $Message
+    }
+}
+
+Describe 'Two at the same time' {
+    It 'cannot both have the lock of a service' {
+        $PtkRoot = Join-Path $TestDrive 'locks'
+        $first = Lock-Service 'app'
+        try {
+            $first | Should -Not -BeNullOrEmpty
+            Lock-Service 'app' | Should -BeNullOrEmpty
+            foreach ($other in (Lock-Service 'app' 'update'), (Lock-Service 'app2')) {
+                $other | Should -Not -BeNullOrEmpty
+                $other.Dispose()
+            }
+        } finally { $first.Dispose() }
+        Get-ChildItem $PtkRoot | Should -BeNullOrEmpty
+        $again = Lock-Service 'app'
+        $again | Should -Not -BeNullOrEmpty
+        $again.Dispose()
+    }
+
+    It 'are kept apart by the open lock itself' {
+        $PtkRoot = Join-Path $TestDrive 'held'
+        $lock = Lock-Service 'app'
+        $update = Lock-Service 'app' 'update'
+        try {
+            Test-HeldLock $lock 'app' | Should -BeTrue
+            Test-HeldLock $lock 'app2' | Should -BeFalse
+            foreach ($other in $update, $true, 'app', $null, $lock.Name) { Test-HeldLock $other 'app' | Should -BeFalse }
+        } finally { foreach ($stream in $lock, $update) { $stream.Dispose() } }
+        Test-HeldLock $lock 'app' | Should -BeFalse
+        Get-ChildItem $PtkRoot | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'What the installed service is compared with' {
+    It 'is the same in any order, and different with another value' {
+        $installed = [pscustomobject]@{ Type = 'program'; Schedule = [pscustomobject]@{ Time = '03:00'; Days = @('Monday'); Kind = 'weekly' }; Arguments = @(); One = @('a') }
+        $now = [ordered]@{ Type = 'program'; Schedule = [ordered]@{ Kind = 'weekly'; Time = '03:00'; Days = @('Monday') }; Arguments = @(); One = @('a') }
+        Test-SamePlan $installed $now | Should -BeTrue
+        foreach ($change in @{ Arguments = @('') }, @{ One = 'a' }, @{ Schedule = $null }, @{ Schedule = @{ Kind = 'weekly'; Time = '03:00'; Days = @('Friday') } }, @{ New = 1 }) {
+            $other = [ordered]@{}
+            foreach ($key in $now.Keys) { $other[$key] = $now[$key] }
+            foreach ($key in $change.Keys) { $other[$key] = $change[$key] }
+            Test-SamePlan $installed $other | Should -BeFalse -Because ($change | ConvertTo-Json)
+        }
+    }
+}
+
+Describe 'The file with the secrets' {
+    BeforeEach {
+        $secret = Join-Path $TestDrive "$([guid]::NewGuid()).env"
+        Set-Content $secret 'A=b'
+        # Nothing from the folder above, and one right on the file itself
+        $null = icacls.exe $secret /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):F"
+        $script:service = [pscustomobject]@{ Name = 'app'; Type = 'program'; Account = 'LOCAL SERVICE'; Folder = "$TestDrive"; WorkingFolder = "$TestDrive"; SecretFile = $secret }
+    }
+
+    It 'is closed for others by the command that the note shows' {
+        $null = icacls.exe $service.SecretFile /grant '*S-1-5-32-545:R' '*S-1-5-32-546:R'
+        $readers = Get-SecretReader $service
+        ($readers.Names -split ', ').Count | Should -Be 2
+        foreach ($command in $readers.Commands) { $null = cmd.exe /c $command }
+        $null = icacls.exe $service.SecretFile /grant "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):F"
+        Get-SecretReader $service | Should -BeNullOrEmpty
+        { Assert-SecretAccess $service } | Should -Not -Throw
+    }
+
+    It 'must be open for the account of a program' {
+        { Assert-SecretAccess $service } | Should -Throw '*LOCAL SERVICE cannot read*icacls*S-1-5-19:R*'
+        $service.Account = 'SYSTEM'
+        { Assert-SecretAccess $service } | Should -Not -Throw
+        $service.Account = 'LOCAL SERVICE'
+        # The rights of the folder reach the file, and the installer gives them.
+        $null = icacls.exe $service.SecretFile /inheritance:e
+        { Assert-SecretAccess $service } | Should -Not -Throw
+        $service.Type = 'docker'
+        $null = icacls.exe $service.SecretFile /inheritance:r
+        { Assert-SecretAccess $service } | Should -Not -Throw
+    }
+}
+
+Describe 'HEALTH_URL of a site' {
+    It 'follows the site, but not to another one: <Answers>' -ForEach @(
+        @{ Answers = @('200 '); From = 'https'; Problem = '' }
+        @{ Answers = '302 https://app.example.com/start', '200 '; From = 'https'; Problem = '' }
+        @{ Answers = @('302 https://login.example.com/oauth?client=1'); From = 'https'; Problem = '*leads to https://login.example.com/oauth. Name an address*' }
+        @{ Answers = @('302 https://app.example.com:8443/'); From = 'https'; Problem = '*leads to https://app.example.com:8443/*' }
+        @{ Answers = @('302 https://app.example.com/') * 5; From = 'https'; Problem = '*never answers*' }
+        @{ Answers = '301 http://app.example.com/start', '200 '; From = 'https'; Problem = '' }
+        @{ Answers = @('302 ftp://app.example.com/'); From = 'https'; Problem = '*leads to ftp://app.example.com/. Name an address*' }
+        @{ Answers = @('302 file://app.example.com/share'); From = 'https'; Problem = '*leads to file://app.example.com/share. Name an address*' }
+        @{ Answers = '301 http://app.example.com/start', '200 '; From = 'http'; Problem = '' }
+        @{ Answers = @('301 https://app.example.com/health'); From = 'http'; Problem = '*leads to https://app.example.com/health, but the site has no CERTIFICATE.*' }
+        @{ Answers = @('404 '); From = 'https'; Problem = '*answers with the error 404' }
+        @{ Answers = @('000 '); From = 'https'; Problem = '*does not answer' }
+    ) {
+        $script:queue = New-Object System.Collections.Queue (, $Answers)
+        Mock Invoke-Tool { [pscustomobject]@{ Code = 0; Output = $queue.Dequeue(); Error = '' } }
+        $plan = [pscustomobject]@{ Type = 'iis'; HostName = 'app.example.com'; HealthUrl = "${From}://app.example.com/health"; Certificate = $(if ($From -eq 'https') { 'AB' } else { '' }) }
+        $result = Test-Answer $plan
+        Should -Invoke Invoke-Tool -Times $Answers.Count -Exactly -ParameterFilter { "$Arguments" -like '* --proto =http,https *' }
+        if ($Problem) { $result | Should -BeLike $Problem } else { $result | Should -BeNullOrEmpty }
+    }
+    It 'asks this server, also at another port: <Port>' -ForEach @{ Port = 80 }, @{ Port = 8443 } {
+        $script:queue = New-Object System.Collections.Queue (, @("302 https://app.example.com:$Port/start", '200 '))
+        Mock Invoke-Tool { [pscustomobject]@{ Code = 0; Output = $queue.Dequeue(); Error = '' } }
+        Test-Answer ([pscustomobject]@{ Type = 'iis'; HostName = 'app.example.com'; HealthUrl = "https://app.example.com:$Port/health"; Certificate = 'AB' }) | Should -BeNullOrEmpty
+        foreach ($expected in 80, 443, $Port) {
+            Should -Invoke Invoke-Tool -Times 2 -Exactly -ParameterFilter { $at = [array]::IndexOf($Arguments, "app.example.com:${expected}:127.0.0.1"); $at -gt 0 -and $Arguments[$at - 1] -eq '--resolve' }
+        }
+    }
+}
+
+Describe 'HEALTH_URL of a program' {
+    It 'tells an answer with an error from no answer' {
+        $free = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+        $free.Start()
+        $url = "http://127.0.0.1:$($free.LocalEndpoint.Port)/"
+        $free.Stop()
+        $plan = [pscustomobject]@{ Type = 'program'; HealthUrl = "${url}health" }
+        Test-Answer $plan | Should -Be "${url}health does not answer"
+        $listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($url)
+        $listener.Start()
+        $shell = [powershell]::Create().AddScript({
+                param($Listener)
+                while ($Listener.IsListening) {
+                    $context = $Listener.GetContext()
+                    if ($context.Request.RawUrl -eq '/health') { $context.Response.StatusCode = 404 }
+                    $context.Response.Close()
+                }
+            }).AddArgument($listener)
+        $null = $shell.BeginInvoke()
+        try {
+            Test-Answer $plan | Should -Be "${url}health answers with the error 404"
+            $plan.HealthUrl = $url
+            Test-Answer $plan | Should -BeNullOrEmpty
+        } finally { $listener.Close() }
+    }
+}
+
+Describe 'The rights of a site' {
+    # iis.ps1 always runs in Windows PowerShell.
+    It 'are given for its folders, and are gone after its removal' -Skip:($PSVersionTable.PSVersion.Major -ne 5) {
+        # Only the functions, because the script itself loads the library of IIS.
+        $script = [System.Management.Automation.Language.Parser]::ParseFile("$repo\windows\iis.ps1", [ref]$null, [ref]$null)
+        foreach ($function in $script.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -like '*-SiteAccess' }, $false)) {
+            . ([scriptblock]::Create($function.Extent.Text))
+        }
+        $root = Join-Path $TestDrive 'rights'
+        $null = New-Item -ItemType Directory "$root\releases\1", "$root\releases\2", "$root\data"
+        $plan = [pscustomobject]@{ Account = 'IIS AppPool\ptk-missing'; SiteFolder = "$root\releases\1"; WritablePaths = @("$root\data") }
+        $sid = Get-AccountSid $plan.Account
+        $find = {
+            foreach ($path in "$root\releases\1", "$root\releases\2", "$root\data") {
+                foreach ($rule in (Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.IdentityReference.Value -eq $sid) { "$($rule.FileSystemRights)" } }
+            }
+        }
+        $count = { param($Path) @((Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $sid }).Count }
+        Grant-SiteAccess $plan
+        $plan.SiteFolder = "$root\releases\2"
+        Grant-SiteAccess $plan
+        & $find | Should -Be 'ReadAndExecute, Synchronize', 'ReadAndExecute, Synchronize', 'Modify, Synchronize'
+        Revoke-SiteAccess $plan | Should -BeNullOrEmpty
+        & $find | Should -BeNullOrEmpty
+
+        # Next to a folder that is not in "releases", there are the folders of others.
+        $plan.SiteFolder = "$root\site"
+        $null = New-Item -ItemType Directory "$root\site", "$root\other"
+        $other = [pscustomobject]@{ Account = $plan.Account; SiteFolder = "$root\other"; WritablePaths = @("$root\site") }
+        Grant-SiteAccess $other
+        Revoke-SiteAccess $plan | Should -BeNullOrEmpty
+        & $count "$root\site" | Should -Be 0
+        & $count "$root\other" | Should -Be 1
+
+        # One that has no rights to read is named, with a command that works, and the others are done.
+        $plan.SiteFolder = "$root\releases\1"
+        Grant-SiteAccess $plan
+        $plan.WritablePaths = 'Alias:\', "$root\data"
+        $notes = @(Revoke-SiteAccess $plan)
+        $notes.Count | Should -Be 1
+        $notes[0] | Should -BeLike '*could still have rights on Alias:\: *'
+        & $find | Should -BeNullOrEmpty
+        & ([scriptblock]::Create(($notes[0] -split 'with: ')[1].Replace('Alias:\', "$root\other")))
+        & $count "$root\other" | Should -Be 0
+    }
+}
+
+Describe 'What IIS needs' {
+    It 'has one command for a server and one for Windows 11' {
+        Mock Get-CimInstance { [pscustomobject]@{ ProductType = 3 } }
+        Get-FeatureCommand | Should -Be 'Install-WindowsFeature Web-Server, Web-Default-Doc, Web-Static-Content, Web-Http-Errors, Web-AppInit, Web-WebSockets, Web-Mgmt-Console'
+        Mock Get-CimInstance { [pscustomobject]@{ ProductType = 1 } }
+        Get-FeatureCommand 'Web-WebSockets' | Should -Be 'Enable-WindowsOptionalFeature -Online -All -FeatureName IIS-WebSockets'
+    }
+
+    It 'is asked for when a service is missing' {
+        Mock Test-Path { $true }
+        Mock Get-Service { }
+        { Assert-WebServer ([pscustomobject]@{ Name = 'app' }) $null } | Should -Throw '*the service WAS is missing*'
+    }
+
+    It 'is a note, and no reason to stop, when the feature for the error pages of web.config is missing' {
+        Mock Test-Path { $true }
+        Mock Get-Service { [pscustomobject]@{ Status = 'Running' } }
+        Mock Get-NetTCPConnection { }
+        Mock Get-CimInstance { [pscustomobject]@{ ProductType = 3 } }
+        $modules = @('ApplicationInitializationModule', 'StaticFileModule', 'DefaultDocumentModule')
+        Mock Invoke-IisTool { [pscustomobject]@{ Modules = $modules; Sites = @(); Pools = @() } }
+        Mock Write-Host { $script:note = "$Object" }
+        $site = "$work\releases\1.0.0"
+        $null = New-Item -ItemType Directory $site -Force
+        foreach ($case in @(
+                @{ Xml = '<httpErrors existingResponse="PassThrough" />'; Extra = @(); Note = '' }
+                @{ Xml = '<httpErrors><error statusCode="404" path="/index.html" responseMode="ExecuteURL" /></httpErrors>'; Extra = @(); Note = 'NOTE: *httpErrors*Install-WindowsFeature Web-Http-Errors' }
+                @{ Xml = '<httpErrors><error statusCode="404" path="/index.html" responseMode="ExecuteURL" /></httpErrors>'; Extra = @('CustomErrorModule'); Note = '' }
+            )) {
+            $script:note = ''
+            $modules = @('ApplicationInitializationModule', 'StaticFileModule', 'DefaultDocumentModule') + $case.Extra
+            Set-Content "$site\web.config" "<configuration><system.webServer>$($case.Xml)</system.webServer></configuration>"
+            try { Assert-WebServer (Get-SitePlan @()) $null } finally { Remove-Item "$site\web.config" }
+            $note | Should -BeLike $case.Note
+        }
+    }
+
+    It 'includes a certificate for the name' {
+        $plan = [pscustomobject]@{ Certificate = 'AB'; HostName = 'app.example.com' }
+        $certificate = [pscustomobject]@{ HasPrivateKey = $true; NotAfter = [DateTime]::Now.AddDays(9); Subject = 'CN=old'; DnsNameList = @() }
+        Mock Get-Item { $certificate }
+        Mock Write-Host { $script:note = "$Object" }
+        $script:note = ''
+        Assert-Certificate $plan
+        $note | Should -BeLike '*is for CN=old, without a DNS name, and not for app.example.com*'
+        $script:note = ''
+        $certificate.DnsNameList = @([pscustomobject]@{ Punycode = '*.example.com' })
+        Assert-Certificate $plan
+        $note | Should -BeNullOrEmpty
+        $certificate.HasPrivateKey = $false
+        { Assert-Certificate $plan } | Should -Throw '*no private key*'
+    }
+}
+
 Describe 'Command lines' {
     It 'brings every argument to the program unchanged' {
         $arguments = 'plain', 'a b', '', 'say "hi"', 'C:\path with space\', 'a\\"b', '\\server\share', 'tab	x', '100% ^& $x'
@@ -135,8 +679,41 @@ Describe 'Command lines' {
 
 Describe 'Scripts' {
     It 'are ASCII, because Windows PowerShell 5.1 misreads anything else' {
-        foreach ($file in Get-ChildItem "$repo\windows\*.ps1") {
+        foreach ($file in Get-ChildItem "$repo\windows\*.ps1", "$repo\by-hand\windows\*", "$repo\toolkit.ps1", "$repo\pipeline\*.ps1") {
             [System.IO.File]::ReadAllText($file.FullName) | Should -Not -Match '[^\x00-\x7F]' -Because $file.Name
         }
+    }
+
+    # ByHand.Tests.ps1 runs them, but only on the build machine.
+    It 'are written without a mistake in docs/by-hand/<_>, and a test runs them' -ForEach 'iis.md', 'windows-service.md' {
+        . "$PSScriptRoot\guide.ps1"
+        $test = [System.IO.File]::ReadAllText("$PSScriptRoot\ByHand.Tests.ps1")
+        $blocks = @(Get-GuideBlock "$repo\docs\by-hand\$_")
+        $blocks.Count | Should -BeGreaterThan 10
+        foreach ($block in $blocks) {
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseInput($block.Text, [ref]$null, [ref]$errors)
+            $errors | Should -BeNullOrEmpty -Because "$($block.Name), line $($block.Line)"
+            $block.Text | Should -Not -Match '[^\x00-\x7F]' -Because "$($block.Name), line $($block.Line)"
+            $test.Contains("'$($block.Heading)'") | Should -BeTrue -Because "ByHand.Tests.ps1 has to run what is below '$($block.Heading)'"
+        }
+        # At its end, each of the two guides fails there when a block was neither run nor named with a reason.
+        [regex]::Matches($test, '(?m)^        Assert-Complete @\{').Count | Should -Be 2
+    }
+    # Some of these files only run on the build machine, where a wrong name would show up late.
+    It 'use only commands that exist: <_>' -ForEach 'ByHand', 'IisApp', 'Iis', 'Services', 'Run', 'Scripts' {
+        $file = "$PSScriptRoot\$_.Tests.ps1"
+        $parse = { param($Path) [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null) }
+        $find = { param($Ast, $Type) $Ast.FindAll({ $args[0] -is $Type }.GetNewClosure(), $true) }
+        $test = & $parse $file
+        # What it loads with a dot in front, and what it defines itself
+        $loaded = @([regex]::Matches($test.Extent.Text, '(?m)^\s*\. \(Join-Path \$(\w+) ''([^'']+)''\)') | ForEach-Object { Join-Path $(if ($_.Groups[1].Value -eq 'repo') { $repo } else { $PSScriptRoot }) $_.Groups[2].Value })
+        # Scripts.Tests.ps1 takes some functions out of this one.
+        if ($_ -eq 'Scripts') { $loaded += "$PSScriptRoot\stubs.ps1" }
+        $defined = foreach ($ast in @($test) + @($loaded | ForEach-Object { & $parse $_ })) { & $find $ast ([System.Management.Automation.Language.FunctionDefinitionAst]) | ForEach-Object { $_.Name } }
+        $names = & $find $test ([System.Management.Automation.Language.CommandAst]) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-[A-Za-z]+$' } | Sort-Object -Unique
+        $names.Count | Should -BeGreaterThan 5
+        # Functions without a module come from this file here, and the other one does not have them.
+        $names | Where-Object { $defined -notcontains $_ -and -not (Get-Command $_ -ErrorAction SilentlyContinue | Where-Object Source) } | Should -BeNullOrEmpty
     }
 }
