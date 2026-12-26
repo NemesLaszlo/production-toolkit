@@ -320,7 +320,8 @@ If the feature changes or new information surfaces:
   `CHANGELOG.md`. Where one platform cannot do it, the plan says how it is refused, or
   where the difference is documented.
 - Think of a service that an older version installed: is it still found, updated and removed?
-- A chart value needs a change in: `values.yaml`, `values.schema.json` and `version` in `Chart.yaml`, all in `helm/service/`,
+- A chart value needs a change in: the template that uses it, `values.yaml`, `values.schema.json` and `version` in
+  `Chart.yaml`, all in `helm/service/`,
   `tests/helm.sh`, `docs/kubernetes.md` and
   the line in `CHANGELOG.md`.
 - A part in `ai/` is copied and not referenced. It stays short, says what it needs, and its guide names what was not tried

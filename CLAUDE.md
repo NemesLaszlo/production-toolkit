@@ -11,7 +11,7 @@ own repositories, so everything here has to run once its placeholders are filled
 
 ## Where to work
 
-A file without a folder is in the folder of the one before it, a test class in the test project.
+A file without a folder is in the same folder as the file named before it in that cell. Paths start at the root of the repository.
 
 | If the task touches... | Work in | Read first | Proven by |
 |---|---|---|---|

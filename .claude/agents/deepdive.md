@@ -203,5 +203,5 @@ If Clean Code Architect sends you questions or needs more analysis:
   `linux/lib.sh`, `New-ServicePlan` in `windows/lib.ps1`), then the effect (`render_*` in `linux/lib.sh`, `windows/run.ps1`).
 - Reproduce on Linux as a test in `tests/linux/services.sh`, run by `run-in-docker.sh`. On Windows, `Run.Tests.ps1` installs
   nothing. Never install, stop or remove a service on the owner's computer.
-- The handoff goes to the builder that owns the file. Where this file says Clean Code Architect, that is DevOps Automator
-  for workflows and releases.
+- The handoff goes to the builder that owns the file. This file says Clean Code Architect; the table under Agents in
+  `CLAUDE.md` says what belongs to DevOps Automator.
