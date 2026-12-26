@@ -12,6 +12,7 @@ What users notice, newest first. There are no releases: `main` is what counts, a
   lost at the next certificate renewal: use `-Hsts` instead.
 - Windows: an update that fails goes back to the old version also when the service writes into its log at that moment. Showing the last log
   lines could end `install.ps1` before that.
+- Kubernetes: the guides ask for 1.35 or later, because 1.34 gets no fixes any more. The chart still installs on 1.34.
 
 ## 2026-12-25
 

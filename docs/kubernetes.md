@@ -1,8 +1,8 @@
 # Kubernetes
 
 The chart in [`helm/service`](../helm/service) runs one application from one image: as a permanent service, or on a
-schedule. It needs Kubernetes 1.34 or later and Helm 3 or 4. 1.34 is the oldest version that current releases of
-cert-manager and Envoy Gateway support. For a new cluster, take a newer one.
+schedule. It needs Helm 3 or 4 and **Kubernetes 1.35 or later**. The chart still installs on 1.34, but that version has
+had no security fixes since the end of October 2026: [update such a cluster](https://kubernetes.io/releases/).
 
 | Where | What |
 |---|---|
