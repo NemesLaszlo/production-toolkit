@@ -2,6 +2,12 @@
 
 What users notice, newest first. There are no releases: `main` is what counts, and a server takes a fixed commit.
 
+## 2026-12-26
+
+- nginx, Apache and IIS: other sites cannot show the application in a frame any more, unless it sends its own `X-Frame-Options` or a
+  content security policy with `frame-ancestors`. A server gets this when you set up its proxy again. If other sites are meant to embed
+  the application, read [Security headers](docs/reverse-proxy.md#security-headers) first.
+
 ## 2026-12-25
 
 The first version.

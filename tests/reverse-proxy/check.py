@@ -21,6 +21,7 @@ def check(description, ok, seen=""):
 
 def context(version=None):
     result = ssl.create_default_context(cafile=certificate)
+    result.minimum_version = ssl.TLSVersion.TLSv1_2
     if version:
         result.set_ciphers("DEFAULT:@SECLEVEL=0")
         result.minimum_version = result.maximum_version = version
@@ -97,6 +98,21 @@ with connect() as sock:
     while chunk := sock.recv(4096):
         answer += chunk
 check("a client cannot choose the host name", b"evil.example" not in answer, answer[:600])
+
+
+
+def frame_options(path):
+    connection = http.client.HTTPSConnection(name, timeout=30)
+    connection.sock = connect()
+    connection.request("GET", path)
+    return connection.getresponse().headers.get_all("X-Frame-Options")
+
+
+for path in ("/", "/missing"):
+    seen = frame_options(path)
+    check(f"another site cannot show {path} in a frame", seen == ["SAMEORIGIN"], seen)
+seen = frame_options("/no-frames")
+check("the application can decide about frames itself", seen == ["DENY"], seen)
 
 for version, wanted in ((ssl.TLSVersion.TLSv1_2, True), (ssl.TLSVersion.TLSv1_3, True), (ssl.TLSVersion.TLSv1_1, False)):
     try:
