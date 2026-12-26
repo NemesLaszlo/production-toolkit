@@ -1,4 +1,5 @@
-# Copy this file next to your application as service.conf, fill in one of the three types and delete the rest.
+# "toolkit.sh new my-app" writes a file like this for your application, with only the lines that it needs.
+# By hand: copy this file next to your application as service.conf, fill in one of the types and delete the rest.
 # All keys: docs/configuration.md
 
 # Lower-case letters, digits and hyphens. The name of the service, the container and the account.
@@ -13,6 +14,8 @@ COMMAND=./my-app
 #ARGUMENT=--port
 #ARGUMENT=8080
 #ENV=LOG_LEVEL=info
+# Where it starts. With a folder for each version, "toolkit.sh update my-app 1.1.0" changes the version here.
+#WORKING_FOLDER=./releases/1.0.0
 # The only folders that it may write to
 #WRITABLE_PATH=./data
 
@@ -27,6 +30,12 @@ COMMAND=./my-app
 # ---- A Docker Compose project ---------------------------------------------------------------------------------------
 #TYPE=compose
 #COMPOSE_FILE=compose.yaml
+
+# ---- A web application in IIS, only on Windows ----------------------------------------------------------------------
+#TYPE=iis
+#SITE_FOLDER=./releases/1.0.0
+#HOST_NAME=app.example.com
+#CERTIFICATE=<the thumbprint of a certificate of this computer>
 
 # ---- For all types --------------------------------------------------------------------------------------------------
 # Secrets, one NAME=value in each line. Let only root or administrators read the file, and keep it out of Git.

@@ -36,6 +36,8 @@ rollout "stops at the first one that rolls back" 1 "On 1.4.0: a. Not touched: c 
 rollout "says when nothing was changed" 1 "Nothing was changed on refuses" "refuses" 1.4.0 refuses b
 rollout "says when the state is not known" 1 "The connection failed or was lost" "a gone" 1.4.0 a gone c
 rollout "refuses what is not a version" 2 "is not a version" "" "1.4.0; id" a
+rollout "takes other versions than numbers" 0 "All servers run v1.4.0-rc.1: a" "a" v1.4.0-rc.1 a
+rollout "refuses latest" 2 "is not a version" "" latest a
 rollout "refuses to run without a server" 2 "no server is named" "" 1.4.0
 PAUSE=soon rollout "refuses a pause that is no number" 2 "PAUSE is a number" "" 1.4.0 a b
 exit "$failed"

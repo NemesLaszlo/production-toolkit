@@ -11,160 +11,15 @@
 # Exit codes: 0 = done, 1 = the new version did not come up, 2 = a check failed and nothing was changed.
 set -euo pipefail
 
-TOOLKIT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-# shellcheck source=linux/lib.sh
-. "$TOOLKIT_DIR/lib.sh"
-
-UNIT_DIR=/etc/systemd/system
-
-# ---------------------------------------------------------------------------------------------------------------------
-# Checks. They change nothing.
-# ---------------------------------------------------------------------------------------------------------------------
-
-# Whoever can change these files decides what the service runs, for Docker with the rights of root.
-check_folder_safety() {
-    local path parent secrets="$ENV_FILE" unsafe=() foreign=()
-    local -A parents=()
-    local paths=("$CONFIG_DIR" "$CONFIG_FILE")
-    [ -z "$ENV_FILE" ] || paths+=("$ENV_FILE")
-    [ "$TYPE" != program ] || paths+=("$PROGRAM")
-    [ "$TYPE" != compose ] || paths+=("$COMPOSE_FILE")
-    # Compose reads this file by itself when no other one is named.
-    if [ "$TYPE" == compose ] && [ -z "$ENV_FILE" ]; then
-        secrets="$(dirname "$COMPOSE_FILE")/.env"
-        [ -e "$secrets" ] || [ -L "$secrets" ] || secrets=""
-    fi
-    [ -z "$secrets" ] || [ "$secrets" == "$ENV_FILE" ] || paths+=("$secrets")
-    for path in "${paths[@]}"; do
-        # -L: a link always looks writable, its target counts
-        [ -z "$(find -L "$path" -maxdepth 0 -perm /022)" ] || unsafe+=("$path")
-        [ -z "$(find -L "$path" -maxdepth 0 ! -user 0)" ] || foreign+=("$path")
-        for parent in "$(dirname "$path")" "$(dirname "$(realpath "$path")")"; do
-            while [ "$parent" != / ]; do
-                [ "$parent" == "$CONFIG_DIR" ] || parents[$parent]=1
-                parent=$(dirname "$parent")
-            done
-        done
-    done
-    # Whoever can write to a folder above can rename what is in it and put something else in its place. The sticky bit,
-    # which /tmp has, prevents that. The group root has no other members.
-    for parent in "${!parents[@]}"; do
-        [ -z "$(find -L "$parent" -maxdepth 0 ! -perm -1000 \( -perm -002 -o -perm -020 ! -group 0 \))" ] || unsafe+=("$parent")
-        [ -z "$(find -L "$parent" -maxdepth 0 ! -user 0)" ] || foreign+=("$parent")
-    done
-    if [ "${#unsafe[@]}" -gt 0 ]; then
-        fail "Other users can change what this service runs:" "${unsafe[@]}" \
-            "Take that right away with: sudo chmod go-w <path>" "A good place for an application is a folder below /opt."
-    fi
-    if [ "${#foreign[@]}" -gt 0 ]; then
-        echo "NOTE: these do not belong to root, so their owner can change what the service runs:"
-        printf '  %s\n' "${foreign[@]}"
-        echo "  That is fine for an administrator. Otherwise run: sudo chown root:root <path>"
-    fi
-    if [ -n "$secrets" ] && [ -n "$(find -L "$secrets" -maxdepth 0 \( -perm /004 -o -perm /040 ! -group root \))" ]; then
-        echo "NOTE: other users of this host can read $secrets. If it holds secrets, run: sudo chmod 600 \"$secrets\""
-    fi
-}
-
-# account_can <-r|-x> <path>: tests with the rights of the service account, or of nobody while it does not exist yet.
-account_can() {
-    local user=65534 group=65534
-    if id "$ACCOUNT" > /dev/null 2>&1; then
-        user=$(id -u "$ACCOUNT")
-        group=$(id -g "$ACCOUNT")
-    fi
-    if [ "$user" -eq 65534 ]; then
-        setpriv --reuid="$user" --regid="$group" --clear-groups test "$1" "$2"
-    else
-        setpriv --reuid="$user" --regid="$group" --init-groups test "$1" "$2"
-    fi
-}
-
-# An account that was there before belongs to something else, such as the user backup of Debian.
-is_own_account() {
-    [ "$(getent passwd "$1" | cut -d: -f5)" == "$ACCOUNT_COMMENT" ] || { is_installed && grep -qx "User=$1" "$UNIT_DIR/$NAME.service"; }
-}
-
-check_program() {
-    if [ -z "${CONF[ACCOUNT]:-}" ]; then
-        ! id "$ACCOUNT" > /dev/null 2>&1 || is_own_account "$ACCOUNT" ||
-            fail "An account named $ACCOUNT already exists, and this toolkit did not create it." \
-                "Choose another NAME, or write ACCOUNT=$ACCOUNT if the service is meant to run as this account."
-    else
-        id "$ACCOUNT" > /dev/null 2>&1 || fail "ACCOUNT $ACCOUNT does not exist." \
-            "Create it first, or leave ACCOUNT out: the installer then creates the system account $NAME."
-    fi
-    account_can -x "$CONFIG_DIR" || fail "The account $ACCOUNT cannot open $CONFIG_DIR." \
-        "Move the application to a folder that other accounts can open, such as /opt/$NAME, or run: sudo chmod o+x <folder>"
-    account_can -x "$PROGRAM" || fail "The account $ACCOUNT cannot run $PROGRAM." "Run: sudo chmod o+rx \"$PROGRAM\""
-}
-
-find_docker() {
-    DOCKER_BIN=$(PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin type -P docker) ||
-        fail "Docker is not installed." "See https://docs.docker.com/engine/install/"
-}
-
-check_docker() {
-    docker version > /dev/null 2>&1 || fail "The Docker engine does not answer." "Start it with: sudo systemctl enable --now docker"
-    if [ "$TYPE" == docker ]; then
-        # An existing container with this name that the toolkit did not start belongs to somebody else.
-        local owner
-        if owner=$(docker container inspect -f "{{index .Config.Labels \"$LABEL\"}}" "$NAME" 2> /dev/null) && [ "$owner" != "$NAME" ]; then
-            fail "A container named $NAME already exists, and this toolkit did not create it." \
-                "Remove it with: sudo docker rm -f $NAME    (data inside the container is lost, volumes are kept)" \
-                "or choose another NAME in $CONFIG_FILE."
-        fi
-        if ! docker image inspect "${CONF[IMAGE]}" > /dev/null 2>&1; then
-            echo "Downloading ${CONF[IMAGE]}"
-            docker pull --quiet "${CONF[IMAGE]}" || fail "The image ${CONF[IMAGE]} is not on this host and could not be downloaded."
-        fi
-        note_root_image
-    else
-        docker compose version > /dev/null 2>&1 || fail "The Compose plugin of Docker is not installed." \
-            "See https://docs.docker.com/compose/install/linux/"
-        build_compose_command "$COMPOSE_FILE"
-        "${COMPOSE[@]}" config --quiet || fail "Docker Compose does not accept $COMPOSE_FILE."
-        if ! is_installed && [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$NAME")" ]; then
-            fail "A Compose project named $NAME already exists, and this toolkit did not start it." \
-                "Stop it with: sudo docker compose -p $NAME down    (volumes are kept)" "or choose another NAME in $CONFIG_FILE."
-        fi
-        # Downloads the images while the old version still runs. Services that are built have no image to download.
-        "${COMPOSE[@]}" pull --quiet --policy missing --ignore-buildable || fail "The images of $COMPOSE_FILE could not be downloaded."
-    fi
-}
-
-note_root_image() {
-    local entry
-    case "$(docker image inspect -f '{{.Config.User}}' "${CONF[IMAGE]}")" in
-        "" | 0 | 0:* | root | root:*) ;;
-        *) return 0 ;;
-    esac
-    for entry in "${LIST_DOCKER_OPTION[@]}"; do
-        case "$entry" in --user=* | -u* | --cap-drop=ALL | --cap-drop=all) return 0 ;; esac
-    done
-    echo "NOTE: the image ${CONF[IMAGE]} starts as root. Safer, when the application allows it: an image that does not, or"
-    echo "  DOCKER_OPTION=--user=<uid>:<gid>, or at least DOCKER_OPTION=--cap-drop=ALL. See docs/hardening.md"
-}
-
-is_installed() { [ -f "$UNIT_DIR/$NAME.service" ] && grep -qF "$MARKER" "$UNIT_DIR/$NAME.service"; }
-
-check_unit_name() {
-    if systemctl cat "$NAME.timer" > /dev/null 2>&1 && ! grep -qsF "$MARKER" "$UNIT_DIR/$NAME.timer"; then
-        fail "A timer named $NAME already exists, and this toolkit did not create it." "Choose another NAME in $CONFIG_FILE."
-    fi
-    ! is_installed || return 0
-    if systemctl cat "$NAME.service" > /dev/null 2>&1; then
-        fail "A service named $NAME already exists, and this toolkit did not create it." "Choose another NAME in $CONFIG_FILE."
-    fi
-}
-
-run_checks() {
-    [ -d /run/systemd/system ] || fail "This host does not run systemd."
-    check_unit_name
-    check_folder_safety
-    if [ "$TYPE" == program ]; then check_program; else check_docker; fi
-    [ -z "${CONF[HEALTH_URL]:-}" ] || type -P curl > /dev/null || fail "HEALTH_URL needs curl, which is not installed."
-}
+TOOLKIT_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)
+# shellcheck source=linux/lib/common.sh
+. "$TOOLKIT_DIR/lib/common.sh"
+# shellcheck source=linux/lib/config.sh
+. "$TOOLKIT_DIR/lib/config.sh"
+# shellcheck source=linux/lib/checks.sh
+. "$TOOLKIT_DIR/lib/checks.sh"
+# shellcheck source=linux/lib/units.sh
+. "$TOOLKIT_DIR/lib/units.sh"
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Installation
@@ -217,11 +72,35 @@ start_units() {
         systemctl start "$NAME.timer"
     else
         systemctl enable --quiet "$NAME.service"
+        STARTED=$(date +%s)
         systemctl start "$NAME.service"
     fi
 }
 
-service_property() { systemctl show -p "$1" --value "$NAME.service"; }
+service_property() { unit_property "$NAME.service" "$1"; }
+
+# When a project is stopped while it starts, the Docker engine still completes a container that nobody waits for any more, and
+# lists it only then. Its name is taken, so the next start fails. systemd starts again, and Compose then takes it over. On a
+# busy server this can take several rounds, so HEALTH_TIMEOUT is the limit. A name that somebody else has gets three. A single
+# restart for another reason is a failure of the new version.
+is_leftover_container() {
+    local log names name project
+    [ "$TYPE" == compose ] || return 1
+    journalctl --sync
+    log=$(journalctl -u "$NAME.service" --since "@$STARTED" --no-pager -o cat)
+    awk '/is already in use by container/ { taken = 1 }
+        /Scheduled restart job/ { if (!taken) other = 1; taken = 0; rounds++ }
+        END { exit other || !rounds }' <<< "$log" || return 1
+    names=$(sed -nE 's/.*The container name "\/([^"]+)" is already in use by container.*/\1/p' <<< "$log" | sort -u)
+    [ "$(service_property NRestarts)" -gt 3 ] || return 0
+    for name in $names; do
+        project=$(docker container inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$name" 2> /dev/null) || continue
+        [ "$project" == "$NAME" ] || return 1
+    done
+}
+
+# Compose is "active" as soon as it begins to create containers, which can take longer than the five seconds below.
+has_running_container() { [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$NAME")" ]; }
 
 # Waits until the service works, and fails when it stops, restarts or never answers.
 wait_until_ready() {
@@ -234,7 +113,7 @@ wait_until_ready() {
                 REASON="it stopped with exit code $(service_property ExecMainStatus)"
                 return 1 ;;
         esac
-        if [ "$(service_property NRestarts)" -gt 0 ]; then
+        if [ "$(service_property NRestarts)" -gt 0 ] && ! is_leftover_container; then
             REASON="it stopped right after the start with exit code $(service_property ExecMainStatus)"
             return 1
         fi
@@ -246,9 +125,10 @@ wait_until_ready() {
         elif [ "$(service_property ActiveState)" != active ] || { [ -n "$health" ] && [ "$health" != healthy ]; }; then
             stable=0
         elif [ -n "${CONF[HEALTH_URL]:-}" ]; then
-            # The service is on this server, so the variables for the proxy of a company network must not count.
-            ! curl --noproxy '*' --fail --silent --location --max-time 5 --output /dev/null "${CONF[HEALTH_URL]}" || return 0
+            ! answers "${CONF[HEALTH_URL]}" || return 0
             REASON="${CONF[HEALTH_URL]} did not answer within ${CONF[HEALTH_TIMEOUT]} seconds"
+        elif [ "$TYPE" == compose ] && ! has_running_container; then
+            stable=0
         else
             stable=$((stable + 1))
             # Without a health check, five seconds without a crash have to be enough.
@@ -256,6 +136,13 @@ wait_until_ready() {
         fi
         sleep 1
     done
+    # A project that builds its images or fills a large volume can need longer for its first container. That is no failure.
+    if [ "$TYPE" == compose ] && [ -z "${CONF[HEALTH_URL]:-}" ] && [ "$(service_property ActiveState)" == active ] &&
+        [ "$(service_property NRestarts)" -eq 0 ]; then
+        echo "NOTE: The project is still starting after ${CONF[HEALTH_TIMEOUT]} seconds, so nobody knows whether it works. Look at: docker compose -p $NAME ps"
+        echo "      With HEALTH_URL, and a HEALTH_TIMEOUT that is long enough, the installer waits until it answers."
+        return 0
+    fi
     return 1
 }
 
@@ -280,6 +167,7 @@ restore_previous() {
     stop_units
     remove_units
     if [ ! -f "$BACKUP/$NAME.service" ]; then
+        record "$NAME" "failed, removed again" "$RUNS"
         echo "The service was removed again. Its log stays available: journalctl -u $NAME" >&2
         return
     fi
@@ -288,13 +176,18 @@ restore_previous() {
         { [ -f "$BACKUP/$NAME.timer" ] && ! write_unit "$UNIT_DIR/$NAME.timer" < "$BACKUP/$NAME.timer"; } ||
         ! write_compose_file "$BACKUP/$NAME.yaml"; then
         echo "It could not be written. Copy $BACKUP/$NAME.yaml to $COMPOSE_DIR, the rest to $UNIT_DIR, then run: sudo systemctl daemon-reload" >&2
+        record "$NAME" "failed, and the previous version did not come back completely" "$RUNS"
         BACKUP="" # keep the files
         return
     fi
     if [ "$WAS_ACTIVE" == no ]; then
         systemctl daemon-reload
+        record "$NAME" "failed, the previous version is back" "$RUNS"
         echo "It was not running before, so it was not started." >&2
-    elif ! start_units; then
+    elif start_units; then
+        record "$NAME" "failed, the previous version is back" "$RUNS"
+    else
+        record "$NAME" "failed, and the previous version did not start" "$RUNS"
         echo "The previous version did not start either. See: journalctl -u $NAME" >&2
     fi
 }
@@ -334,6 +227,7 @@ install_units() {
     # The new version works. From here on, nothing turns this into a failure, not even a lost connection.
     trap '' INT TERM HUP PIPE
     CHANGING=no
+    record "$NAME" installed "$RUNS"
 }
 
 print_result() {
@@ -348,6 +242,7 @@ print_result() {
         echo "  Restart:     sudo systemctl restart $NAME"
     fi
     echo "  Log:         journalctl -u $NAME -f"
+    [ -n "$TIMER_LINES" ] || echo "  What is missing for production: sudo $TOOLKIT_COMMAND audit $NAME"
 }
 
 main() {
@@ -377,7 +272,8 @@ main() {
         exit 0
     fi
 
-    [ "$(id -u)" -eq 0 ] || fail "This needs root. Run it with sudo."
+    need_root
+    [ "$mode" == check ] || lock_service "$NAME"
     [ "$TYPE" == program ] || find_docker
     run_checks
     echo "All checks passed for $NAME ($TYPE)."

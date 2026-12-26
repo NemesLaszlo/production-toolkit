@@ -2,7 +2,7 @@
 # Installs, updates, breaks and removes real services. Needs root, systemd and Docker, and leaves nothing behind.
 # Run it on a machine for tests, such as a CI runner, or in a container with tests/linux/run-in-docker.sh.
 #   sudo tests/linux/services.sh [filter]    for example test_docker_
-# The groups program, update, job, docker, compose and production do not depend on each other and can run at the same time. The group
+# The groups program, update, job, docker, compose, production and by_hand do not depend on each other and can run at the same time. The group
 # engine restarts Docker, so it runs alone.
 . "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
@@ -166,7 +166,7 @@ test_update_from_a_pipeline_can_only_choose_the_version() {
         mkdir -p "$dir/releases/$version"
         script "$dir/releases/$version/app" <<< "echo version $version; [ $version != 1.2.0 ] || exit 3; exec sleep 1000"
     done
-    sed -e 's|^BEFORE=.*|BEFORE=releases/|' -e "s|^TOOLKIT=.*|TOOLKIT=$REPO|" "$REPO/pipeline/deploy.sh" > "$dir/deploy.sh"
+    sed -e "s|^TOOLKIT=.*|TOOLKIT=$REPO|" "$REPO/pipeline/deploy.sh" > "$dir/deploy.sh"
     chmod 755 "$dir/deploy.sh"
     expect "ptk-deploy is running" "$dir/deploy.sh" 1.0.0
     expect "ptk-deploy is running" "$dir/deploy.sh" 1.1.0
@@ -175,6 +175,9 @@ test_update_from_a_pipeline_can_only_choose_the_version() {
     expect "releases/1.1.0/app" grep COMMAND "$dir/service.conf"
     refuse 2 "is not a version" "$dir/deploy.sh" "1.1.0; touch $dir/evil"
     refuse 2 "is not a version" "$dir/deploy.sh" $'1.1.0\nACCOUNT=root'
+    refuse 2 "is not a version" "$dir/deploy.sh" ../1.1.0
+    refuse 2 "is not a version" "$dir/deploy.sh" --check
+    refuse 2 "is not a version" "$dir/deploy.sh"
     [ ! -e "$dir/evil" ] || die "the argument was executed"
     wait_for 5 active ptk-deploy
     log_has ptk-deploy "version 1.1.0" || die "$(log ptk-deploy)"
@@ -193,16 +196,185 @@ test_update_from_a_pipeline_can_only_choose_the_version() {
     wait_for 5 active ptk-deploy
 
     # Nothing would be replaced, and the old version would be reported as the new one.
-    for version in v1.0.0 1.0 1.0.0-rc.1 1.0.0@sha256:0; do
+    for version in 1.0.0@sha256:0 1.0.0+build '$V'; do
         sed -i "s|^COMMAND=.*|COMMAND=./releases/$version/app|" "$dir/service.conf"
         refuse 2 "has to be a version" "$dir/deploy.sh" 1.1.0
         expect "releases/$version/app" grep COMMAND "$dir/service.conf"
     done
 }
 
+# The whole way of somebody who starts: new, check, install, update, audit, uninstall, with a name and never with a path.
+test_program_from_new_to_uninstall_by_name() {
+    trap '"$UNINSTALL" --name ptk-first > /dev/null 2>&1; userdel ptk-first 2> /dev/null; rm -rf /opt/ptk-first /var/lib/ptk-first' EXIT
+    local dir=/opt/ptk-first version
+    cd /
+    refuse 2 "toolkit.sh new ptk-first" "$TOOLKIT" install ptk-first
+    refuse 2 "Say what ptk-first is" "$TOOLKIT" new ptk-first < /dev/null
+    [ ! -e "$dir" ] || die "a refused command left a folder"
+    expect "toolkit.sh install ptk-first" "$TOOLKIT" new ptk-first --program releases/1.0.0/server.py --port 18095 --data data
+    echo "ENV=NOTES=https://example.com/releases/v2" >> "$dir/service.conf"
+    [ "$(stat -c %a "$dir/ptk-first.env")" == 600 ] || die "others can read the file for the secrets"
+    refuse 2 "exists already" "$TOOLKIT" new ptk-first --program releases/2.0.0/server.py
+    refuse 2 "WORKING_FOLDER $dir/releases/1.0.0 does not exist" "$TOOLKIT" check ptk-first
+    for version in 1.0.0 v1.1-rc.1 1355; do
+        mkdir -p "$dir/releases/$version"
+        # It answers with its version. The data stays where it is, whatever the version.
+        sed -e "s|{os.environ.get('GREETING', 'Hello')}|$version|" -e 's|"data/visits.txt"|"../../data/visits.txt"|' \
+            "$REPO/examples/program/app.py" > "$dir/releases/$version/server.py"
+    done
+    echo 'raise SystemExit(3)' > "$dir/releases/1355/server.py"
+    chmod -R a+rX,go-w "$dir/releases"
+
+    expect "All checks passed for ptk-first" "$TOOLKIT" check ptk-first
+    ! systemctl cat ptk-first > /dev/null 2>&1 || die "check has installed it"
+    expect "WorkingDirectory=$dir/releases/1.0.0" "$TOOLKIT" show ptk-first
+    expect "ptk-first is running" "$TOOLKIT" install ptk-first
+    expect "http://127.0.0.1:18095/ answers" "$TOOLKIT" status ptk-first
+    expect "./releases/1.0.0" "$TOOLKIT" status
+    expect "ptk-first is running" "$TOOLKIT" update ptk-first v1.1-rc.1
+    expect "v1.1-rc.1" curl -fsS http://127.0.0.1:18095/
+    refuse 1 "Putting the previous version back" "$TOOLKIT" update ptk-first 1355
+    expect "WORKING_FOLDER=./releases/v1.1-rc.1" cat "$dir/service.conf"
+    expect "NOTES=https://example.com/releases/v2" cat "$dir/service.conf"
+    # The installer has started the old version again, and does not wait until it answers.
+    wait_for 10 curl -fsS http://127.0.0.1:18095/
+    expect "v1.1-rc.1" curl -fsS http://127.0.0.1:18095/
+    refuse 2 "releases/9.9.9 does not exist" "$TOOLKIT" update ptk-first 9.9.9
+    refuse 2 "is not a version" "$TOOLKIT" update ptk-first latest
+    refuse 2 "Which version?" "$TOOLKIT" update ptk-first
+    expect "WORKING_FOLDER=./releases/v1.1-rc.1" cat "$dir/service.conf"
+
+    expect "installed  ./releases/v1.1-rc.1  by " "$TOOLKIT" history ptk-first
+    expect "ptk-first" "$TOOLKIT" history
+    expect "failed, the previous version is back  ./releases/1355  by " "$TOOLKIT" history ptk-first
+    ! grep -q 'installed  ./releases/1355' <<< "$("$TOOLKIT" history ptk-first)" || die "a version that never worked is in the history as installed"
+    expect "ptk-first is stopped" "$TOOLKIT" stop ptk-first
+    refuse 1 "Settings:     $dir/service.conf" "$TOOLKIT" status ptk-first
+    expect "ptk-first is running" "$TOOLKIT" start "$dir"
+    wait_for 10 curl -fsS http://127.0.0.1:18095/
+    # Somebody is editing the file: the service works all the same.
+    echo "COMAND=x" >> "$dir/service.conf"
+    expect "ptk-first is running" "$TOOLKIT" status ptk-first
+    sed -i /COMAND/d "$dir/service.conf"
+    expect "Listening on port" "$TOOLKIT" logs ptk-first
+    expect "was removed" "$TOOLKIT" uninstall ptk-first
+    [ -f "$dir/data/visits.txt" ] || die "the data is gone"
+    refuse 2 "ptk-first is not installed" "$TOOLKIT" restart ptk-first
+    expect "  removed  ./releases/v1.1-rc.1" "$TOOLKIT" history ptk-first
+}
+
+# "python3 server.py" runs every module in this folder, and not only the file that is named.
+test_program_working_folder_must_not_be_writable_for_others() {
+    trap 'remove_app ptk-folder' EXIT
+    local dir
+    dir=$(app ptk-folder TYPE=program COMMAND=python3 ARGUMENT=server.py WORKING_FOLDER=./releases/1.0.0)
+    mkdir -p "$dir/releases/1.0.0"
+    echo > "$dir/releases/1.0.0/module.py"
+    chmod 666 "$dir/releases/1.0.0/module.py"
+    refuse 2 "releases/1.0.0/module.py" "$INSTALL" --config "$dir/service.conf" --check
+    chmod 644 "$dir/releases/1.0.0/module.py"
+    # What the program writes itself does not count.
+    mkdir "$dir/releases/1.0.0/logs"
+    echo WRITABLE_PATH=./releases/1.0.0/logs >> "$dir/service.conf"
+    echo > "$dir/releases/1.0.0/logs/today"
+    chmod 666 "$dir/releases/1.0.0/logs/today"
+    expect "All checks passed" "$INSTALL" --config "$dir/service.conf" --check
+    chown nobody "$dir/releases/1.0.0/module.py"
+    expect "$dir/releases/1.0.0/module.py" "$INSTALL" --config "$dir/service.conf" --check
+}
+
+test_update_changes_the_version_only_where_it_is_one() {
+    trap 'remove_app ptk-lines' EXIT
+    local dir version updater status=0
+    dir=$(app ptk-lines TYPE=program COMMAND=./releases/1.0.0/app ENV_FILE=./releases/1.0.0/app.env ENV=LIBRARY=./releases/1.0.0/lib '# COMMAND=./releases/0.9.0/app' ENV=OTHER=./releases/1.0.0-rc)
+    mkdir -p "$dir/releases/1.0.0" "$dir/releases/1.1.0"
+    for version in 1.0.0 1.1.0; do
+        script "$dir/releases/$version/app" <<< 'exec sleep 1000'
+        echo > "$dir/releases/$version/app.env"
+    done
+    install_app ptk-lines > /dev/null
+    expect "service.conf, line 5: releases/1.0.0" "$TOOLKIT" update ptk-lines 1.1.0
+    expect ENV_FILE=./releases/1.1.0/app.env cat "$dir/service.conf"
+    expect LIBRARY=./releases/1.0.0/lib cat "$dir/service.conf"
+    expect 'COMMAND=./releases/0.9.0/app' cat "$dir/service.conf"
+    expect OTHER=./releases/1.0.0-rc cat "$dir/service.conf"
+    # A text that somebody has given counts everywhere, also in the middle of a word.
+    sed -i 's/^ENV=LIBRARY=.*/ENV=APP_VERSION=1.1.0/' "$dir/service.conf"
+    expect "ptk-lines is running" "$REPO/linux/update.sh" --config "$dir/service.conf" --before VERSION= --version 1.2.0
+    expect ENV=APP_VERSION=1.2.0 cat "$dir/service.conf"
+
+    # Two updates at the same time. The files name the version that runs, whoever wins.
+    printf '%s\n' HEALTH_URL=http://127.0.0.1:9/ HEALTH_TIMEOUT=12 >> "$dir/service.conf"
+    "$TOOLKIT" update ptk-lines 1.0.0 > "$dir/output" 2>&1 &
+    updater=$!
+    wait_for 10 grep -q releases/1.0.0/app /etc/systemd/system/ptk-lines.service
+    refuse 2 "another deployment runs" "$TOOLKIT" update ptk-lines 1.1.0
+    wait "$updater" || status=$?
+    [ "$status" -eq 1 ] || die "exit code $status: $(cat "$dir/output")"
+    expect COMMAND=./releases/1.1.0/app cat "$dir/service.conf"
+    expect releases/1.1.0/app cat /etc/systemd/system/ptk-lines.service
+    [ -z "$(ls -d /run/production-toolkit/update.* 2> /dev/null)" ] || die "copies are left"
+
+    # A file is no folder for a version. Refused before anything stops.
+    printf '%s\n' NAME=ptk-lines TYPE=program COMMAND=/bin/sleep ARGUMENT=releases/app-1.0.0.jar > "$dir/service.conf"
+    refuse 2 "service.conf, line 4" "$TOOLKIT" update ptk-lines 1.1.0
+}
+
+# audit <exit code> <name>: prints the report, and fails when it is not complete.
+audit() {
+    local out status=0
+    out=$("$TOOLKIT" audit "$2" 2>&1) || status=$?
+    [[ "$status" -eq "$1" && "$out" == *"to look at."* ]] || die "exit code $status: $out"
+    echo "$out"
+}
+
+test_program_audit_finds_what_is_missing() {
+    trap 'remove_app ptk-audit' EXIT
+    local dir out
+    dir=$(app ptk-audit TYPE=program COMMAND=python3 ARGUMENT=-m ARGUMENT=http.server ARGUMENT=18096 ENV=DB_PASSWORD=never-print-this \
+        ENV=OTHER_PASSWORD_FILE=/run/x HEALTH_URL=http://127.0.0.1:18096/ ENV_FILE=./secrets.env)
+    echo A=1 > "$dir/secrets.env"
+    chmod 644 "$dir/secrets.env"
+    refuse 2 "ptk-audit is not installed" "$TOOLKIT" audit "$dir"
+    install_app ptk-audit > /dev/null
+    out=$(audit 1 ptk-audit)
+    [[ "$out" == *"FIX   These look like secrets"*": DB_PASSWORD"$'\n'* ]] || die "$out"
+    [[ "$out" != *never-print-this* ]] || die "it printed a secret"
+    [[ "$out" == *"FIX   Other users can read $dir/secrets.env"* ]] || die "$out"
+    [[ "$out" == *"FIX   Other computers reach the application directly"* ]] || die "$out"
+    [[ "$out" == *"FIX   There is no folder for each version"* ]] || die "$out"
+    [[ "$out" == *"ok    http://127.0.0.1:18096/ answers"* ]] || die "$out"
+    [[ "$out" == *"ok    What is installed is what service.conf says"* ]] || die "$out"
+    # Every finding of the service can be repaired as it says.
+    chmod 600 "$dir/secrets.env"
+    sed -i -e /DB_PASSWORD/d -e 's/ARGUMENT=18096/ARGUMENT=--bind\nARGUMENT=127.0.0.1\nARGUMENT=18096/' "$dir/service.conf"
+    out=$(audit 1 ptk-audit)
+    [[ "$out" == *"FIX   service.conf, or the toolkit, has changed"* ]] || die "$out"
+    install_app ptk-audit > /dev/null
+    out=$(audit 1 ptk-audit)
+    [ "$(sed '/^This server/,$d' <<< "$out" | grep -c FIX)" -eq 1 ] || die "$out"
+}
+
+test_update_two_at_the_same_time_are_refused() {
+    trap 'remove_app ptk-lock' EXIT
+    local dir
+    dir=$(app ptk-lock TYPE=program COMMAND=./app)
+    script "$dir/app" <<< 'exec sleep 1000'
+    # The first one waits for an answer that never comes.
+    printf '%s\n' HEALTH_URL=http://127.0.0.1:9/ HEALTH_TIMEOUT=300 >> "$dir/service.conf"
+    "$INSTALL" --config "$dir/service.conf" > /dev/null 2>&1 &
+    wait_for 10 active ptk-lock
+    refuse 2 "Another installation of ptk-lock runs" install_app ptk-lock
+    [ "$(stat -c '%U %a' /run/production-toolkit)" == "root 700" ] || die "every user could take the lock"
+    refuse 2 "Another installation of ptk-lock runs" "$UNINSTALL" --name ptk-lock
+    active ptk-lock || die "the first one was disturbed"
+    kill "$!"
+    wait "$!" || true
+}
+
 test_update_that_is_interrupted_puts_the_old_version_back() {
     trap 'remove_app ptk-break' EXIT
-    local dir installer
+    local dir installer status=0
     dir=$(app ptk-break TYPE=program COMMAND=./app ARGUMENT=1)
     script "$dir/app" <<< 'exec sleep 1000'
     install_app ptk-break > /dev/null
@@ -214,7 +386,8 @@ test_update_that_is_interrupted_puts_the_old_version_back() {
     wait_for 10 grep -q '"2"' /etc/systemd/system/ptk-break.service
     sleep 2
     kill -HUP "$installer"
-    ! wait "$installer" || die "the exit code is 0"
+    wait "$installer" || status=$?
+    [ "$status" -eq 1 ] || die "the exit code is $status"
     expect "the installation was interrupted" cat "$dir/output"
     wait_for 5 active ptk-break
     expect '"1"' grep ExecStart /etc/systemd/system/ptk-break.service
@@ -346,6 +519,38 @@ test_docker_example_works_and_keeps_its_volume() {
     expect "example-docker-data" docker volume ls
 }
 
+# The same way as test_program_from_new_to_uninstall_by_name, for an image.
+test_docker_from_new_to_uninstall_by_name() {
+    trap '"$UNINSTALL" --name ptk-image > /dev/null 2>&1; docker volume rm ptk-image-data; docker rmi ptk/ptk-image:1.0.0 ptk/ptk-image:1355; rm -rf /opt/ptk-image' EXIT
+    local config=/opt/ptk-image/service.conf out version
+    for version in 1.0.0 1355; do docker tag nginx/nginx-unprivileged:1.31-alpine "ptk/ptk-image:$version"; done
+    expect "Created $config" "$TOOLKIT" new ptk-image --image ptk/ptk-image:1.0.0 --port 18097:8080 --data /data
+    expect "ptk-image is running" "$TOOLKIT" install ptk-image
+    # The strict settings are all there: nothing of the service is left to repair.
+    out=$(audit 1 ptk-image)
+    [[ "$(sed '/^This server/,$d' <<< "$out")" != *FIX* && "$out" == *"ok    ptk-image runs as the user 101"* ]] || die "$out"
+    echo "# ptk/ptk-image:0.0.1 stays in a comment" >> "$config"
+    expect "ptk-image is running" "$TOOLKIT" update ptk-image 1355
+    expect "ptk/ptk-image:1355" docker container inspect -f '{{.Config.Image}}' ptk-image
+    expect "ptk/ptk-image:0.0.1 stays" cat "$config"
+    refuse 2 "could not be downloaded" "$TOOLKIT" update ptk-image 9.9.9
+    expect "IMAGE=ptk/ptk-image:1355" cat "$config"
+    sed -i 's/^IMAGE=.*/IMAGE=ptk\/ptk-image:${TAG}/' "$config"
+    refuse 2 "has to be a version" "$REPO/linux/update.sh" --config "$config" --version 1.0.0
+}
+
+test_docker_audit_finds_loose_settings() {
+    trap 'remove_app ptk-loose' EXIT
+    local out part
+    app ptk-loose TYPE=docker IMAGE=nginx:1.31-alpine PORT=18098:80 VOLUME=/var/run/docker.sock:/var/run/docker.sock HEALTH_URL=http://127.0.0.1:18098/ > /dev/null
+    install_app ptk-loose > /dev/null
+    out=$(audit 1 ptk-loose)
+    for part in "runs as root" "has special rights of root" "can change its own files" "all the memory" "as many processes" "can control Docker" \
+        "Other computers reach ptk-loose directly, without HTTPS, and Docker goes past the firewall: port 18098"; do
+        [[ "$out" == *"$part"* ]] || die "'$part' is missing: $out"
+    done
+}
+
 test_docker_health_check_of_the_image_decides() {
     trap 'remove_app ptk-health' EXIT
     local dir
@@ -402,6 +607,79 @@ test_compose_update_that_fails_brings_the_old_file_back() {
     [ "$(stat -c '%U %a' /etc/production-toolkit/example-compose.yaml)" == "root 600" ] || die "others can read the installed file"
     "$UNINSTALL" --name example-compose > /dev/null
     [ ! -e /etc/production-toolkit/example-compose.yaml ] || die "the installed file is left"
+}
+
+test_compose_stop_during_the_start_does_not_block_the_next() {
+    trap 'remove_app ptk-early; docker rm -f ptk-early-a-1' EXIT
+    local dir name delay
+    dir=$(app ptk-early TYPE=compose RESTART_DELAY=2 HEALTH_TIMEOUT=180)
+    echo services: > "$dir/compose.yaml"
+    for name in a b c d; do printf '%s\n' "  $name:" '    image: redis:8.12-alpine' >> "$dir/compose.yaml"; done
+    install_app ptk-early > /dev/null
+    # Nobody knows at which moment it is creating them, so several are tried.
+    for delay in 0.3 0.5 0.8 1.2; do
+        systemctl restart ptk-early
+        sleep "$delay"
+        expect "ptk-early is running" install_app ptk-early
+        for name in a b c d; do wait_for 90 docker exec "ptk-early-$name-1" true; done
+    done
+
+    # The same for sure: a container that has the name, and goes away while the new version starts.
+    systemctl stop ptk-early
+    docker create --name ptk-early-a-1 redis:8.12-alpine > /dev/null
+    (sleep 8 && docker rm ptk-early-a-1 > /dev/null) &
+    expect "ptk-early is running" install_app ptk-early
+    wait
+    wait_for 60 docker exec ptk-early-a-1 true
+
+    # One that stays belongs to somebody else. The installer does not touch it, and says what is wrong.
+    systemctl stop ptk-early
+    docker create --name ptk-early-a-1 redis:8.12-alpine > /dev/null
+    refuse 1 'The container name "/ptk-early-a-1" is already in use' install_app ptk-early
+    expect redis docker container inspect -f '{{.Config.Image}}' ptk-early-a-1
+}
+
+# Compose is "active" long before a container runs. Without HEALTH_URL, a failure in this time was reported as success.
+test_compose_that_needs_long_for_its_first_container() {
+    trap 'remove_app ptk-slow' EXIT
+    local dir
+    dir=$(app ptk-slow TYPE=compose HEALTH_TIMEOUT=60)
+    slow() { printf '%s\n' services: '  a:' '    build:' '      dockerfile_inline: |' '        FROM redis:8.12-alpine' "        RUN $1" > "$dir/compose.yaml"; }
+    slow "sleep 8; false"
+    refuse 1 "The service was removed again" install_app ptk-slow
+    # But one that only needs longer than the installer waits has always been accepted.
+    slow "sleep 20"
+    sed -i 's/^HEALTH_TIMEOUT=.*/HEALTH_TIMEOUT=6/' "$dir/service.conf"
+    expect "still starting after 6 seconds" install_app ptk-slow
+    wait_for 90 docker exec ptk-slow-a-1 true
+}
+
+test_compose_update_asks_which_image() {
+    trap 'remove_app ptk-images; docker rmi me/nginx:1.0.0 nginx:1.0.0 nginx:2.0.0' EXIT
+    local dir
+    dir=$(app ptk-images TYPE=compose)
+    docker tag nginx/nginx-unprivileged:1.31-alpine me/nginx:1.0.0
+    docker tag nginx/nginx-unprivileged:1.31-alpine nginx:1.0.0
+    docker tag nginx/nginx-unprivileged:1.31-alpine nginx:2.0.0
+    printf '%s\n' services: '  a:' '    image: "me/nginx:1.0.0"' '  b:' '    image: nginx:1.0.0 # and not nginx' > "$dir/compose.yaml"
+    # A service with the name of the image is no place for a version. Windows line ends stay.
+    printf '%s\r\n' '  nginx:' '    image: redis:8.12-alpine' >> "$dir/compose.yaml"
+    install_app ptk-images > /dev/null
+    refuse 2 "--image me/nginx" "$TOOLKIT" update ptk-images 2.0.0
+    expect "ptk-images is running" "$TOOLKIT" update ptk-images 2.0.0 --image nginx
+    # nginx: is also the end of me/nginx:, which is another image.
+    expect '"me/nginx:1.0.0"' cat "$dir/compose.yaml"
+    expect 'image: nginx:2.0.0 # and not nginx' cat "$dir/compose.yaml"
+    expect "me/nginx:1.0.0, nginx:2.0.0, redis:8.12-alpine" "$TOOLKIT" status ptk-images
+    [ "$(grep -c $'\r' "$dir/compose.yaml")" -eq 2 ] || die "the line ends have changed"
+    local out
+    # Without HEALTH_URL, the installer does not know whether the containers are up already.
+    wait_for 60 docker exec ptk-images-a-1 true
+    out=$(audit 1 ptk-images)
+    [[ "$out" == *"ptk-images-a-1 can start as many processes"* && "$out" == *"pids_limit: 500"* ]] || die "$out"
+    echo "# changed" >> "$dir/compose.yaml"
+    out=$(audit 1 ptk-images)
+    [[ "$out" == *"FIX   service.conf, or the toolkit, has changed"* ]] || die "$out"
 }
 
 # Every step of docs/production/docker.md that does not need the internet.
