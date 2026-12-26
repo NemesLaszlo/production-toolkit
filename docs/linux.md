@@ -3,32 +3,63 @@
 Works on every distribution with systemd. Tested on Ubuntu 26.04 and 24.04, Debian 13, and Rocky Linux 10 and 9, which stand
 for the RHEL family. `HEALTH_URL` needs `curl`.
 
-This page describes the installer. For a whole server, from the firewall to the backup, follow
-[Production on a Linux server](production/linux.md).
+**New here?** Follow [Linux service](deploy/linux-service.md), which leads from your program to a running service. This page is for
+looking things up. For a whole server, from the firewall to the backup: [Production on a Linux server](production/linux.md).
 
-## Install a service
+## Commands
 
-```bash
-sudo mkdir -p /opt/my-app          # the application and its service.conf go here
-sudo ./linux/install.sh --config /opt/my-app/service.conf
-```
+Run them in the folder of the toolkit, for example `/opt/production-toolkit`. `my-app` is the name of your application.
 
-| Command | |
+| Command | What happens |
 |---|---|
-| `sudo ./linux/install.sh --config FILE` | Installs. Run it again after every change, also to update |
-| `sudo ./linux/install.sh --config FILE --check` | Only checks |
-| `./linux/install.sh --config FILE --print` | Shows the systemd units |
-| `sudo ./linux/uninstall.sh --name my-app` | Removes the service and keeps its data |
+| `sudo ./toolkit.sh new my-app` | Creates `/opt/my-app/service.conf` and a file for passwords. Asks what it needs to know, or takes it from [options](#create-the-settings-without-questions) |
+| `sudo ./toolkit.sh check my-app` | Runs every check of the installation and changes no service. An image that is missing is downloaded, and stays |
+| `sudo ./toolkit.sh install my-app` | Installs it, or applies a change of `service.conf` |
+| `sudo ./toolkit.sh update my-app 1.1.0` | Writes the version into `service.conf`, or into the Compose file, and installs. When that fails, the file names the old version again |
+| `sudo ./toolkit.sh audit my-app` | Shows what the service and the server still need for production, and changes nothing |
+| `sudo ./toolkit.sh status` | All services. With a name, one of them; the exit code is 1 when it does not work |
+| `sudo ./toolkit.sh logs my-app -f` | Follows the log. Without `-f`, the last 100 lines |
+| `sudo ./toolkit.sh history my-app` | When which version was installed, by whom, and how it ended |
+| `sudo ./toolkit.sh restart my-app` | Also `stop` and `start`. For a job, `start` runs it now |
+| `./toolkit.sh show my-app` | Prints the systemd units that `install` would write |
+| `sudo ./toolkit.sh uninstall my-app` | Removes the service and keeps its data |
+
+The name leads to `/opt/my-app/service.conf`, or to the file from which the service was installed. When yours is in another place, give
+the path in the place of the name: `sudo ./toolkit.sh install /srv/shop/service.conf`.
 
 The exit code is 0 when the service runs, 1 when the new version did not come up and the old one was put back, and 2
 when a check failed and nothing was changed. That is enough for a deployment script or a pipeline.
 
-The scripts are not needed afterwards. The installed unit does not refer to them, so an update of the toolkit does not
+The toolkit is not needed afterwards. The installed unit does not refer to it, so an update of the toolkit does not
 touch running services.
+
+### Create the settings without questions
+
+```bash
+sudo ./toolkit.sh new my-app --image ghcr.io/me/my-app:1.2.3 --port 8080 --health /health --data /data
+sudo ./toolkit.sh new my-app --program releases/1.0.0/my-app --port 8080 --health /health --data data
+sudo ./toolkit.sh new my-app --compose --port 8080
+```
+
+| Option | |
+|---|---|
+| `--port 8080:80` | The port on this server, and the one of the application. One number is both, and `none` is for something that listens on no port |
+| `--health /health` | The address that answers when the application works. `/` if it is not given, `none` for no check |
+| `--data /data` | What has to survive an update. For an image a folder in the container, for a program the folder that it may write to |
+| `--folder /srv/shop` | Another place than `/opt/my-app` |
+
+### The scripts behind it
+
+`toolkit.sh` finds the file for a name, and calls a script in [`linux/`](../linux): `new.sh`, `install.sh`, `update.sh`, `audit.sh` or
+`uninstall.sh`. Each works on its own too, with the path of the file, and has `--help`:
+
+```bash
+sudo ./linux/install.sh --config /opt/my-app/service.conf --check
+```
 
 ## Daily work
 
-These are ordinary systemd services:
+These are ordinary systemd services, so the usual commands work as well:
 
 ```bash
 systemctl status my-app

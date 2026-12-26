@@ -1,37 +1,63 @@
 # Windows
 
+**New here?** Follow [Windows with IIS](deploy/iis.md) for a web application, or [Windows service](deploy/windows-service.md) for any other
+program. This page is for looking things up. For a whole server, from the firewall to the backup:
+[Production on Windows Server](production/windows.md).
+
 Works in Windows PowerShell 5.1, which every Windows has, and in PowerShell 7. Every part is tested in both, on Windows Server
-2025. For a whole server, from the firewall to the backup, follow [Production on Windows Server](production/windows.md).
+2025.
 
 ![An ordinary program becomes a scheduled task, a program written as a Windows service becomes a service, a container becomes a task](diagrams/windows-types.png)
 
-## Install a service
+## Commands
 
-Open PowerShell with "Run as administrator".
+Open PowerShell with "Run as administrator", and go to the folder of the toolkit. `my-app` is the name of your application.
+
+| Command | What happens |
+|---|---|
+| `.\toolkit.ps1 new my-app` | Creates `C:\Program Files\my-app\service.conf` and a file for passwords. Asks what it needs to know, or takes it from [options](#create-the-settings-without-questions) |
+| `.\toolkit.ps1 check my-app` | Runs every check of the installation and changes no service. An image that is missing is downloaded, and stays |
+| `.\toolkit.ps1 install my-app` | Installs it, or applies a change of `service.conf` |
+| `.\toolkit.ps1 update my-app 1.1.0` | Writes the version into `service.conf`, or into the Compose file, and installs. When that fails, the file names the old version again |
+| `.\toolkit.ps1 audit my-app` | Shows what the service and the server still need for production, and changes nothing |
+| `.\toolkit.ps1 status` | All services. With a name, one of them; the exit code is 1 when it does not work |
+| `.\toolkit.ps1 logs my-app -Follow` | Follows the log. Without `-Follow`, its last lines |
+| `.\toolkit.ps1 history my-app` | When which version was installed, by whom, and how it ended |
+| `.\toolkit.ps1 restart my-app` | Also `stop` and `start`. For a job, `start` runs it now |
+| `.\toolkit.ps1 show my-app` | Prints the settings that `install` would use |
+| `.\toolkit.ps1 uninstall my-app` | Removes the service and keeps its data |
+
+The name leads to `C:\Program Files\my-app\service.conf`, or to the file from which the service was installed. When yours is in another place,
+give the path in the place of the name: `.\toolkit.ps1 install D:\apps\shop\service.conf`.
+
+The exit code is 0 when the service runs, 1 when the new version did not come up and the old one was put
+back, and 2 when a check failed and nothing was changed.
+
+### Create the settings without questions
 
 ```powershell
-.\windows\install.ps1 -Config 'C:\Program Files\MyApp\service.conf'
+.\toolkit.ps1 new my-app -Site releases\1.0.0 -HostName app.example.com -Certificate THUMBPRINT
+.\toolkit.ps1 new my-app -Program releases\1.0.0\my-app.exe -Port 8080 -Health /health -Data data
+.\toolkit.ps1 new my-app -Image ghcr.io/me/my-app:1.2.3 -Port 8080:80 -Health /health -Data /data
+.\toolkit.ps1 new my-app -Compose
 ```
 
-| Command | |
-|---|---|
-| `.\windows\install.ps1 -Config FILE` | Installs. Run it again after every change, also to update |
-| `.\windows\install.ps1 -Config FILE -Check` | Only checks |
-| `.\windows\install.ps1 -Config FILE -Print` | Shows the resolved settings |
-| `.\windows\service.ps1 list` | All services of the toolkit |
-| `.\windows\service.ps1 status my-app` | State, restarts, last exit code, next run |
-| `.\windows\service.ps1 start my-app` | Also `stop` and `restart` |
-| `.\windows\service.ps1 log my-app -Follow` | The log |
-| `.\windows\uninstall.ps1 -Name my-app` | Removes the service and keeps its data |
+`Get-Help .\windows\new.ps1 -Detailed` explains every option.
 
-The exit code of `install.ps1` is 0 when the service runs, 1 when the new version did not come up and the old one was put
-back, and 2 when a check failed and nothing was changed.
+### The scripts behind it
+
+`toolkit.ps1` finds the file for a name, and calls a script in [`windows/`](../windows): `new.ps1`, `install.ps1`, `update.ps1`, `audit.ps1`,
+`service.ps1` or `uninstall.ps1`. Each works on its own too, with the path of the file:
+
+```powershell
+.\windows\install.ps1 -Config 'C:\Program Files\my-app\service.conf' -Check
+```
 
 When Windows refuses to run the scripts, they carry the mark of a download, or the execution policy is strict:
 
 ```powershell
-Get-ChildItem .\windows\*.ps1 | Unblock-File
-powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 -Config service.conf
+Get-ChildItem -Recurse -Include *.ps1 | Unblock-File
+powershell -ExecutionPolicy Bypass -File .\toolkit.ps1 install my-app
 ```
 
 ## How it works
@@ -82,6 +108,8 @@ A managed account or an ordinary user needs the right "Log on as a batch job", o
 service. The toolkit does not grant it, because in a domain it comes from a group policy. For an ordinary user, the
 installer checks the password and this right before it stops the old version.
 
+After a change of `ACCOUNT`, the new one also has to read `ENV_FILE`. `check` says so, with the command.
+
 To change from an ordinary user to another account, run `uninstall.ps1` first: going back would need the old password.
 
 `LOCAL SERVICE` is shared: two services that run as it can read each other's files. Where that matters, give each its own
@@ -103,7 +131,7 @@ starts it again when it fails.
 
 ## Where to put the application
 
-`C:\Program Files\MyApp` is a good place. A new folder directly below `C:\` lets **every user** create and change files in
+`C:\Program Files\my-app` is a good place. A new folder directly below `C:\` lets **every user** create and change files in
 it. The installer refuses that, because they could change what the service runs, and prints the command that repairs the
 rights.
 

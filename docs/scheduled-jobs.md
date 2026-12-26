@@ -27,9 +27,9 @@ journalctl -u nightly-report
 ```
 
 ```powershell
-.\windows\service.ps1 start nightly-report   # run it now
-.\windows\service.ps1 status nightly-report  # last exit code and next run
-.\windows\service.ps1 log nightly-report
+.\toolkit.ps1 start nightly-report   # run it now
+.\toolkit.ps1 status nightly-report  # last exit code and next run
+.\toolkit.ps1 logs nightly-report
 ```
 
 ![A run is skipped while the last one works, stopped after JOB_TIMEOUT, and reports its success to the monitoring](diagrams/jobs.png)

@@ -13,6 +13,9 @@ either: a file with `NAME=$(...)` that is read by a shell runs commands as root.
 **Small scripts in the language of the system.** Bash and PowerShell 5.1 are there, on every server, also without
 internet access. Nothing has to be installed before something can be installed.
 
+**One command with a name, and the scripts behind it.** `toolkit.sh` and `toolkit.ps1` only find the file that belongs to a name. The work is
+done by scripts with one task each, which a pipeline or another tool can call without them.
+
 **The system does the work.** systemd restarts, logs, limits rights and keeps time better than a script could. The Linux
 installer only writes a unit, and nothing of the toolkit runs afterwards. Task Scheduler does much less, so Windows needs
 a small runner.
@@ -106,11 +109,16 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | | Runs on | Covers |
 |---|---|---|
 | `tests/linux/config.sh` | Any Linux | `service.conf` and the units made from it |
-| `tests/linux/services.sh` | systemd, root | Install, update, rollback, uninstall, jobs, Docker, Compose, a restart of the Docker engine |
+| `tests/linux/services.sh` | systemd, root | Install, update, rollback, uninstall, jobs, Docker, Compose, a restart of the Docker engine. Also the commands of the guides by hand for [Linux](by-hand/linux.md), [Docker](by-hand/docker.md) and [HTTPS](by-hand/https.md), taken from the page |
 | `tests/linux/run-in-docker.sh` | Docker | Both of the above in throwaway machines with Ubuntu, Debian and Rocky Linux. Also `examples/production`: install, back up, lose the data, restore |
 | `tests/windows/Config.Tests.ps1`, `Run.Tests.ps1` | Windows | `service.conf`, the runner |
+| `tests/windows/Scripts.Tests.ps1` | Windows | The real scripts from `new` to `uninstall`, with stand-ins for Task Scheduler, IIS and Docker. Installs nothing |
 | `tests/windows/Services.Tests.ps1` | Windows, administrator | The same as for Linux, plus native services, accounts with a password, and an update over SSH |
-| `tests/windows/Iis.Tests.ps1` | Windows Server, administrator | [IIS](reverse-proxy.md#tests) |
+| `tests/windows/Iis.Tests.ps1` | Windows Server, administrator | [IIS](reverse-proxy.md#tests) as a reverse proxy |
+| `tests/windows/IisApp.Tests.ps1` | Windows Server, administrator | [Applications in IIS](deploy/iis.md): install, update, rollback, certificate, uninstall |
+| `tests/windows/ByHand.Tests.ps1` | Windows Server, administrator | The commands of the guides by hand for [IIS](by-hand/iis.md) and [Windows services](by-hand/windows-service.md), taken from the page |
+| `tests/docker-images.sh` | Docker | [`docker/`](../docker/README.md): builds every Dockerfile with a small application, checks it, and publishes to a registry of its own |
+| `tests/kubernetes-deploy.sh` | Bash | What `kubernetes/deploy.sh` refuses, asks and prints, without a cluster |
 | `tests/helm.sh`, `tests/helm-install.sh` | Helm, a kind cluster | [The chart](kubernetes.md#tests) |
 | `tests/reverse-proxy.sh` | Docker and openssl | [nginx and Apache](reverse-proxy.md#tests), and HAProxy in front of two servers that stop one after the other |
 | `ai/dotnet/AiParts.Tests` | .NET 10 | [The parts for AI features](ai/README.md), with a small server that answers like the model |

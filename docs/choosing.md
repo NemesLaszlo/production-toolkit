@@ -8,6 +8,7 @@
 |---|---|
 | One program on a server | `TYPE=program` |
 | One container | `TYPE=docker` |
+| A web application on a Windows server with IIS | [`TYPE=iis`](deploy/iis.md) |
 | Containers that belong together | `TYPE=compose` |
 | Something that runs at night | any program or container, with `SCHEDULE` |
 | Several servers, updates without a gap | a program, a container or a Compose project on each server, [behind a load balancer](production/several-servers.md) |
@@ -16,17 +17,19 @@
 Stay with the simplest one that works. Kubernetes on a single server adds a system that needs care of its own, and
 nothing gets more reliable: when the server is down, everything is down.
 
-When you have decided, the [production guides](production/README.md) lead from an empty server or cluster to an application
+When you have decided, [Deploy your first app](first-app.md) has one page for each way, and the [production guides](production/README.md) lead from an empty server or cluster to an application
 that people can rely on.
 
 ## When you do not need this toolkit
 
+- **You do not want a `service.conf`.** The guides step by step use single files and small scripts:
+  [Linux](by-hand/linux.md), [Docker](by-hand/docker.md), [HTTPS](by-hand/https.md), [IIS](by-hand/iis.md),
+  [Windows service](by-hand/windows-service.md).
 - **Containers only, Linux, and you are happy with Docker.** `docker run --restart unless-stopped`, or `restart:
   unless-stopped` in Compose, brings them back after a crash and a reboot. The toolkit adds checks before an update, the
   way back to the old version, one log and one way to work for programs, containers and jobs.
 - **Podman.** [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) builds systemd units from
   a similar file and is part of Podman.
-- **ASP.NET Core on Windows with IIS already there.** IIS starts, restarts and updates it.
 - **Dozens of servers.** Ansible, or whatever manages them already, should write the units.
 - **A Windows program that must appear in the Services console**, but was not written as a service.
   [WinSW](https://github.com/winsw/winsw) wraps it. The toolkit uses a scheduled task instead, so that no additional

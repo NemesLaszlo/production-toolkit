@@ -27,6 +27,9 @@ accounts, secrets, the server around the application.
 
 "On" means that you get it without writing anything. An empty field means that the platform has nothing for it here.
 
+`sudo ./toolkit.sh audit my-app`, on Windows `.\toolkit.ps1 audit my-app`, checks an installed service against this list, and says how to repair what it
+finds. For an image, [`docker/check.sh`](../docker/check.sh) does it before it reaches a server.
+
 ## Programs on Linux
 
 The installer writes these into the systemd unit. `HARDENING=no` in `service.conf` leaves out everything from
@@ -101,11 +104,32 @@ choose it with care.
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name='my-app.exe'" | Invoke-CimMethod -MethodName GetOwner | Select-Object Domain, User
-icacls 'C:\Program Files\MyApp'
+icacls 'C:\Program Files\my-app'
 ```
 
 The task of a container or a Compose project runs as `SYSTEM`, because only administrators may use the Docker engine.
 The container does not get these rights.
+
+## Applications in IIS
+
+`TYPE=iis` sets these up. [Windows with IIS](deploy/iis.md) shows the way there.
+
+| What | How it is set up, and why |
+|---|---|
+| A pool of its own, with the identity `IIS AppPool\<name>` | An account that nothing else uses, without a password. The damage stays with this application |
+| Anonymous visitors count as this account | The default, `IUSR`, is shared by all sites of the server |
+| Reading in `SITE_FOLDER`, writing only in each `WRITABLE_PATH` | A page that somebody uploads cannot become a part of the application, because the data is not in the folder that IIS serves |
+| `ENV` and `ENV_FILE` in the pool | They are in `applicationHost.config` and in the folder of the service, which only administrators can read. No password is in `web.config` |
+| TLS 1.2 and 1.3 for this name, whatever the rest of the server allows | Old versions can be broken |
+| `http://` leads to `https://`, with `Strict-Transport-Security` for five minutes | Short, so that a mistake with the certificate locks nobody out. When HTTPS has worked for some days, let your application send a longer one |
+| A site or a pool of somebody else is refused | The same name, or the same host name, would take over the visitors of another site |
+
+**See for yourself**, in PowerShell as administrator. The first command shows the account, the second its rights:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='w3wp.exe'" | Invoke-CimMethod -MethodName GetOwner | Select-Object Domain, User
+icacls 'C:\Program Files\my-app\releases\1.0.0'
+```
 
 ## Containers
 

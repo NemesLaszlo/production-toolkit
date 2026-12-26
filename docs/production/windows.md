@@ -3,7 +3,7 @@
 From an empty server to an application that runs with few rights, is reached over HTTPS, is backed up and watched. Follow
 it from top to bottom. Each step says why it is there, what to do, and how to see that it worked.
 
-The example is an application called `MyApp` at `app.example.com`, that listens on port 8080. The commands are for
+The example is an application called `my-app` at `app.example.com`, that listens on port 8080. The commands are for
 **PowerShell as administrator** on Windows Server 2025, and work in Windows PowerShell 5.1 and in PowerShell 7.
 
 ![Users reach the reverse proxy over HTTPS, the proxy reaches the application on the same server. Backups go to another place, monitoring looks from outside.](../diagrams/production.png)
@@ -95,7 +95,7 @@ Take another folder than `C:\Program Files\production-toolkit`: that is where th
 **It worked when** this answers without an error:
 
 ```powershell
-& 'C:\Program Files\ToolkitScripts\windows\service.ps1' list
+& 'C:\Program Files\ToolkitScripts\toolkit.ps1' status
 ```
 
 If Windows refuses to run scripts: `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine`.
@@ -108,21 +108,16 @@ Each version gets a folder of its own, and `service.conf` names the current one.
 runs, and the way back is then a change of one line:
 
 ```powershell
-$null = New-Item -ItemType Directory 'C:\Program Files\MyApp\releases\1.0.0' -Force
-Expand-Archive my-app-1.0.0.zip 'C:\Program Files\MyApp\releases\1.0.0'
-notepad 'C:\Program Files\MyApp\service.conf'
+$null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.0.0' -Force
+Expand-Archive my-app-1.0.0.zip 'C:\Program Files\my-app\releases\1.0.0'
+cd 'C:\Program Files\ToolkitScripts'
+.\toolkit.ps1 new my-app -Program releases\1.0.0\my-app.exe -Port 8080 -Health /health -Data data
+notepad 'C:\Program Files\my-app\service.conf'
 ```
 
-```ini
-NAME=my-app
-DESCRIPTION=My application
-TYPE=program
-COMMAND=./releases/1.0.0/my-app.exe
-ARGUMENT=--urls=http://127.0.0.1:8080
-ENV_FILE=./my-app.env
-WRITABLE_PATH=./data
-HEALTH_URL=http://127.0.0.1:8080/health
-```
+`new` writes a `service.conf` that explains each of its lines. How to build and start .NET, Node.js, Python and Java:
+[Windows service](../deploy/windows-service.md). An ASP.NET Core application can also run [in IIS itself](../deploy/iis.md): step 7 is then part of
+its installation. Three lines matter most:
 
 - **It listens on `127.0.0.1`.** Then nobody can get around IIS, even when the firewall has a gap.
 - **It writes only to `./data`.** The installer gives its account no other right to write.
@@ -148,23 +143,26 @@ ACCOUNT=EXAMPLE\my-app$
 
 ```powershell
 cd 'C:\Program Files\ToolkitScripts'
-.\windows\install.ps1 -Config 'C:\Program Files\MyApp\service.conf' -Check      # after step 5, which creates my-app.env
+.\toolkit.ps1 check my-app
 ```
 
 ## 5 Secrets
 
 Better than any password is none: with a managed account, SQL Server and file shares know the application by its account.
-What is left goes into `my-app.env`, one `NAME=value` in each line, without quotes:
+What is left goes into `my-app.env`, one `NAME=value` in each line, without quotes. `new` has created this file so that only
+administrators, SYSTEM and LOCAL SERVICE can read it:
 
 ```powershell
-$file = 'C:\Program Files\MyApp\my-app.env'
-$null = New-Item $file
-icacls $file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' '*S-1-5-19:R'
+$file = 'C:\Program Files\my-app\my-app.env'
 notepad $file
 ```
 
-The numbers are the administrators, SYSTEM and LOCAL SERVICE, in every language of Windows. With an account of its own, write
-its name in place of the last one: `'EXAMPLE\my-app$:R'`. By default, every user of the server can read the files below
+With an account of its own, put that one in the place of LOCAL SERVICE. The numbers are the same in every language of Windows:
+
+```powershell
+icacls $file /inheritance:r /remove '*S-1-5-19' /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' 'EXAMPLE\my-app$:R'
+```
+ By default, every user of the server can read the files below
 `C:\Program Files`. The installer tells you when this is the case for the file, and prints the command.
 
 Keep the original in the password manager of your team, and never in Git. More: [Secrets](../security.md#secrets).
@@ -175,7 +173,7 @@ Keep the original in the password manager of your team, and never in Git. More: 
 
 ```powershell
 cd 'C:\Program Files\ToolkitScripts'
-.\windows\install.ps1 -Config 'C:\Program Files\MyApp\service.conf'
+.\toolkit.ps1 install my-app
 ```
 
 The installer creates the task, starts it and waits for `HEALTH_URL`. When something is wrong, it removes everything again.
@@ -184,10 +182,10 @@ The installer creates the task, starts it and waits for `HEALTH_URL`. When somet
 **It worked when** the program runs under its account, listens only on this server, and comes back when it is killed:
 
 ```powershell
-.\windows\service.ps1 status my-app
+.\toolkit.ps1 status my-app
 Get-CimInstance Win32_Process -Filter "Name='my-app.exe'" | Invoke-CimMethod -MethodName GetOwner | Select-Object Domain, User
 Get-NetTCPConnection -LocalPort 8080 -State Listen | Select-Object LocalAddress      # 127.0.0.1 and not 0.0.0.0 or ::
-Stop-Process -Name my-app -Force; Start-Sleep 10; .\windows\service.ps1 status my-app
+Stop-Process -Name my-app -Force; Start-Sleep 10; .\toolkit.ps1 status my-app
 ```
 
 What each right is for: [Hardening](../hardening.md#programs-on-windows). Then restart the server once, and do not sign
@@ -254,8 +252,8 @@ $null = New-Item -ItemType Directory 'C:\Program Files\restic' -Force      # res
 $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 [Environment]::SetEnvironmentVariable('Path', "$path;C:\Program Files\restic", 'Machine')
 
-Copy-Item 'C:\Program Files\ToolkitScripts\examples\files-backup' 'C:\Program Files\MyApp-backup' -Recurse
-cd 'C:\Program Files\MyApp-backup'
+Copy-Item 'C:\Program Files\ToolkitScripts\examples\files-backup' 'C:\Program Files\my-app-backup' -Recurse
+cd 'C:\Program Files\my-app-backup'
 Copy-Item restic.env.example restic.env
 icacls restic.env /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F'
 notepad restic.env                                                         # the place, the keys, and a long password
@@ -263,7 +261,7 @@ notepad service.conf
 ```
 
 In `service.conf`, change `NAME` to `my-app-backup`, `--host example` in both places, and the paths behind `backup` to
-`../MyApp/data ../MyApp/service.conf ../MyApp/my-app.env`. Leave them relative: a space in a path would split it.
+`../my-app/data ../my-app/service.conf ../my-app/my-app.env`. Leave them relative: a space in a path would split it.
 
 - **Keep a copy of `restic.env` outside of the server.** Without its password, nobody can read the backup, and you cannot
   either.
@@ -272,14 +270,14 @@ In `service.conf`, change `NAME` to `my-app-backup`, `--host example` in both pl
 - **SQL Server** has its own backup. Let it write one first (`BACKUP DATABASE`), and back up the file.
 
 ```powershell
-& 'C:\Program Files\ToolkitScripts\windows\install.ps1' -Config service.conf
-& 'C:\Program Files\ToolkitScripts\windows\service.ps1' start my-app-backup      # a run right now
+& 'C:\Program Files\ToolkitScripts\toolkit.ps1' install my-app-backup
+& 'C:\Program Files\ToolkitScripts\toolkit.ps1' start my-app-backup      # a run right now
 ```
 
 **It worked when** the run ended well, and the files come back **on another computer**, with nothing but `restic.env`:
 
 ```powershell
-& 'C:\Program Files\ToolkitScripts\windows\service.ps1' status my-app-backup     # last exit code 0
+& 'C:\Program Files\ToolkitScripts\toolkit.ps1' status my-app-backup     # last exit code 0
 Get-Content restic.env | Where-Object { $_ -match '^[A-Z]' } |                   # on the other computer
     ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
 restic restore latest --target restored
@@ -296,9 +294,9 @@ Three questions, and somebody who gets a message when the answer is bad:
 |---|---|
 | Does it answer? | A check **from outside** every minute, on `https://app.example.com/health`. It should also warn before the certificate ends |
 | Is the server well? | An agent for disk, memory, processor and missing updates. Warn at 80 % of the disk |
-| Did the jobs run? | `service.ps1 status my-app-backup` shows the last run and its exit code. Better: a service that expects a message after each run, and complains when none comes |
+| Did the jobs run? | `toolkit.ps1 status my-app-backup` shows the last run and its exit code. Better: a service that expects a message after each run, and complains when none comes |
 
-Restarts hide problems: `service.ps1 status my-app` counts them, and the number should not grow.
+Restarts hide problems: `toolkit.ps1 status my-app` counts them, and the number should not grow.
 
 **Logs** are in `C:\Program Files\production-toolkit\my-app\logs\service.log`, 60 MB at most. Let the agent of your
 log system read this file and the event log, because an intruder deletes both.
@@ -306,7 +304,7 @@ log system read this file and the event log, because an intruder deletes both.
 **It worked when** a failure on purpose reaches a person. Tell the others before you do it:
 
 ```powershell
-.\windows\service.ps1 stop my-app      # wait for the message, then: .\windows\service.ps1 start my-app
+.\toolkit.ps1 stop my-app      # wait for the message, then: .\toolkit.ps1 start my-app
 ```
 
 ## 10 Update from a pipeline
@@ -317,19 +315,19 @@ administrator on this server gives away exactly that.
 
 ![Commit, build once, staging, approval, backup, production. When the new version fails, the old one runs](../diagrams/delivery.png)
 
-[`pipeline/deploy.ps1`](../../pipeline/deploy.ps1) accepts one version number, changes it in `service.conf` and runs the
+[`pipeline/deploy.ps1`](../../pipeline/deploy.ps1) accepts one version, changes it in `service.conf` and runs the
 installer. When the new version does not come up, the old one runs again, and `service.conf` names it again. The way in is the
 SSH server of Windows, with a key that may start only this script:
 
 ```powershell
-Copy-Item 'C:\Program Files\ToolkitScripts\pipeline\deploy.ps1' 'C:\Program Files\MyApp\'
+Copy-Item 'C:\Program Files\ToolkitScripts\pipeline\deploy.ps1' 'C:\Program Files\my-app\'
 
 Set-Service sshd -StartupType Automatic      # before Windows Server 2025: Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
 Start-Service sshd
 notepad "$env:ProgramData\ssh\sshd_config"   # PasswordAuthentication no, then: Restart-Service sshd
 
 # The key of the pipeline, and the only command that it may run. Put your key in the place of ssh-ed25519 AAAA...
-Add-Content "$env:ProgramData\ssh\administrators_authorized_keys" 'restrict,command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:\Program Files\MyApp\deploy.ps1\"" ssh-ed25519 AAAA... pipeline'
+Add-Content "$env:ProgramData\ssh\administrators_authorized_keys" 'restrict,command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:\Program Files\my-app\deploy.ps1\"" ssh-ed25519 AAAA... pipeline'
 icacls "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F'
 ```
 
@@ -345,7 +343,7 @@ ssh deploy@app.example.com 1.1.0
 When the connection is lost, the update goes on. `deploy.log`, next to `deploy.ps1`, says how it ended.
 
 Open port 22 in the firewall only for the pipeline. The files of a new version have to be in
-`C:\Program Files\MyApp\releases\1.1.0` before that. `deploy.ps1` does not know where yours come from: add the lines that
+`C:\Program Files\my-app\releases\1.1.0` before that. `deploy.ps1` does not know where yours come from: add the lines that
 download them from your package registry and check their checksum. Store the host key of the server in the pipeline, and let production wait for the approval of a second person.
 
 **It worked when** a normal version installs, a broken one leaves the old one running, and everything else is refused:
@@ -361,7 +359,9 @@ When the new version does not start, there is nothing to do: the installer has p
 wrong, install the old one:
 
 ```powershell
-& 'C:\Program Files\MyApp\deploy.ps1' 1.0.0
+cd 'C:\Program Files\ToolkitScripts'
+.\toolkit.ps1 history my-app            # which versions ran
+.\toolkit.ps1 update my-app 1.0.0
 ```
 
 This brings the program back, and not the data. When the new version has changed the database, the old one may not be able
@@ -376,15 +376,20 @@ address must answer without anybody signing in. The toolkit does not have to be 
 
 ## 13 Before the first users
 
-Every line has a command that proves it. A line without a proof is not done.
+Every line has a command that proves it. A line without a proof is not done. Many of them are checked by one command, which also says how
+to repair what it finds:
+
+```powershell
+.\toolkit.ps1 audit my-app
+```
 
 | Done when | Proof |
 |---|---|
 | The firewall is on | `Get-NetFirewallProfile` says `True` three times |
 | Only 80 and 443 are open to everybody | `nmap -Pn app.example.com` from another network |
 | The application is no administrator | `GetOwner` from step 6 |
-| Other users cannot change it | `icacls 'C:\Program Files\MyApp'` shows no `(M)`, `(W)` or `(F)` for users |
-| Nobody else can read the secrets | `icacls 'C:\Program Files\MyApp\my-app.env'` |
+| Other users cannot change it | `icacls 'C:\Program Files\my-app'` shows no `(M)`, `(W)` or `(F)` for users |
+| Nobody else can read the secrets | `icacls 'C:\Program Files\my-app\my-app.env'` |
 | It listens only on this server | `Get-NetTCPConnection -LocalPort 8080 -State Listen` |
 | HTTPS works, and HTTP leads to it | `curl.exe -sI` in step 7 |
 | Somebody knows when the certificate ends | A warning in the monitoring, tested with a limit of 1000 days |

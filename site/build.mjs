@@ -19,9 +19,26 @@ const dist = path.join(site, 'dist');
 const groups = [
   { title: 'Start here', icon: 'flag', lead: 'What it does, and which way fits your application.', pages: [
     ['README.md', 'overview', 'Overview', 'What you get, how it works'],
+    ['docs/first-app.md', 'first-app', 'Deploy your first app', 'Where to start, in two minutes'],
+    ['docs/scripts.md', 'scripts', 'Which script does what', 'Every file, and what it changes'],
     ['docs/new-project.md', 'new-project', 'Start a new project', 'From the idea to production'],
     ['docs/choosing.md', 'choosing', 'Which way to run it', 'Program, container or cluster'],
     ['docs/configuration.md', 'configuration', 'service.conf', 'Every key of the one file'],
+  ] },
+  { title: 'Step by step', icon: 'terminal', lead: 'You take a ready file or a small script for each step, and see what happens.', pages: [
+    ['docs/by-hand/linux.md', 'by-hand/linux', 'Linux service by hand', 'systemd, update, backup'],
+    ['docs/by-hand/docker.md', 'by-hand/docker', 'Docker by hand', 'Image, Compose, backup'],
+    ['docs/by-hand/https.md', 'by-hand/https', 'HTTPS by hand', 'nginx and a certificate'],
+    ['docs/by-hand/https-apache.md', 'by-hand/https-apache', 'HTTPS with Apache', 'When Apache already runs'],
+    ['docs/by-hand/iis.md', 'by-hand/iis', 'IIS by hand', 'Site, certificate, update'],
+    ['docs/by-hand/windows-service.md', 'by-hand/windows-service', 'Windows service by hand', 'A service or a task'],
+  ] },
+  { title: 'With one file', icon: 'rocket', lead: 'You describe the application in service.conf, and one command does all steps.', pages: [
+    ['docs/deploy/linux-service.md', 'deploy/linux-service', 'Linux service', 'Any program, with systemd'],
+    ['docs/deploy/docker-image.md', 'deploy/docker-image', 'Docker image', 'Build, check and run it'],
+    ['docs/deploy/kubernetes.md', 'deploy/kubernetes', 'Kubernetes', 'One command for a cluster'],
+    ['docs/deploy/iis.md', 'deploy/iis', 'Windows with IIS', 'ASP.NET Core and static sites'],
+    ['docs/deploy/windows-service.md', 'deploy/windows-service', 'Windows service', 'Any other program'],
   ] },
   { title: 'Production guides', icon: 'server', lead: 'From an empty server or cluster to the first users, step by step.', pages: [
     ['docs/production/README.md', 'production', 'Which guide?', 'What you have at the end'],
@@ -65,11 +82,13 @@ const groups = [
 ];
 
 const icons = {
+  rocket: '<path d="M5 15c-1.500 1.200-2 5-2 5s3.800-.5 5-2"/><path d="M9 15l-3-3c1.500-5 5-9 14-9 0 9-4 12.500-9 14l-2-2Z"/><path d="M6.500 11H3l2.500-3.500L9 7M13 17.500V21l3.500-2.500L17 15"/><circle cx="14.500" cy="9.500" r="1.500"/>',
   flag: '<path d="M5 21V4m0 0h12l-2.500 4L17 12H5"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01M11 7.500h6M11 16.500h6"/>',
   spark: '<path d="M12 3l1.900 5.100L19 10l-5.100 1.900L12 17l-1.900-5.100L5 10l5.100-1.900L12 3Z"/><path d="M19 16v5M16.500 18.500h5"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12.500 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.500 8 8 9 4.500-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2V5Z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.300-4.300"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h10"/>',
@@ -90,7 +109,7 @@ const pages = groups.flatMap((group) => group.pages.map(([file, address, label, 
 const byFile = new Map(pages.map((page) => [page.file, page]));
 
 // A new guide has to get its place in the navigation.
-for (const folder of ['docs', 'docs/production', 'docs/ai']) {
+for (const folder of ['docs', 'docs/deploy', 'docs/by-hand', 'docs/production', 'docs/ai']) {
   for (const name of fs.readdirSync(path.join(root, folder))) {
     if (name.endsWith('.md') && !byFile.has(`${folder}/${name}`)) problems.push(`${folder}/${name} is not in the navigation (site/build.mjs)`);
   }
@@ -303,6 +322,7 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
   <a class="brand" href="${BASE}"><svg width="31" height="36" viewBox="8 0 54 62" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="11" d="M14 61V27a21 21 0 1 1 21 21"/><circle cx="35" cy="27" r="8" fill="#ff5a2b"/></svg><span>${NAME}</span></a>
   <nav aria-label="Main">
     <a href="${url('new-project')}"${active(current?.address === 'new-project')}>Start a project</a>
+    <a href="${url('first-app')}"${active(current?.group.title === 'Deploy your app' || current?.address === 'first-app')}>Deploy</a>
     <a href="${url('production')}"${active(current?.group.title === 'Production guides')}>Production</a>
     <a href="${url('ai')}"${active(current?.group.title === 'AI features')}>AI features</a>
     <a href="${url('changelog')}"${active(current?.address === 'changelog')}>What's new</a>
@@ -353,12 +373,12 @@ ${page.html}</div>
 
 function homePage() {
   const ways = [
-    ['production/linux', 'Linux', 'systemd, with a sandbox and an account of its own'],
-    ['production/windows', 'Windows Server', 'Task Scheduler or a real service, behind IIS'],
-    ['production/docker', 'Docker', 'A container or a Compose project, with its database'],
-    ['production/several-servers', 'Several servers', 'Behind a load balancer, updated one after the other'],
-    ['production/kubernetes', 'Kubernetes', 'A Helm chart with strict defaults, and all around it'],
-    ['production/company', 'In a company', 'Firewall list, proxy, certificates, scanners'],
+    ['by-hand/linux', 'Deploy on Linux', 'Any program, as a systemd service, step by step'],
+    ['by-hand/docker', 'Deploy with Docker', 'Build an image, check it, run it on a server'],
+    ['deploy/kubernetes', 'Deploy to Kubernetes', 'One command that checks, installs and goes back'],
+    ['by-hand/iis', 'Deploy to IIS', 'ASP.NET Core or a static site, with HTTPS'],
+    ['by-hand/windows-service', 'Deploy on Windows', 'Any other program, as a service'],
+    ['production', 'Ready for real users', 'Backup, monitoring, several servers, company networks'],
     ['ai', 'With AI features', 'RAG, matching, document workflows, safe calls to a model'],
     ['ai/coding-agents', 'Built by coding agents', 'Loops, gates that no model can change, a person who signs'],
     ['new-project', 'All of it, from zero', 'Eight steps from an idea to production'],

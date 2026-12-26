@@ -213,6 +213,9 @@ helm upgrade --install my-app helm/service --namespace my-app \
   --rollback-on-failure --wait --timeout 5m
 ```
 
+[`deploy.sh`](../deploy/kubernetes.md) does the same with one command, checks the cluster before, and shows the reason when it
+fails: `./kubernetes/deploy.sh install my-app 1.2.3 -f $V/common.yaml -f $V/production.yaml`.
+
 Do not use `--create-namespace` here. It hides a typing error in the name, and creates a namespace without the rules of
 step 2.
 

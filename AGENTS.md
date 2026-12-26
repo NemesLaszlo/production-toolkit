@@ -59,10 +59,13 @@ not available, name opus for the run and record that the second opinion was lost
 
 | Path | What |
 |---|---|
-| `linux/` | `install.sh`, `uninstall.sh` and `lib.sh`: from `service.conf` to systemd units |
-| `windows/` | `install.ps1`, `uninstall.ps1`, `service.ps1`, `lib.ps1`, and `run.ps1`, which looks after an installed service |
+| `toolkit.sh`, `toolkit.ps1` | The commands that the guides use. They find the `service.conf` of a name and call the scripts below. Keep both alike |
+| `linux/` | One script for each task: `new.sh`, `install.sh`, `update.sh`, `audit.sh`, `uninstall.sh`. `lib/` has what they share: `config.sh` reads `service.conf`, `checks.sh` looks before the first change, `units.sh` writes systemd units, `common.sh` has the rest |
+| `windows/` | The same with `.ps1`, and `service.ps1` for daily work. `config.ps1` reads `service.conf`, `checks.ps1` looks before the first change, `iis.ps1` sets up IIS. `run.ps1` looks after an installed service, and is copied there together with `lib.ps1` |
+| `by-hand/` | Files to copy and small scripts for the guides without `service.conf`. Each script does one thing. Those for Windows use the functions in `windows/` |
+| `docker/` | Dockerfiles to copy, `build.sh` and `check.sh`, which tells whether an image is fit for production |
 | `helm/` | The chart for Kubernetes, in folders by topic, and example values |
-| `kubernetes/` | What a cluster needs around the chart: namespace, Gateway, monitoring, secrets |
+| `kubernetes/` | `deploy.sh`, which installs and updates with the chart, and what a cluster needs around it: namespace, Gateway, monitoring, secrets |
 | `pipeline/` | Deploy scripts for a server that accept nothing but a version, and `rollout.sh` for several servers |
 | `reverse-proxy/` | Configurations for nginx, Apache and IIS, and HAProxy for several servers |
 | `ai/` | Parts for AI features to copy: `dotnet/` (C#, with an example application), `search/` (Azure AI Search), `jobs/` (a queue in the database) |
@@ -70,14 +73,15 @@ not available, name opus for the run and record that the second opinion was lost
 | `examples/` | One folder for each type. The tests install them |
 | `tests/` | See the table in `docs/design.md` |
 | `site/` | Builds the website from the Markdown files of the repository. A new page also gets a line in `site/build.mjs` |
-| `docs/` | Guides linked from `README.md`, `production/` with the step by step guides, `hardening.md` with every security setting, and the diagrams (`.drawio` with its `.png`) |
+| `docs/` | Guides linked from `README.md`, `deploy/` with one short page for each platform, `by-hand/` with the same step by step (the tests run the commands of these pages), `scripts.md` with what each script does, `production/` with the step by step guides, `hardening.md` with every security setting, and the diagrams (`.drawio` with its `.png`) |
 
 ### Commands and checks
 
 ```bash
-docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 toolkit.sh linux/*.sh linux/lib/*.sh by-hand/*/*.sh docker/*.sh kubernetes/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
 bash tests/linux/run-in-docker.sh debian:13         # also ubuntu:26.04, ubuntu:24.04, rockylinux/rockylinux:10 and :9
-bash tests/helm.sh
+bash tests/helm.sh && bash tests/kubernetes-deploy.sh
+bash tests/docker-images.sh
 bash tests/reverse-proxy.sh
 bash tests/rollout.sh
 dotnet run --project ai/dotnet/AiParts.Tests
@@ -88,10 +92,11 @@ npm --prefix site ci && npm --prefix site run build      # `run preview` shows i
 
 ```powershell
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1
-Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1      # with PowerShell 5.1 and 7
+# With PowerShell 5.1 and 7. They change nothing outside of a temporary folder
+Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1, tests\windows\Scripts.Tests.ps1
 ```
 
-`tests/windows/Services.Tests.ps1`, `tests/windows/Iis.Tests.ps1` and `tests/helm-install.sh` change the machine or a cluster. Leave them to the
+`tests/windows/Services.Tests.ps1`, `tests/windows/Iis.Tests.ps1`, `tests/windows/IisApp.Tests.ps1`, `tests/windows/ByHand.Tests.ps1` and `tests/helm-install.sh` change the machine or a cluster. Leave them to the
 pipeline, or to a machine for tests.
 
 ### Environment and tests

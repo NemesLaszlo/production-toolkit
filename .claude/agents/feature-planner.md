@@ -222,7 +222,7 @@ Once tasks are validated, build and validate the implementation plan.
 
 ### Implementation Steps:
 1. **[Step name]** — [description]
-   - Files: `linux/lib.sh`, `windows/lib.ps1`, `tests/linux/config.sh`
+   - Files: `linux/lib/config.sh`, `windows/config.ps1`, `tests/linux/config.sh`
    - Changes: [what changes in each file]
    - Tests: [what tests to write]
    - Depends on: [previous steps or external]
@@ -316,7 +316,7 @@ If the feature changes or new information surfaces:
 
 ## Project notes (production-toolkit)
 
-- A new key needs a change in: `linux/lib.sh`, `windows/lib.ps1`, a test on each side, `service.conf.example`, `docs/configuration.md` and the line in
+- A new key needs a change in: `linux/lib/config.sh`, `windows/config.ps1`, a test on each side, `service.conf.example`, `docs/configuration.md` and the line in
   `CHANGELOG.md`. Where one platform cannot do it, the plan says how it is refused, or
   where the difference is documented.
 - Think of a service that an older version installed: is it still found, updated and removed?

@@ -13,14 +13,29 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 
 | You want to | Start here |
 |---|---|
+| **Get an application onto a server or a cluster, today** | **[Deploy your first app](docs/first-app.md)** |
 | Begin something new, from the idea to production | [Start a new project](docs/new-project.md) |
 | Put an application into production | [Production guides](docs/production/README.md) |
 | Add AI to an application: RAG, matching, document workflows | [AI in an application](docs/ai/README.md) |
 | Let coding agents work in a repository | [Coding agents](docs/ai/coding-agents.md) |
 
-## In one minute
+## Two ways, the same result
 
-Describe your application in a `service.conf`:
+Your application starts with the server, comes back after a crash, runs with few rights, and an update that fails goes back to the old version.
+
+**Step by step.** You take a ready file or a small script for each step, and see what happens. On Linux, for example: copy
+[`my-app.service`](by-hand/linux/my-app.service), change two lines, start it. Later, [`update.sh`](by-hand/linux/update.sh) brings a new version.
+
+**With one file.** You describe the application in `service.conf`, and one command does all steps:
+
+```bash
+sudo ./toolkit.sh new my-app             # asks a few questions and writes /opt/my-app/service.conf
+sudo ./toolkit.sh check my-app           # looks for problems and changes nothing
+sudo ./toolkit.sh install my-app         # starts it, now and after every restart
+sudo ./toolkit.sh audit my-app           # shows what is still missing for production
+```
+
+This is all that `service.conf` needs for a container. On Windows, the command is `.\toolkit.ps1`:
 
 ```ini
 NAME=my-app
@@ -31,18 +46,15 @@ VOLUME=my-app-data:/data
 HEALTH_URL=http://127.0.0.1:8080/health
 ```
 
-and install it:
+| Where it runs | Step by step | With one file |
+|---|---|---|
+| Linux, as a systemd service | [Linux service by hand](docs/by-hand/linux.md) | [Linux service](docs/deploy/linux-service.md) |
+| Docker | [Docker by hand](docs/by-hand/docker.md) | [Docker image](docs/deploy/docker-image.md) |
+| Kubernetes | [With `helm` or `kubectl`](docs/deploy/kubernetes.md#without-the-script) | [Kubernetes](docs/deploy/kubernetes.md) |
+| Windows Server with IIS | [IIS by hand](docs/by-hand/iis.md) | [Windows with IIS](docs/deploy/iis.md) |
+| Windows Server, any other program | [Windows service by hand](docs/by-hand/windows-service.md) | [Windows service](docs/deploy/windows-service.md) |
 
-```bash
-sudo ./linux/install.sh --config service.conf         # systemd
-```
-
-```powershell
-.\windows\install.ps1 -Config service.conf            # Task Scheduler, or a Windows service
-```
-
-It now starts with the computer, comes back after a crash and writes its log to one place. To update, change the version
-and run the same command. When the new version does not come up, the old one is put back.
+**What is each file for?** [Which script does what](docs/scripts.md) names all of them, and what they change.
 
 **Going to production?** The [production guides](docs/production/README.md) lead step by step from an empty server or cluster
 to an application that people can rely on, on [Linux](docs/production/linux.md), [Windows Server](docs/production/windows.md),
@@ -53,7 +65,10 @@ to an application that people can rely on, on [Linux](docs/production/linux.md),
 
 ## What you get
 
-- **One file, no scripts to edit.** The same `service.conf` works on Linux and Windows.
+- **Files and scripts you can read.** Take [the single parts](docs/scripts.md) step by step, or let one `service.conf` do it, the same on Linux and
+  Windows.
+- **Ready for production, and you can see it.** `audit` checks the service and the server, and says how to repair what it finds.
+- **Images that fit.** [Dockerfiles](docker) for .NET, Node.js, Python, Java and static sites, and a check for any image.
 - **Safe updates.** Everything that can fail is checked, and the new image downloaded, while the old version still runs.
 - **Few rights.** Services do not run as root or administrator. On Linux, programs run in an account of their own and in the sandbox of
   systemd. The services in the container examples run without root, without capabilities and with a read-only file system.
@@ -146,9 +161,9 @@ git clone https://github.com/NemesLaszlo/production-toolkit.git
 ```bash
 sudo cp -r production-toolkit /opt/
 cd /opt/production-toolkit
-sudo ./linux/install.sh --config examples/docker/service.conf
+sudo ./toolkit.sh install examples/docker
 curl http://127.0.0.1:18081/
-sudo ./linux/uninstall.sh --name example-docker
+sudo ./toolkit.sh uninstall example-docker
 ```
 
 **Windows**, with Docker Desktop, in PowerShell as administrator:
@@ -156,9 +171,9 @@ sudo ./linux/uninstall.sh --name example-docker
 ```powershell
 Copy-Item -Recurse production-toolkit 'C:\Program Files\ToolkitScripts'
 cd 'C:\Program Files\ToolkitScripts'
-.\windows\install.ps1 -Config examples\docker\service.conf
+.\toolkit.ps1 install examples\docker
 curl.exe http://127.0.0.1:18081/
-.\windows\uninstall.ps1 -Name example-docker
+.\toolkit.ps1 uninstall example-docker
 ```
 
 | Example | |
@@ -171,13 +186,16 @@ curl.exe http://127.0.0.1:18081/
 | [`examples/production`](examples/production) | An application with its database, set up for production, with backup and restore |
 | [`helm/examples`](helm/examples) | Values for Kubernetes: web application, storage, worker, job, staging and production |
 
-For your own application, copy [`service.conf.example`](service.conf.example) next to it. You can add the toolkit to your
+For your own application, follow [Deploy your first app](docs/first-app.md). You can add the toolkit to your
 project as a Git submodule, or keep it once on the server.
 
 ## Documentation
 
 | | |
 |---|---|
+| **[Which script does what](docs/scripts.md)** | Every file of the toolkit, when you need it, and what it changes |
+| **Step by step, by hand** | [Linux service](docs/by-hand/linux.md) · [Docker](docs/by-hand/docker.md) · HTTPS with [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md) · [IIS](docs/by-hand/iis.md) · [Windows service](docs/by-hand/windows-service.md) |
+| **With one file, `service.conf`** | [Linux service](docs/deploy/linux-service.md) · [Docker image](docs/deploy/docker-image.md) · [Kubernetes](docs/deploy/kubernetes.md) · [Windows with IIS](docs/deploy/iis.md) · [Windows service](docs/deploy/windows-service.md) |
 | **[Start a new project](docs/new-project.md)** | From the idea to production, with what to copy in each step |
 | **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
 | **[AI in an application](docs/ai/README.md)** | [Services and models](docs/ai/configuration.md) · [Calling a model](docs/ai/model-calls.md) · [RAG with Azure AI Search](docs/ai/rag.md) · [Matching](docs/ai/matching.md) · [Document workflows](docs/ai/documents.md) · [Safety](docs/ai/safety.md) · [Quality](docs/ai/quality.md) · [Coding agents](docs/ai/coding-agents.md) |
