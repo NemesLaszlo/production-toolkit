@@ -53,7 +53,7 @@ refuse() {
     shift 2
     if output=$(render -f tests/helm/minimal.yaml "$@" 2>&1); then
         not_ok "refuses $description" "it was accepted"
-    elif grep -Fqi -- "$message" <<< "$output"; then
+    elif [[ "${output,,}" == *"${message,,}"* ]]; then # grep -Fi does not work in Git Bash
         ok "refuses $description"
     else
         not_ok "refuses $description" "another message: $output"
