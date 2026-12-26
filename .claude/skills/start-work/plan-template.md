@@ -1,7 +1,7 @@
 # Plan folder
 
 A non-trivial change gets a folder in the git-ignored `_Plans/`, named `<topic>-YYYY-MM` (the month it started), for
-example `_Plans/range-parameters-2026-11/`. When the work is done and the owner says so, the folder moves to
+example `_Plans/memory-limit-2027-01/`. When the work is done and the owner says so, the folder moves to
 `_Plans/_Done/`. A done plan is a record of what was decided and why at the time, not a spec to keep current.
 
 | File | Holds | Written by |
@@ -44,13 +44,13 @@ today and what they do. Validated against the code, not memory.
 
 ## Design
 
-How it works: what it adds or changes, the public API shape. The alternatives considered and why
+How it works: what it adds or changes, the keys and options people see. The alternatives considered and why
 this one.
 
 ## Contracts and compatibility
 
-The hard invariants and one-way doors (AGENTS.md) it touches; public API,
-connection string keys, type mapping and error message changes, and what a project that uses the library must do. Or
+The hard invariants and one-way doors (AGENTS.md) it touches; keys of
+`service.conf`, chart values, options and exit codes that change, and what the owner of an installed service must do. Or
 "none".
 
 ## Tasks
@@ -73,7 +73,7 @@ produces (into `evidence/`), and what cannot be tested here and how it is checke
 
 ## Docs
 
-The docs that change with it: XML docs, README.md, docs/, AGENTS.md, the CHANGELOG.md line.
+The docs that change with it: README.md, docs/, AGENTS.md, the CHANGELOG.md line.
 
 ## Risks
 

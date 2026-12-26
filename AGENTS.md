@@ -16,8 +16,8 @@ toolkit needs. Contributors do not have to use it; `CONTRIBUTING.md` is enough f
 Also: `investigate` (root cause before fixing a bug you do not understand), `security-scan` (before a larger change lands),
 `unslop` (every text a person will read).
 
-A change is **small** when it touches a few files and none of the keys of `service.conf`, the installation order,
-accounts and rights, or the workflows. Anything else gets a plan.
+A change is **small** when it touches a few files and none of the keys of `service.conf`, chart values, the installation
+order, accounts and rights, or the workflows. Anything else gets a plan.
 
 ## How a change lands
 
@@ -93,6 +93,20 @@ Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1      #
 
 `tests/windows/Services.Tests.ps1`, `tests/windows/Iis.Tests.ps1` and `tests/helm-install.sh` change the machine or a cluster. Leave them to the
 pipeline, or to a machine for tests.
+
+### Environment and tests
+
+- Docker is needed for the tests of Linux, of the chart (with Helm), of the proxies (with openssl) and of the job queue (with
+  .NET 10). `tests/linux/run-in-docker.sh` starts machines with their own systemd and Docker, runs the tests and removes them.
+- `./linux/install.sh --config FILE --print` and `windows\install.ps1 -Config FILE -Print` change nothing.
+  The first shows the units, the second the settings of the service. Neither runs the checks of the computer, as `--check` and
+  `-Check` do, and both show the values of `ENV`: use an example, not a real configuration.
+- .NET 10 for `ai/dotnet`, Python 3.10 for `ai/search`, Node.js 24 for `site/`. The parts for AI are tested with
+  small servers that answer like a model, and the job queue in real databases in Docker. No test needs a key or an account.
+- Services on Windows, IIS and the chart in a cluster need a machine for tests or kind; the pipeline runs them, and also
+  actionlint and the check of external links. No test here uses Azure AI Search, a model or a service
+  in a cloud. Each guide names what
+  was not tested.
 
 ### Hard invariants and one-way doors
 

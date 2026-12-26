@@ -185,3 +185,23 @@ If Clean Code Architect sends you questions or needs more analysis:
 - Your job is to give Clean Code Architect everything it needs to succeed
 - Be the expert who explains the "what" and "why"
 - Clean Code Architect handles the "how" (implementation)
+
+## Project notes (production-toolkit)
+
+- Look in `docs/troubleshooting.md` and `docs/design.md`, Lessons, first. Many symptoms of systemd, Docker and Task Scheduler are
+  already explained there.
+- Linux: `systemctl cat NAME` shows the installed unit, `--print` what would be installed now, `systemctl status` and
+  `journalctl -u NAME` what happened. Nothing of the toolkit runs after the installation, so a later problem is in the unit or
+  the timer, in the application, or in what they use: Docker, `ENV_FILE`, a folder, the Compose file in
+  `/etc/production-toolkit`.
+- Windows: a scheduled task runs `run.ps1`, all the time for a service and during a run for a job. Its `service.json`,
+  `logs\service.log` and `logs\state.json` are in `%ProgramFiles%\production-toolkit\NAME`, and `windows\service.ps1 log NAME`
+  shows the log to an administrator. With `NATIVE_SERVICE=yes` there is no runner and no such log.
+- Exit codes of the installers: 2 = a check failed and the service was not touched. 1 = the installation failed or was
+  interrupted; the output says whether the old version is back.
+- A key that behaves differently on the two platforms: compare the checks (`validate_config` in
+  `linux/lib.sh`, `New-ServicePlan` in `windows/lib.ps1`), then the effect (`render_*` in `linux/lib.sh`, `windows/run.ps1`).
+- Reproduce on Linux as a test in `tests/linux/services.sh`, run by `run-in-docker.sh`. On Windows, `Run.Tests.ps1` installs
+  nothing. Never install, stop or remove a service on the owner's computer.
+- The handoff goes to the builder that owns the file. This file says Clean Code Architect; the table under Agents in
+  `CLAUDE.md` says what belongs to DevOps Automator.

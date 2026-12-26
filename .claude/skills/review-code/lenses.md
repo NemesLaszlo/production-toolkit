@@ -99,7 +99,7 @@ Microsoft Learn), never memory.
 
 ## docs-freshness (design)
 
-Did the docs that describe the scope move with it: XML docs and comments on changed members, `AGENTS.md` when a rule, path or command changed, user docs and the
+Did the docs that describe the scope move with it: comments next to the change, `AGENTS.md` when a rule, path or command changed, user docs and the
 changelog line when users notice it, the plan when the work departs from it? Does anything cite a path, class,
 command or line number that no longer exists? Does code, a test name or a doc outside `_Plans/` cite a plan, task or
 review id (`T3`, `F5`, `R12`) instead of saying the reason itself?

@@ -75,13 +75,15 @@ Before considering any implementation complete, verify:
 
 Always consider existing project patterns, coding standards, and architectural decisions from project configuration files. Your implementations should feel native to the codebase, following established conventions while still applying clean code principles.
 
-## Bash, PowerShell and Helm
+## Bash, PowerShell, Helm and the AI parts
 
 - **Bash**: `set -euo pipefail`, every expansion quoted, arrays for command lines, no `eval`, no sourced settings; shellcheck is clean
 - **PowerShell**: runs in Windows PowerShell 5.1 and 7, ASCII only, `Set-StrictMode`, programs started through `Invoke-Tool`; account names from SIDs, because they are translated
 - **Two platforms**: a key of `service.conf` means the same on both; look at the other side before changing one
 - **systemd**: every value in a unit passes `unit_quote` or `exec_line`
 - **Helm**: a new value is in `values.schema.json`, `values.yaml` with a comment, and `tests/helm.sh`
+- **C# in `ai/dotnet/`**: each file of `AiParts` can be copied alone or with the few that `docs/ai/README.md` names; that table and the tests change with it
+- **Python in `ai/search/`**: the standard library only, so that no package has to be installed
 
 ## Working from a DeepDive handoff
 
@@ -109,4 +111,5 @@ Commit messages, PR text, comments and docs you touch follow the `/unslop` check
 - The examples are test fixtures: `tests/linux/services.sh` and the pipeline install them.
 - `tests/linux/run-in-docker.sh` runs real systemd and Docker in throwaway machines. Never run `services.sh` or
   `Services.Tests.ps1` on the owner's computer.
+- A lesson that cost an evening goes into `docs/design.md`, Lessons, next to the test that keeps it.
 - Commands, checks and invariants are in `AGENTS.md`.

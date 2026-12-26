@@ -25,8 +25,8 @@ If no folder is given, use the plan this conversation approved; if there is none
 ### Phase 1: Preparation
 
 1. Take the Tasks table in order. Each task names its agent; when one does not, assign by kind:
-   - library code, tests, samples and docs → **Clean Code Architect** (`clean-code-architect`)
-   - workflows, repository settings files → **DevOps Automator** (`devops-automator`)
+   - scripts, the chart, the AI parts, tests, examples and docs → **Clean Code Architect** (`clean-code-architect`)
+   - workflows, repository settings files, the build of the website (`site/`) → **DevOps Automator** (`devops-automator`)
 2. Show the task table (task, agent, files, proven by, status) and ask the owner to confirm before the first task.
 3. Set the plan's `status: in-progress`.
 
@@ -36,7 +36,7 @@ For each task, in order:
 
 1. **Announce** the task and its agent.
 2. **Capture the before state** when the task fixes a bug or changes visible behaviour: reproduce it and save the
-   capture under `<plan folder>/evidence/` before touching code (`AGENTS.md`, Evidence).
+   capture under `<plan folder>/evidence/` before touching code (`AGENTS.md`, Plans and evidence).
 3. **Run the task in its agent** through the Agent tool with its `subagent_type`. Never build it in the main context:
    the agent carries the model, tool limits and preloaded skills. The brief names the plan path, the task, its files,
    its acceptance check, the relevant decisions and the hard invariants it touches, and tells the agent to:
