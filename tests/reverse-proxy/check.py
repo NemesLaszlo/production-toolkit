@@ -1,5 +1,6 @@
 """Checks one proxy from the outside. Usage: check.py <host of the proxy> <host name> <certificate>"""
 import base64
+import gzip
 import http.client
 import json
 import socket
@@ -100,12 +101,15 @@ with connect() as sock:
 check("a client cannot choose the host name", b"evil.example" not in answer, answer[:600])
 
 
-
-def frame_options(path):
+def get(path):
     connection = http.client.HTTPSConnection(name, timeout=30)
     connection.sock = connect()
-    connection.request("GET", path)
-    return connection.getresponse().headers.get_all("X-Frame-Options")
+    connection.request("GET", path, headers={"Accept-Encoding": "gzip"})
+    return connection.getresponse()
+
+
+def frame_options(path):
+    return get(path).headers.get_all("X-Frame-Options")
 
 
 for path in ("/", "/missing"):
@@ -113,6 +117,16 @@ for path in ("/", "/missing"):
     check(f"another site cannot show {path} in a frame", seen == ["SAMEORIGIN"], seen)
 seen = frame_options("/no-frames")
 check("the application can decide about frames itself", seen == ["DENY"], seen)
+
+answer = get("/compressed")
+seen, body = (answer.status, answer.getheader("Content-Encoding"), answer.getheader("X-Frame-Options")), answer.read()
+check("a compressed answer arrives as it was sent",
+      seen == (200, "gzip", "SAMEORIGIN") and b"/compressed" in gzip.decompress(body), (seen, body[:80]))
+
+answer = get("/stream")
+first, start = answer.readline(), time.monotonic()
+rest, waited = answer.read(), time.monotonic() - start
+check("events arrive one by one", first == b"data: first\n" and rest.endswith(b"data: second\n\n") and waited > 1, (first, rest, waited))
 
 for version, wanted in ((ssl.TLSVersion.TLSv1_2, True), (ssl.TLSVersion.TLSv1_3, True), (ssl.TLSVersion.TLSv1_1, False)):
     try:

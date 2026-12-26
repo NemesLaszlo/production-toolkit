@@ -23,6 +23,7 @@ accounts, secrets, the server around the application.
 | Secrets not visible to other users | `ENV_FILE`, the installer checks it | `ENV_FILE`, the installer checks it | Files, see `examples/production` | Secrets, never in the chart |
 | Fixed versions | | | `IMAGE` with a version | A missing or `latest` tag is refused |
 | HTTPS, TLS 1.2 and 1.3 only | Reverse proxy | Reverse proxy (IIS) | Reverse proxy | Gateway |
+| Other sites cannot show it in a frame | Reverse proxy | Reverse proxy (IIS) | Reverse proxy | Your application |
 
 "On" means that you get it without writing anything. An empty field means that the platform has nothing for it here.
 

@@ -12,7 +12,8 @@ and 443, upload limits and slow clients, and the application needs no special ri
 | IIS | [`reverse-proxy/iis`](../reverse-proxy/iis) | Windows Server 2022, tested on 2025 |
 
 All of them do the same: HTTP goes to HTTPS, TLS 1.2 and 1.3, WebSockets, 50 MB per upload, 5 minutes of silence before a
-connection is closed, and no [frames in other sites](#security-headers). On Linux, take nginx unless Apache already runs on the server. On Windows, take IIS.
+connection is closed, and no [frames in other sites](#security-headers). On Linux, take nginx unless Apache already runs on
+the server. On Windows, take IIS.
 
 For several servers, [`reverse-proxy/haproxy`](../reverse-proxy/haproxy/haproxy.cfg) is a load balancer in front of them:
 [Several servers](production/several-servers.md).
@@ -144,8 +145,8 @@ RemoteIPInternalProxy 10.0.0.5
 
 ## Security headers
 
-Some headers of an answer tell the browser what a page may do. The proxy sends one of them, the application has to send the
-others, because only it knows the right values.
+Some headers of an answer tell the browser what a page may do. The proxy sends the first one here, and the second once you
+switch it on. The others are up to the application, and so are all of them in Kubernetes: the Gateway adds none.
 
 | Header | Who sends it | What it does |
 |---|---|---|
@@ -157,7 +158,11 @@ others, because only it knows the right values.
 
 **Is the application meant to be embedded in another site?** Then let it send
 `Content-Security-Policy: frame-ancestors 'self' https://portal.example.com` with the sites that may do so. Browsers follow it
-and ignore `X-Frame-Options`. Or remove the marked lines from the configuration.
+and ignore `X-Frame-Options`. Or switch it off in the proxy: remove the marked lines for nginx or Apache, and use
+`-AllowFrames` for IIS.
+
+**IIS:** every run of `setup.ps1` writes `web.config` anew, also the one after a certificate renewal. Changes made by hand in the
+site are lost then. Use the switches `-Hsts` and `-AllowFrames`, and with win-acme add them to `--scriptparameters`.
 
 In nginx, an `add_header` inside a `location` switches off all those outside of it. Repeat them there.
 
@@ -196,5 +201,5 @@ size.
 ## Tests
 
 `tests/reverse-proxy.sh` starts both servers in Docker, in the oldest supported version and a current one, and checks
-the redirect, TLS, the headers (forged ones too), frames, a WebSocket and the upload limit from the outside.
+the redirect, TLS, the headers (forged ones too), frames, compressed and streamed answers, a WebSocket and the upload limit from the outside.
 `tests/windows/Iis.Tests.ps1` installs IIS on a machine for tests and runs the same checks against it.

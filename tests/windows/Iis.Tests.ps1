@@ -53,6 +53,21 @@ Describe 'IIS as a reverse proxy' {
         $headers | Should -Not -Match 'X-Powered-By|Microsoft-IIS'
     }
 
+    It 'can switch HSTS on and allow frames, and back' {
+        $setup = @{ ServerName = $name; Upstream = '127.0.0.1:8080'; Thumbprint = $thumbprint }
+        $ask = { param($path) (curl.exe --silent --include --insecure --retry 5 --retry-all-errors --resolve "${name}:443:127.0.0.1" "https://$name$path") -join "`n" }
+        & "$repo\reverse-proxy\iis\setup.ps1" @setup -Hsts -AllowFrames
+        $headers = & $ask '/'
+        $headers | Should -Match ' 200 '
+        $headers | Should -Match 'Strict-Transport-Security: max-age=31536000'
+        $headers | Should -Not -Match 'X-Frame-Options'
+        & $ask '/no-frames' | Should -Match 'X-Frame-Options: DENY'
+        & "$repo\reverse-proxy\iis\setup.ps1" @setup
+        $headers = & $ask '/'
+        $headers | Should -Match 'X-Frame-Options: SAMEORIGIN'
+        $headers | Should -Not -Match 'Strict-Transport-Security'
+    }
+
     It 'refuses a certificate that is not there' {
         { & "$repo\reverse-proxy\iis\setup.ps1" -ServerName $name -Upstream 127.0.0.1:8080 -Thumbprint ('0' * 40) } | Should -Throw '*no certificate*'
     }
