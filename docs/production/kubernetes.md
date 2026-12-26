@@ -35,9 +35,9 @@ certificates and servers without internet: [In a company](company.md).
 
 You need:
 
-- **A managed cluster** (EKS, AKS, GKE or similar) with **Kubernetes 1.34 to 1.37**. The chart also runs on 1.38, but
-  Envoy Gateway 1.10 from step 4 is not tested with it yet. Kubernetes supports a version for about 14 months, and 1.34
-  had its last update in October 2026: take a newer one for a new cluster.
+- **A managed cluster** (EKS, AKS, GKE or similar) with **Kubernetes 1.35 to 1.37**. The chart also runs on 1.38, but
+  Envoy Gateway 1.10 from step 4 is not tested with it yet. Kubernetes supports a version for about 14 months: 1.35 until
+  the end of February 2027, so take 1.36 or 1.37 for a new cluster. 1.34 gets no fixes any more.
 - **Nodes in three zones**, so that the failure of one data centre does not stop everything. At least one more node than
   the application needs, for updates.
 - **A network plugin that enforces network policies.** On many managed clusters this is a setting that is hard to change
