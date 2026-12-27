@@ -86,6 +86,90 @@ function Get-StartFile([string]$Name) {
     Stop-Check "The task $Name was not created by register-task.ps1, so it stays as it is."
 }
 
+# What new-account.ps1 writes into the description of an account. Only such an account gets a new password.
+$AccountMarker = 'production-toolkit: runs one program'
+
+# Which account a task gets, and what kind it is: service (LOCAL SERVICE), local (from new-account.ps1) or managed (of the domain).
+# $Account is a name, or the number that Task Scheduler can have in its place.
+function Get-TaskAccount([string]$Account) {
+    $sid = if ($Account -match '\AS-1-') { $Account } else {
+        try { Get-AccountSid $Account } catch { Stop-Check "Windows does not know the account $Account. This creates one: $(Get-CommandText 'new-account.ps1') NAME" }
+    }
+    if ($sid -eq 'S-1-5-19') { return [pscustomobject]@{ Kind = 'service'; Name = 'LOCAL SERVICE'; Sid = $sid } }
+    $user = Get-LocalUser -SID $sid -ErrorAction SilentlyContinue
+    if ($user -and $user.Description -ceq $AccountMarker) {
+        if (-not $user.Enabled) { Stop-Check "The account $($user.Name) is switched off. To use it again: Enable-LocalUser '$($user.Name)'" }
+        return [pscustomobject]@{ Kind = 'local'; Name = "$env:COMPUTERNAME\$($user.Name)"; Sid = $sid }
+    }
+    $name = Get-AccountName $sid
+    if (-not $user -and $name.EndsWith('$')) { return [pscustomobject]@{ Kind = 'managed'; Name = $name; Sid = $sid } }
+    Stop-Check ("$name was not created by new-account.ps1, and is no managed account of a domain, whose name ends in `$. Nobody here knows its password, so the task stays as it is.`n" +
+        "Name another account at the end of the command. This creates one: $(Get-CommandText 'new-account.ps1') NAME")
+}
+
+# The account that a task has now. A new task, and one that runs as the system or as NETWORK SERVICE, gets LOCAL SERVICE.
+function Get-CurrentAccount([string]$Name) {
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName $Name -ErrorAction SilentlyContinue
+    $sid = if ($task) {
+        $account = $task.Principal.UserId
+        if ($account -match '\AS-1-') { $account } else { try { Get-AccountSid $account } catch { $account } }
+    }
+    return Get-TaskAccount $(if (-not $sid -or 'S-1-5-18', 'S-1-5-20' -contains $sid) { 'S-1-5-19' } else { $sid })
+}
+
+# 48 characters that nobody sees. The first four are there because Windows can ask for a letter of each kind, a digit and a sign.
+function New-RandomPassword {
+    $bytes = New-Object byte[] 33
+    $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $random.GetBytes($bytes) } finally { $random.Dispose() }
+    return 'aZ9!' + [Convert]::ToBase64String($bytes)
+}
+
+# In no group, so it has the rights of an ordinary user and nothing else.
+function New-ProgramAccount([string]$Name) {
+    # PowerShell 7 cannot run New-LocalUser itself, and hands it to Windows PowerShell.
+    if ($PSVersionTable.PSVersion.Major -ge 6) { Import-Module Microsoft.PowerShell.LocalAccounts -UseWindowsPowerShell -Force -WarningAction SilentlyContinue }
+    $password = (New-Object System.Net.NetworkCredential '', (New-RandomPassword)).SecurePassword
+    $null = New-LocalUser -Name $Name -Password $password -Description $AccountMarker -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
+}
+
+# A task can only start with an account that has the right "Log on as a batch job". This adds one line to the rights of this server, and
+# leaves all others as they are.
+function Add-BatchRight([string]$Sid) {
+    $rights = Add-Type -PassThru -Name Rights -Namespace Ptk -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] struct Text { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+[StructLayout(LayoutKind.Sequential)] struct Attributes { public int Length; public IntPtr Root; public IntPtr Name; public int Flags; public IntPtr Descriptor; public IntPtr Quality; }
+[DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref Attributes attributes, uint access, out IntPtr policy);
+[DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, Text[] rights, uint count);
+[DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+[DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+public static int Add(byte[] sid, string right) {
+    IntPtr policy;
+    Attributes attributes = new Attributes();
+    uint status = LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x810, out policy); // POLICY_LOOKUP_NAMES, POLICY_CREATE_ACCOUNT
+    if (status != 0) return LsaNtStatusToWinError(status);
+    IntPtr buffer = Marshal.StringToHGlobalUni(right);
+    try {
+        Text text = new Text();
+        text.Buffer = buffer;
+        text.Length = (ushort)(right.Length * 2);
+        text.MaximumLength = (ushort)(right.Length * 2 + 2);
+        status = LsaAddAccountRights(policy, sid, new Text[] { text }, 1);
+        return status == 0 ? 0 : LsaNtStatusToWinError(status);
+    } finally {
+        Marshal.FreeHGlobal(buffer);
+        LsaClose(policy);
+    }
+}
+'@
+    $number = [System.Security.Principal.SecurityIdentifier]$Sid
+    $bytes = New-Object byte[] $number.BinaryLength
+    $number.GetBinaryForm($bytes, 0)
+    # The class comes with the ones inside of it.
+    $code = ($rights | Where-Object { $_.Name -eq 'Rights' })::Add($bytes, 'SeBatchLogonRight')
+    if ($code) { throw "Windows did not give the account the right `"Log on as a batch job`": $((New-Object System.ComponentModel.Win32Exception $code).Message)" }
+}
+
 # The line with the version, in the text of start.cmd. Exactly one, otherwise an update would change something else.
 function Get-StartVersion([string]$File) {
     $found = @([regex]::Matches([System.IO.File]::ReadAllText($File), '(?im)^set VERSION=([^\r\n]*)'))

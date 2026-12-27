@@ -17,6 +17,11 @@ BeforeAll {
     # Windows sets the variable ProgramFiles anew for every process. So the copy of lib.ps1 changes it, before it does anything else.
     $lib = "`$env:ProgramFiles = '$apps'`n" + [System.IO.File]::ReadAllText("$copy\windows\lib.ps1") + "`n" + [System.IO.File]::ReadAllText("$PSScriptRoot\stubs.ps1")
     [System.IO.File]::WriteAllText("$copy\windows\lib.ps1", $lib)
+    # shared.ps1 has its own functions after those. These two would change the accounts of this computer.
+    Add-Content "$copy\by-hand\windows\shared.ps1" @(
+        'function New-ProgramAccount([string]$Name) { [System.IO.File]::WriteAllText((Get-StubFile ''account''), $AccountMarker) }'
+        'function Add-BatchRight([string]$Sid) { [System.IO.File]::AppendAllText((Get-StubFile ''rights''), "$Sid ") }'
+    )
     $env:PTK_STUBS = $stubs
     # The tests stop and name the same processes as the stubs, so they take these functions from there.
     $script = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\stubs.ps1", [ref]$null, [ref]$null)
@@ -85,13 +90,17 @@ Describe 'A program' {
             $null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$release\app.exe" "$PSScriptRoot\app.cs"
         }
         function Get-Answer { return (Invoke-WebRequest http://127.0.0.1:$port/ -UseBasicParsing -TimeoutSec 5).Content }
+        function Get-Reader([string]$Path) { return @((Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }) }
     }
 
     It 'is created, checked and installed' {
         Invoke-Toolkit 'new', 'kit', '-Program', 'releases\1.0.0\app.exe', '-Port', "$port", '-Data', 'data' | Should -BeLike "*toolkit.ps1' install kit*"
         Invoke-Toolkit 'check', 'kit' | Should -BeLike '*All checks passed*'
         Test-Path "$apps\production-toolkit\kit" | Should -BeFalse
-        Invoke-Toolkit 'install', 'kit' | Should -BeLike '*kit is running*'
+        $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
+        Invoke-Toolkit 'install', 'kit' | Should -BeLike "*Closing $folder`: from now on, only administrators and the service can read it*kit is running*"
+        Get-Reader $folder | Should -Not -Contain 'S-1-5-32-545'
+        Get-Reader $folder | Should -Contain 'S-1-5-19'
         Get-Answer | Should -Be '1.0.0'
         Test-Path "$apps\production-toolkit\kit\unfinished" | Should -BeFalse
         Get-ChildItem "$apps\production-toolkit\*.lock" | Should -BeNullOrEmpty
@@ -132,6 +141,17 @@ Describe 'A program' {
         Invoke-Toolkit @('update', 'kit', '9.9.9') 2 | Should -BeLike '*releases\9.9.9*does not exist*'
         [System.IO.File]::ReadAllText($config) | Should -BeExactly $before
         Wait-Answer { Get-Answer } '1.1.0' | Should -Be '1.1.0'
+    }
+
+    It 'keeps its folder as it is at an update, and the audit says when every user can read it' {
+        Get-Audit 'kit' | Should -BeLike '*ok    Ordinary users of this server cannot read the program*'
+        $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
+        try {
+            $output = Invoke-Toolkit 'install', 'kit'
+            $output | Should -Not -BeLike '*Closing *'
+            Get-Reader $folder | Should -Contain 'S-1-5-32-545'
+            Get-Audit 'kit' | Should -BeLike "*FIX   Every user of this server can read the program: *Run: icacls `"$folder`" /inheritance:r /remove:g `"*S-1-5-32-545`" /grant:r `"*S-1-5-32-544:(OI)(CI)F`" `"*S-1-5-18:(OI)(CI)F`"*"
+        } finally { $null = icacls.exe $folder /remove:g '*S-1-5-32-545' }
     }
 
     It 'comes back also when its log cannot be shown' {
@@ -268,14 +288,18 @@ Describe 'A site in IIS' {
     It 'is installed, updated and taken back, with its variables' {
         Edit-File "$folder\service.conf" '1.2.0' '1.0.0'
         Add-Content "$folder\site.env" 'SECRET=old'
+        # Everybody can see the files of a site without a program anyway, so its folder stays open.
+        $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
         # Another program can have a certificate for this name. Without one of its own, the site does not come near it.
         Set-Content "$stubs\certificate" ''
         try { Invoke-Toolkit 'check', 'site' | Should -BeLike '*All checks passed*' } finally { Remove-Item "$stubs\certificate" }
-        Invoke-Toolkit 'install', 'site' | Should -BeLike '*site is running at http://app.example.test*'
+        $output = Invoke-Toolkit 'install', 'site'
+        $output | Should -BeLike '*site is running at http://app.example.test*'
+        $output | Should -Not -BeLike '*Closing *'
         Set-Content "$folder\site.env" 'SECRET=new'
         Invoke-Toolkit @('update', 'site', '1.2.0') 1 | Should -BeLike '*answers with the error 500*Putting the previous version back*'
         Get-Content "$stubs\site" | Should -Be "$folder\releases\1.0.0"
-        Get-Content "$apps\production-toolkit\site\variables.env" | Should -Be 'SECRET=old'
+        Get-Content "$apps\production-toolkit\site\variables.env" | Should -Be "DATA_FOLDER=$folder\data", 'SECRET=old'
         [System.IO.File]::ReadAllText("$apps\production-toolkit\site\service.json") | Should -Not -BeLike '*SECRET=*'
         Invoke-Toolkit 'stop', 'site' | Should -BeLike '*site is stopped*'
         $null = Invoke-Toolkit @('status', 'site') 1
@@ -352,6 +376,59 @@ Describe 'By hand' {
         function Get-Answer { return (Invoke-WebRequest $address -UseBasicParsing -TimeoutSec 5).Content }
     }
     AfterAll { Remove-Item "$stubs\web", "$stubs\stopped", "$stubs\*.service" -ErrorAction SilentlyContinue }
+
+    It 'an account is created for one program, and only where that is possible' {
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        try {
+            Invoke-ByHand 'new-account.ps1' $env:USERNAME | Should -BeLike "*The account $env:COMPUTERNAME\$env:USERNAME was created*"
+            Invoke-ByHand 'new-account.ps1' $env:USERNAME | Should -BeLike '*is there already*'
+            [System.IO.File]::ReadAllText("$stubs\rights") | Should -Be "$me $me "
+            Set-Content "$stubs\account" 'the account of a person'
+            Invoke-ByHand 'new-account.ps1' $env:USERNAME 2 | Should -BeLike '*this script did not create it*'
+            Remove-Item "$stubs\account"
+            Invoke-ByHand 'new-account.ps1' 'a-name-of-21-characte' 2 | Should -BeLike '*Windows allows 20 characters*'
+            Set-Content "$stubs\controller" ''
+            Invoke-ByHand 'new-account.ps1' $env:USERNAME 2 | Should -BeLike '*domain controller*managed account*'
+            Test-Path "$stubs\account" | Should -BeFalse
+        } finally { Remove-Item "$stubs\account", "$stubs\rights", "$stubs\controller" -ErrorAction SilentlyContinue }
+    }
+
+    It 'a task runs with the account of its program, and nobody sees the password' {
+        $account = "$env:COMPUTERNAME\$env:USERNAME"
+        function Get-Registered { return [System.IO.File]::ReadAllText("$stubs\own.account") }
+        function Get-PasswordSet { return ([System.IO.File]::ReadAllText("$stubs\password") -split ' ')[1] }
+        try {
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd", "$env:COMPUTERNAME\nobody-here") 2 | Should -BeLike '*does not know the account*new-account.ps1*'
+            Set-Content "$stubs\account" 'the account of a person'
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd", $account) 2 | Should -BeLike '*was not created by new-account.ps1*'
+            Set-Content "$stubs\account" 'production-toolkit: runs one program', 'off'
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd", $account) 2 | Should -BeLike '*is switched off*Enable-LocalUser*'
+            Test-Path "$stubs\own.task", "$stubs\password" | Should -Be $false, $false
+
+            Set-Content "$stubs\account" 'production-toolkit: runs one program'
+            $output = Invoke-ByHand 'register-task.ps1' 'own', "$folder\start.cmd", $account
+            $output | Should -BeLike "*The task own runs*as $account*"
+            $first = Get-PasswordSet
+            $first.Length | Should -Be 48
+            $output.Contains($first) | Should -BeFalse
+            Get-Registered | Should -BeExactly "$account $first"
+
+            # Without a name, the account stays, and gets a new password.
+            Invoke-ByHand 'register-task.ps1' 'own', "$folder\start.cmd" | Should -BeLike "*as $account*"
+            Get-PasswordSet | Should -Not -BeExactly $first
+            Get-Registered | Should -BeExactly "$account $(Get-PasswordSet)"
+
+            # An account that somebody has given to the task by hand is not exchanged without a word.
+            Set-Content "$stubs\account" 'the account of a person'
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike '*was not created by new-account.ps1*'
+            Invoke-ByHand 'register-task.ps1' 'own', "$folder\start.cmd", 'LOCAL SERVICE' | Should -BeLike '*as LOCAL SERVICE*'
+            Get-Registered | Should -Be 'S-1-5-19 ServiceAccount'
+        } finally {
+            $null = Invoke-ByHand 'stop-task.ps1' 'own'
+            Stop-StubProcess 'own'
+            Remove-Item "$stubs\own.*", "$stubs\account", "$stubs\password" -ErrorAction SilentlyContinue
+        }
+    }
 
     It 'a task runs a program with start.cmd, also when it is registered a second time' {
         foreach ($i in 1, 2) {
@@ -452,6 +529,7 @@ Describe 'By hand' {
         @{ Script = 'update-site.ps1'; Arguments = 'web', '1.0.0', 'http://127.0.0.1/' }
         @{ Script = 'stop-task.ps1'; Arguments = 'tool' }
         @{ Script = 'register-task.ps1'; Arguments = 'tool', 'FOLDER\start.cmd' }
+        @{ Script = 'new-account.ps1'; Arguments = 'tool' }
         @{ Script = 'register-backup.ps1'; Arguments = 'tool', 'FOLDER\data', '\\backup.example.test\tool' }
         @{ Script = 'set-pool-variable.ps1'; Arguments = 'web', 'A', 'b' }
         @{ Script = 'production-check.ps1'; Arguments = 'tool', 'https://app.example.test/' }
@@ -806,6 +884,8 @@ Describe 'By hand' {
             $output | Should -BeLike ('*FIX   It does not run*output.log*FIX   It does not start with the server*register-task.ps1*FIX   Windows does not start it again*FIX   It runs as the system*' +
                 "*FIX   Other users can change*releases\1.1.0*FIX   Other accounts can read *settings.env*icacls*FIX   Other computers can reach the application directly*port $port listens on 0.0.0.0*127.0.0.1 only*")
             $output | Should -BeLike '*LOOK  There is no task named tool-backup*'
+            # Whoever can change the program can read it too.
+            $output | Should -BeLike '*FIX   Every user of this server can read the program: *'
             Set-Look 'tool' @{ State = 'Disabled' }
             Get-Check 'tool' | Should -BeLike '*FIX   It is switched off*Enable-ScheduledTask tool*LOOK  It is not known on which port*-Port 8080*'
             Get-Check 'tool' '1' | Should -BeLike '*FIX   Nothing listens on port 1*'
@@ -813,10 +893,48 @@ Describe 'By hand' {
             try { Get-Check 'tool' | Should -BeLike "*FIX   The last line of *names 'node' without its path*" } finally { Edit-File "$folder\start.cmd" 'node server.js' '.\app.exe' }
         }
 
+        It 'says when a task shares its account with other programs' {
+            Get-Check 'tool' "$port" | Should -BeLike '*LOOK  Other programs can run as LOCAL SERVICE too*Its account, folders and rights*'
+            Set-Look 'tool' @{ UserId = $env:USERNAME }
+            Get-Check 'tool' "$port" | Should -Not -BeLike '*Other programs can run as*'
+        }
+
+        It 'finds a program that every user can read, with commands that close it: <Name>' -ForEach @(@{ Name = 'tool' }, @{ Name = 'serve' }, @{ Name = 'web' }) {
+            $release = "$folder\releases\1.1.0"
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            if ($Name -eq 'web') {
+                [System.IO.File]::WriteAllText("$stubs\web", $release)
+                Set-Content "$release\web.config" '<configuration><system.webServer><aspNetCore processPath=".\app.exe" /></system.webServer></configuration>'
+            }
+            $null = icacls.exe $folder /remove:g '*S-1-5-19'
+            $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
+            $null = icacls.exe $release /grant '*S-1-5-11:(OI)(CI)RX'
+            try {
+                $output = Get-Check $Name "$port"
+                $output | Should -BeLike '*FIX   Every user of this server can read the program: *, *'
+                $commands = @($output -split '\r?\n' | Where-Object { $_ -match '\A\s+Run: icacls .*(1\.1\.0|tool)" /(inheritance|remove)' } | ForEach-Object { $_.Trim() -replace '\ARun: ' })
+                # The person who runs them is an administrator. These tests run without that, so they give themselves a right too.
+                foreach ($command in $commands) { $null = cmd.exe /d /c $(if ($command -like '*/grant:r*') { "$command *${me}:(OI)(CI)F" } else { $command }) }
+                $commands.Count | Should -Be 2 -Because $output
+                Get-Check $Name "$port" | Should -BeLike '*ok    Ordinary users of this server cannot read the program*'
+                $rules = (Get-Acl $folder).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+                $account = if ($Name -eq 'web') { 'S-1-5-82-*' } else { 'S-1-5-19' }
+                @($rules | Where-Object { $_.IdentityReference.Value -like $account }).Count | Should -Be 1
+                @($rules | Where-Object { $_.IdentityReference.Value -match '\AS-1-5-(11|32-545)\z' }) | Should -BeNullOrEmpty
+            } finally {
+                $null = icacls.exe $folder /inheritance:e
+                $null = icacls.exe $folder /remove:g '*S-1-5-32-545'
+                $null = icacls.exe $release /remove:g '*S-1-5-11'
+                $null = icacls.exe $folder /grant '*S-1-5-19:(OI)(CI)RX'
+                Remove-Item "$release\web.config" -ErrorAction SilentlyContinue
+            }
+        }
+
         It 'finds nothing at a service that is as in the guide, and its port by itself' {
             Set-Look 'serve' @{ Environment = 'ASPNETCORE_URLS=http://127.0.0.1:8080', 'SECRETS_FILE=C:\secrets.json' }
             $output = Get-Check 'serve'
             Get-Fix $output | Should -BeNullOrEmpty
+            $output | Should -BeLike '*ok    Only administrators can change its files*ok    Ordinary users of this server cannot read the program*'
             $output | Should -BeLike ('serve, a Windows service*ok    It runs*ok    It starts with the server*ok    Windows starts it again after a crash*ok    It runs as NT AUTHORITY\LocalService*It runs 1.1.0*' +
                 'ok    Only administrators can change its files*ok    No secret in its environment*ok    It listens only on this server*')
             Remove-Item "$stubs\listen"

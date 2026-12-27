@@ -131,6 +131,7 @@ function Test-ServiceAccount {
     $sid = try { Get-AccountSid $account } catch { '' }
     if ($sid -eq 'S-1-5-18') { Write-Fix 'It runs as SYSTEM, which may do everything on this server' 'Remove ACCOUNT from service.conf: the service then gets an account with few rights'; return }
     Write-Ok "It runs as $account"
+    Test-ProgramReader $Plan.Folder (Get-PlanValue $Plan 'WorkingFolder' $Plan.Folder) $account -Installed
     if ('S-1-5-19', 'S-1-5-20' -notcontains $sid) { return }
     $others = @(Get-ChildItem -LiteralPath $PtkRoot -Directory | Where-Object { $_.Name -ne $Name } | ForEach-Object { Get-InstalledPlan $_.Name } |
             Where-Object { $_.Type -eq 'program' -and $_.Account -eq $account } | ForEach-Object { $_.Name })
@@ -202,6 +203,7 @@ function Test-Site {
     $expected = if ($Plan.Account.EndsWith('$')) { $state.UserName -eq $Plan.Account } else { '4', 'ApplicationPoolIdentity' -contains $state.Identity }
     if ($expected) { Write-Ok "It runs as $($Plan.Account), an account that no other site uses" }
     else { Write-Fix 'Somebody has changed the account of its application pool' "Run: $ToolkitCommand install $Name" }
+    if ($Plan.AspNetCore) { Test-ProgramReader $Plan.Folder $Plan.SiteFolder $Plan.Account -Installed }
     if (-not $Plan.Certificate) {
         Write-Fix 'It uses plain HTTP, so others on the way can read and change everything' `
             'Import a certificate, and name its thumbprint in service.conf: CERTIFICATE=... This lists them: Get-ChildItem Cert:\LocalMachine\My'
@@ -249,7 +251,8 @@ try {
     Test-Backup
     Write-Host ''
     Write-Host 'This server'
-    Test-Server
+    $logs = if ($Plan.Type -eq 'iis') { Get-SiteLogFolder $Name }
+    Test-Server (@($Plan.Folder, $logs) + $Plan.WritablePaths)
 } catch {
     Write-Host "ERROR: $($_.Exception.Message)"
     exit 2

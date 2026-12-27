@@ -68,6 +68,24 @@ function Assert-FolderSafety($Plan) {
 
 $ReadRights = [int][System.Security.AccessControl.FileSystemRights]::ReadData -bor 0x80000000 -bor 0x10000000 # GENERIC_READ, GENERIC_ALL
 
+# Who can read a file or folder and is a group that every user of the server is in: everybody, whoever has signed in, whoever sits in front
+# of it, the users, the users of the domain. A single account does not count, because another service can need the same folder.
+# -Own leaves out what comes from the folder above.
+function Get-WideReader([string]$Path, [switch]$Own) {
+    $sids = foreach ($rule in (Get-Acl -LiteralPath $Path).GetAccessRules($true, -not $Own, [System.Security.Principal.SecurityIdentifier])) {
+        $sid = $rule.IdentityReference.Value
+        if ("$($rule.AccessControlType)" -eq 'Allow' -and ([int]$rule.FileSystemRights -band $ReadRights) -ne 0 -and
+            ('S-1-1-0', 'S-1-5-11', 'S-1-5-4', 'S-1-5-32-545' -contains $sid -or $sid -match '\AS-1-5-21-.+-513\z')) { $sid }
+    }
+    return $sids | Sort-Object -Unique
+}
+
+# What icacls.exe needs so that only administrators, the system, and accounts with a right of their own can open a folder.
+function Get-CloseArgument([string]$Folder) {
+    $wide = @(Get-WideReader $Folder -Own)
+    return @($Folder, '/inheritance:r') + @(if ($wide) { '/remove:g'; $wide | ForEach-Object { "*$_" } }) + @('/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
+}
+
 # Who can read the file with the secrets, apart from administrators and the service, and the commands that change that.
 function Get-SecretReader($Plan) {
     if (-not $Plan.SecretFile -or -not (Test-Path -LiteralPath $Plan.SecretFile)) { return }

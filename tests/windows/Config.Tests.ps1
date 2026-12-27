@@ -323,11 +323,14 @@ Describe 'new.ps1' {
         $plan.Type | Should -Be $Type
         $plan.HealthUrl | Should -Be $Health
         $plan.SecretFile | Should -Be "$folder\my-app.env"
-        if ($Type -eq 'docker') { $plan.Arguments -join ' ' | Should -BeLike '*8081:80 --volume my-app-data:/data*--memory=1g*' }
-        if ('program', 'iis' -contains $Type) { $plan.WritablePaths | Should -Be "$folder\data" }
+        if ($Type -eq 'docker') { $plan.Arguments -join ' ' | Should -BeLike '*8081:80 --volume my-app-data:/data*--env DATA_FOLDER=/data*--memory=1g*' }
+        if ('program', 'iis' -contains $Type) {
+            $plan.WritablePaths | Should -Be "$folder\data"
+            $plan.Environment | Should -Contain "DATA_FOLDER=$folder\data"
+        }
         if ($Type -eq 'program') {
             $plan.WorkingFolder | Should -Be "$folder\releases\1.0.0"
-            $plan.Environment | Should -Be 'PORT=8081'
+            $plan.Environment | Should -Be 'PORT=8081', "DATA_FOLDER=$folder\data"
         }
         # Nobody but administrators, Windows, and the service when it reads the file itself
         $readers = (Get-Acl "$folder\my-app.env").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object
@@ -356,6 +359,7 @@ Describe 'new.ps1' {
         (Invoke-Script 'windows\new' 'my-app', '-Program', "releases\1.0.0\$File", '-Folder', $folder).Code | Should -Be 0
         $content = Get-Content "$folder\service.conf"
         foreach ($line in @('WORKING_FOLDER=./releases/1.0.0') + $Lines) { $content | Should -Contain $line }
+        $content -match 'DATA_FOLDER' | Should -BeNullOrEmpty -Because 'there is no -Data'
     }
 
     It 'reads 08080 as 8080' {
@@ -694,6 +698,8 @@ Describe 'Scripts' {
         }
     }
 
+    # A function gets what it needs as a parameter and returns what it found. What it changes outside of itself is hard to follow, and a
+    # variable with $global: stays in the window of whoever ran the script.
     # ByHand.Tests.ps1 runs them, but only on the build machine.
     It 'are written without a mistake in docs/by-hand/<_>, and a test runs them' -ForEach 'iis.md', 'windows-service.md', 'go-live-windows.md' {
         . "$PSScriptRoot\guide.ps1"

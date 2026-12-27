@@ -215,7 +215,11 @@ Start-Sleep 1000
 
             Invoke-Toolkit 'check', 'ptk-kit' | Should -BeLike '*All checks passed*'
             Get-ServiceTask 'ptk-kit' | Should -BeNullOrEmpty
-            Invoke-Toolkit 'install', 'ptk-kit' | Should -BeLike '*ptk-kit is running*'
+            # Below C:\Program Files, every user can read. The first installation ends that.
+            function Get-Reader([string]$Path) { return (Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object -Unique }
+            Get-Reader "$folder\releases\1.0.0" | Should -Contain 'S-1-5-32-545'
+            Invoke-Toolkit 'install', 'ptk-kit' | Should -BeLike "*Closing $folder`:*ptk-kit is running*"
+            foreach ($path in $folder, "$folder\releases\1.0.0\version.txt") { Get-Reader $path | Should -Be 'S-1-5-18', 'S-1-5-19', 'S-1-5-32-544' }
             & $ask | Should -Be '1.0.0'
             $null = Invoke-Toolkit 'update', 'ptk-kit', '1.1.0'
             & $ask | Should -Be '1.1.0'
@@ -248,7 +252,7 @@ Start-Sleep 1000
             $audit = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1", 'audit', 'ptk-kit')
             0, 1 | Should -Contain $audit.Code -Because "$($audit.Output) $($audit.Error)"
             foreach ($line in 'What is installed is what service.conf says', 'It runs and starts*', '*18085/ answers', 'Each version has a folder*', 'No secret in ENV*', 'Only administrators and the service can read*',
-                'It runs as LOCAL SERVICE', 'It listens only on this server') { $audit.Output | Should -BeLike "*  ok    $line*" }
+                'It runs as LOCAL SERVICE', 'Ordinary users of this server cannot read the program', 'It listens only on this server') { $audit.Output | Should -BeLike "*  ok    $line*" }
             $audit.Output | Should -BeLike '*LOOK  There is no job named ptk-kit-backup*This server*Only a person can tell*'
             Add-Content "$folder\service.conf" 'ENV=API_TOKEN=hidden-value'
             Invoke-Toolkit @('audit', 'ptk-kit') 1 | Should -BeLike '*FIX   service.conf, its secrets, or the toolkit have changed*'
@@ -257,6 +261,19 @@ Start-Sleep 1000
             $audit = Invoke-Toolkit @('audit', 'ptk-kit') 1
             $audit | Should -BeLike '*FIX   These look like secrets*API_TOKEN*FIX   Other accounts can read*icacls*'
             $audit | Should -Not -BeLike '*hidden-value*'
+
+            # A folder that is open after the first installation stays open. The audit says so, and its command closes it.
+            $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
+            Invoke-Toolkit 'install', 'ptk-kit' | Should -Not -BeLike '*Closing *'
+            Get-Reader $folder | Should -Contain 'S-1-5-32-545'
+            $audit = Invoke-Toolkit @('audit', 'ptk-kit') 1
+            $audit | Should -BeLike '*FIX   Every user of this server can read the program: *'
+            $commands = [regex]::Matches($audit, '(?m)^ +Run: (icacls "[^"]+ptk-kit" /inheritance:r /remove:g [^\r\n]+)')
+            $commands.Count | Should -Be 1
+            $null = & ([scriptblock]::Create($commands[0].Groups[1].Value))
+            Get-Reader "$folder\releases\1.1.0\version.txt" | Should -Be 'S-1-5-18', 'S-1-5-19', 'S-1-5-32-544'
+            $null = Invoke-Toolkit 'restart', 'ptk-kit'
+            & $ask | Should -Be '1.1.0'
 
             Invoke-Toolkit 'uninstall', 'ptk-kit' | Should -BeLike '*was removed*'
             Test-Path "$folder\data" | Should -BeTrue

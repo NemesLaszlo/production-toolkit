@@ -86,7 +86,7 @@ function Test-ProgramPort([int[]]$Ports) {
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
-# A Windows service
+# A Windows service. This function, and the two below for a task and a site, return the folders of the application, for the disks they are on.
 # ----------------------------------------------------------------------------------------------------------------------
 
 function Test-WindowsService($Service) {
@@ -123,6 +123,7 @@ function Test-WindowsService($Service) {
         Write-Ok "Each version has a folder of its own, so going back is possible. It runs $($release.Version)"
         $folder = Split-Path $release.Releases -Parent
         Test-Folder $folder, (Join-Path $release.Releases $release.Version), $program
+        Test-ProgramReader $folder (Join-Path $release.Releases $release.Version) $account
     } else {
         Write-Fix 'There is no folder for each version, so there is no way back after an update' "Put it into C:\Program Files\$Name\releases\1.0.0, and create the service with this path: $guide"
         $folder = if ($program) { Split-Path $program -Parent }
@@ -138,6 +139,7 @@ function Test-WindowsService($Service) {
     Test-ProgramPort @(if ($Port) { $Port } elseif ($Service.ProcessId) {
             Get-NetTCPConnection -State Listen -OwningProcess $Service.ProcessId -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalPort } | Sort-Object -Unique
         })
+    return $folder
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -161,7 +163,12 @@ function Test-ProgramTask([string]$File) {
 
     $account = Get-FullAccount $task.Principal.UserId
     Test-RunAccount $account $again
+    if ((Get-AccountSid $account) -eq 'S-1-5-19') {
+        Write-Look 'Other programs can run as LOCAL SERVICE too, and each of them can read the files and passwords of the others' `
+            'An account of its own keeps them apart: docs/by-hand/windows-service.md, "Its account, folders and rights"'
+    }
 
+    $release = ''
     $paths = @($folder, $File)
     try {
         $version = Get-StartVersion $File
@@ -171,8 +178,10 @@ function Test-ProgramTask([string]$File) {
         else { Write-Fix "$File names a version that has no folder: $release" 'Copy the version there: docs/by-hand/windows-service.md' }
     } catch [System.InvalidOperationException] { Write-Fix $_.Exception.Message 'See: docs/by-hand/windows-service.md, "The file that starts it"' }
     Test-Folder $paths
+    Test-ProgramReader $folder $release $account
     Test-SecretFile $folder $account
     Test-ProgramPort @(if ($Port) { $Port })
+    return $folder
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -206,16 +215,21 @@ function Test-IisSite {
         Write-Fix "Its application pool also runs others, which can read its files and secrets: $($others -join ', ')" "Give it a pool of its own: $guide, steps 5, 6 and 8"
     } else { Write-Ok "It runs as $(if ($user) { $user } else { "IIS AppPool\$pool" }), an account that no other site uses" }
 
-    $folder = Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath'
+    $account = if ($user) { $user } else { "IIS AppPool\$pool" }
+    $folder = [Environment]::ExpandEnvironmentVariables((Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath'))
     if ($folder -match '\A([A-Za-z]:\\.+)\\releases\\([^\\]+)\\?\z') {
         $base = $Matches[1]
         Write-Ok "Each version has a folder of its own, so going back is possible. It runs $($Matches[2])"
         Test-Folder $base, $folder
-        Test-SecretFile $base $(if ($user) { $user } else { "IIS AppPool\$pool" })
+        # The files of a site without a program are public anyway.
+        $config = Join-Path $folder 'web.config'
+        if ((Test-Path -LiteralPath $config) -and [System.IO.File]::ReadAllText($config) -match '<aspNetCore\b') { Test-ProgramReader $base $folder $account }
+        Test-SecretFile $base $account
     } else {
         Write-Fix "The site leads to $folder, so there is no way back after an update" "Put each version into a folder of its own, such as C:\Program Files\$Name\releases\1.0.0: $guide, steps 4 and 8"
-        Test-Folder ([Environment]::ExpandEnvironmentVariables($folder))
+        Test-Folder $folder
     }
+    return $folder, (Get-SiteLogFolder $Name)
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -305,7 +319,7 @@ try {
     }
 
     Write-Host "$Name, $(if ($service) { 'a Windows service' } elseif ($site) { 'a site in IIS' } else { 'a scheduled task' })"
-    if ($service) { Test-WindowsService $service } elseif ($site) { Test-IisSite } else { Test-ProgramTask $start }
+    $folders = if ($service) { Test-WindowsService $service } elseif ($site) { Test-IisSite } else { Test-ProgramTask $start }
     Write-Host ''
     Write-Host 'What visitors see'
     Test-Address
@@ -314,7 +328,7 @@ try {
     Test-BackupTask
     Write-Host ''
     Write-Host 'This server'
-    Test-Server
+    Test-Server $folders
     Write-PersonPart
     Complete-Audit 'write the reason where the next person finds it'
 } catch {

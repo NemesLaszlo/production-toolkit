@@ -11,6 +11,9 @@ This is the way with one command and one file, `service.conf`. To do and see eac
 
 ![An update: the checks run while the old version still works. Then the versions are exchanged. When the new one does not answer, the old one is started again](../diagrams/update.png)
 
+Is your application ready for a server? [Prepare your application](../prepare-app.md) shows what it needs, such as the address `/health` that the
+commands below use.
+
 ## 1 Prepare IIS
 
 Once for each server. Open PowerShell with "Run as administrator":
@@ -60,6 +63,8 @@ Each version gets a folder of its own below `releases`. That is what makes the w
 | ASP.NET Core | `dotnet publish -c Release -o publish` | The folder `publish`, with its `web.config` |
 | React, Angular, Vue | `npm run build` | The folder with `index.html` |
 
+Does the server have a second disk? Then read [On a second disk](#on-a-second-disk) first.
+
 ```powershell
 $null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.0.0' -Force
 Copy-Item .\publish\* 'C:\Program Files\my-app\releases\1.0.0' -Recurse      # the files that you have copied to the server
@@ -101,6 +106,7 @@ SITE_FOLDER=./releases/1.0.0
 HOST_NAME=app.example.com
 CERTIFICATE=0123456789ABCDEF0123456789ABCDEF01234567
 WRITABLE_PATH=./data
+ENV=DATA_FOLDER=C:\Program Files\my-app\data
 ENV_FILE=./my-app.env
 HEALTH_URL=https://app.example.com/health
 HEALTH_TIMEOUT=60
@@ -129,6 +135,10 @@ with the same name. When something is wrong, it says what, and which command rep
 `install` creates an application pool and a site, both called `my-app`, and waits until `HEALTH_URL` answers. When nothing answers, it
 removes them again, or puts the version from before back, and shows the reason from the event log.
 
+The first installation of an ASP.NET Core application also **closes the folder `my-app`**. Until then, every user of the server and every other
+application can read what is below `C:\Program Files`. Afterwards, only administrators and the pool of this application can. The files of a site
+without a program stay as they are, because everybody can see them in a browser anyway.
+
 **It worked when** the address opens in a browser on **another** computer, and `http://` leads to `https://`.
 
 What it sets up, so that you do not have to click through IIS Manager:
@@ -137,7 +147,7 @@ What it sets up, so that you do not have to click through IIS Manager:
 |---|---|
 | A pool of its own, without managed code | ASP.NET Core brings its own runtime. Another application that crashes does not matter |
 | Always running, no idle timeout, no recycling at a certain time | The first visitor in the morning does not wait, and background work goes on |
-| The identity `IIS AppPool\my-app` | It can read its own folder, and write only to `WRITABLE_PATH` |
+| The identity `IIS AppPool\my-app` | It can read its own version, and write only to `WRITABLE_PATH`. No other application uses it, so none can open these files |
 | The host name in the binding | Several sites share the ports 80 and 443 |
 | TLS 1.2 and 1.3 only, and `http://` leads to `https://` | |
 
@@ -172,6 +182,42 @@ It prints what is fine, what to fix and how, and what only a person can tell. Wh
 | Updates from a pipeline | [Update from a pipeline](../production/windows.md#10-update-from-a-pipeline) |
 | Two servers and no gap at an update | [Several servers](../production/several-servers.md) |
 
+## On a second disk
+
+Data and logs grow, and a full disk of Windows stops the whole server. When there is a second disk, such as `D:`, put your applications there. First
+create a folder for all of them, once for each server. A new disk lets every user create and change files, so close this folder for everybody except
+administrators and the system. The two numbers are these two in every language of Windows:
+
+```powershell
+$null = New-Item -ItemType Directory D:\Apps -Force
+icacls.exe D:\Apps /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
+```
+
+Then copy your files in step 3 to `D:\Apps\my-app\releases\1.0.0`, and name the folder in step 4:
+
+```powershell
+.\toolkit.ps1 new my-app -Folder D:\Apps\my-app -Site releases\1.0.0 -HostName app.example.com -Certificate THUMBPRINT -Health /health -Data data
+```
+
+Until it is installed, the toolkit looks for the name only below `C:\Program Files`. So give the folder in the place of the name:
+
+```powershell
+.\toolkit.ps1 check D:\Apps\my-app
+.\toolkit.ps1 install D:\Apps\my-app
+```
+
+From then on, `my-app` is enough for all commands, also for an update.
+
+**The log of the requests** goes next to the application. IIS writes it to `C:\inetpub\logs\LogFiles` otherwise. An update keeps this setting:
+
+```powershell
+$null = New-Item -ItemType Directory D:\Apps\my-app\logs -Force
+& "$env:SystemRoot\System32\inetsrv\appcmd.exe" set site my-app /logFile.directory:D:\Apps\my-app\logs
+```
+
+IIS never deletes these files, on either disk. [A task for that](../by-hand/iis.md#11-logs) works for this site too. `C:\inetpub` itself stays where it
+is: Microsoft does not support moving it.
+
 ## Windows sign-in
 
 For users who sign in with their Windows account, add the feature and switch it on for this site only:
@@ -183,7 +229,7 @@ $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
 ```
 
 Leave anonymous access on, and let the application decide which pages need a sign-in. `HEALTH_URL` must answer without one. An installation or
-an update keeps this setting.
+an update keeps this setting. Your users need no right on the folder of the application: IIS reads it as the pool.
 
 ## When it does not start
 

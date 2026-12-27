@@ -150,6 +150,17 @@ function Get-LocalPath([string]$Path) {
 
 function Write-Section([string]$Title) { ''; "# ---- $Title" }
 
+# Tells the application where its data folder is.
+function Write-DataVariable([string]$Path) {
+    '# Where the application finds this folder. Another name is fine, if your code reads another one.'
+    "ENV=DATA_FOLDER=$Path"
+}
+function Write-DataFolder {
+    if (-not $Data) { return '#WRITABLE_PATH=./data' }
+    "WRITABLE_PATH=$Data"
+    Write-DataVariable $(if ($Data.StartsWith('./')) { Join-Path $script:Folder $Data.Substring(2).Replace('/', '\') } else { $Data })
+}
+
 function Write-Docker {
     Write-Section 'What runs'
     "# Always a fixed version. `"toolkit.ps1 update $Name 1.2.4`" changes it here."
@@ -169,6 +180,7 @@ function Write-Docker {
     Write-Section 'Data'
     '# NAME:FOLDER keeps a folder of the container in a Docker volume. Everything else is gone after an update.'
     if ($Data) { "VOLUME=$Name-data:$Data" } else { "#VOLUME=$Name-data:$(if ($WindowsContainers) { 'C:\data' } else { '/data' })" }
+    if ($Data) { Write-DataVariable $Data }
     if (-not $WindowsContainers) {
         '# A file from here, which the application can only read'
         '#VOLUME=./settings.json:/app/settings.json:ro'
@@ -216,7 +228,7 @@ function Write-Program {
     }
     Write-Section 'Data'
     '# It runs as LOCAL SERVICE, an account with few rights, and can write only to these folders.'
-    if ($Data) { "WRITABLE_PATH=$Data" } else { '#WRITABLE_PATH=./data' }
+    Write-DataFolder
 }
 
 function Write-Project {
@@ -239,7 +251,7 @@ function Write-Site {
     if ($Certificate) { "CERTIFICATE=$Certificate" } else { '#CERTIFICATE=' }
     Write-Section 'Data'
     "# It runs as IIS AppPool\$Name, an account that nothing else uses, and can write only to these folders."
-    if ($Data) { "WRITABLE_PATH=$Data" } else { '#WRITABLE_PATH=./data' }
+    Write-DataFolder
 }
 
 function Write-Config {

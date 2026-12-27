@@ -231,6 +231,12 @@ function Get-SiteEvent($Plan, [int]$Lines = 20, [DateTime]$After = [DateTime]::M
     } | Sort-Object TimeCreated | Select-Object -Last $Lines
 }
 
+# Where IIS writes down the requests to a site. Its default is on the disk of Windows, and somebody can have moved it.
+function Get-SiteLogFolder([string]$Name) {
+    $folder = (Invoke-Tool (Join-Path $env:SystemRoot 'System32\inetsrv\appcmd.exe') @('list', 'site', "/name:$Name", '/text:logFile.directory')).Output
+    return [Environment]::ExpandEnvironmentVariables($(if ($folder) { $folder.Trim() } else { '%SystemDrive%\inetpub\logs\LogFiles' }))
+}
+
 function Format-SiteEvent($Entry) {
     return "$($Entry.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')) [$($Entry.ProviderName)] $("$($Entry.Message)".Trim())"
 }

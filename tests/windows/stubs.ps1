@@ -20,8 +20,14 @@ function Test-Administrator { return -not [System.IO.File]::Exists((Get-StubFile
 function New-ScheduledTaskAction($Execute, $Argument) { return [pscustomobject]@{ Execute = $Execute; Arguments = $Argument } }
 function New-ScheduledTaskTrigger { return 'trigger' }
 function New-ScheduledTaskSettingsSet { return 'settings' }
-function New-ScheduledTaskPrincipal { return 'principal' }
-function Register-ScheduledTask($TaskName, $Action) { [System.IO.File]::WriteAllText((Get-StubFile "$TaskName.task"), $Action.Arguments) }
+function New-ScheduledTaskPrincipal($UserId, $LogonType) { return "$UserId $LogonType" }
+function Register-ScheduledTask($TaskName, $Action, $Principal) {
+    # The others, such as -User and -Password
+    $more = @{}
+    for ($i = 0; $i -lt $args.Count - 1; $i++) { if ("$($args[$i])" -match '\A-(\w+):?\z') { $more[$Matches[1]] = $args[$i + 1] } }
+    [System.IO.File]::WriteAllText((Get-StubFile "$TaskName.task"), $Action.Arguments)
+    [System.IO.File]::WriteAllText((Get-StubFile "$TaskName.account"), $(if ($more['User']) { "$($more['User']) $($more['Password'])" } else { $Principal }))
+}
 function Unregister-ScheduledTask($TaskName) { [System.IO.File]::Delete((Get-StubFile "$TaskName.task")) }
 function Disable-ScheduledTask { return }
 function Enable-ScheduledTask { return }
@@ -39,7 +45,8 @@ function Get-StubLook([string]$Name, [hashtable]$Look) {
 function Get-ScheduledTask($TaskName) {
     $file = Get-StubFile "$TaskName.task"
     if ([System.IO.File]::Exists($file)) {
-        $look = Get-StubLook $TaskName @{ State = $(if (Get-StubProcess $TaskName) { 'Running' } else { 'Ready' }); UserId = 'S-1-5-19'; Boot = $true; Interval = 'PT1M' }
+        $account = if ([System.IO.File]::Exists((Get-StubFile "$TaskName.account"))) { ([System.IO.File]::ReadAllText((Get-StubFile "$TaskName.account")) -split ' ')[0] } else { 'S-1-5-19' }
+        $look = Get-StubLook $TaskName @{ State = $(if (Get-StubProcess $TaskName) { 'Running' } else { 'Ready' }); UserId = $account; Boot = $true; Interval = 'PT1M' }
         return [pscustomobject]@{
             State = $look.State
             Actions = @([pscustomobject]@{ Arguments = [System.IO.File]::ReadAllText($file) })
@@ -107,6 +114,7 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
                     'list apppool *:autoStart' { $look.AutoStart }
                     'list apppool *:processModel.identityType' { $look.Identity }
                     'list apppool *:processModel.userName' { $look.User }
+                    'list site *:logFile.directory' { '%SystemDrive%\inetpub\logs\LogFiles' }
                     'list site *:bindings' { 'http/*:80:app.example.test,https/*:443:app.example.test' }
                     'list app /app.name:web/ *' { 'web' }
                     'list app /app.name:both/ *' { 'shared' }
@@ -161,6 +169,7 @@ function Invoke-IisTool([string]$Action, [string]$Name) {
 # A Windows service is an ordinary process too. Its file holds the path of its program.
 ${function:Get-CimInstance} = {
     param($ClassName, $Filter)
+    if ($ClassName -eq 'Win32_ComputerSystem') { return [pscustomobject]@{ DomainRole = $(if ([System.IO.File]::Exists((Get-StubFile 'controller'))) { 5 } else { 2 }) } }
     if ($ClassName -eq 'Win32_Service' -and $Filter -match "\AName='(.+)'\z") {
         $name = $Matches[1]
         if ([System.IO.File]::Exists((Get-StubFile "$name.service"))) {
@@ -222,6 +231,19 @@ ${function:Get-LocalGroupMember} = {
     $lines = [System.IO.File]::ReadAllLines((Get-StubFile 'members'))
     if ($lines -contains 'broken') { throw 'Failed to compare two elements in the array.' }
     foreach ($line in $lines) { [pscustomobject]@{ SID = [pscustomobject]@{ Value = $line } } }
+}
+# This server has one account of its own: the one that runs the tests, because the scripts ask Windows for its number. Without the file it
+# is not there. The first line is its description, and a second one says that it is switched off.
+function Get-LocalUser {
+    param([Parameter()]$Name, $SID)
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    if (-not [System.IO.File]::Exists((Get-StubFile 'account')) -or ($Name -and $Name -ne $env:USERNAME) -or ($SID -and "$SID" -ne $me.Value)) { return }
+    $lines = [System.IO.File]::ReadAllLines((Get-StubFile 'account'))
+    return [pscustomobject]@{ Name = $env:USERNAME; SID = $me; Description = $lines[0]; Enabled = $lines.Length -eq 1 }
+}
+function Set-LocalUser {
+    param([Parameter()]$SID, [securestring]$Password)
+    [System.IO.File]::WriteAllText((Get-StubFile 'password'), "$SID $((New-Object System.Net.NetworkCredential '', $Password).Password)")
 }
 # The file holds an address and a port in each line, for the programs of these tests.
 function Get-NetTCPConnection {

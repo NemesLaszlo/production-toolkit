@@ -10,20 +10,39 @@ backup, and there the server becomes safe, somebody gets a message when somethin
 There is also a shorter way, in which one file, `service.conf`, describes everything and one command does all steps:
 [Windows service](../deploy/windows-service.md).
 
-**You need** Windows Server or Windows 10 or 11, and administrator rights. The example is called `my-app` and listens on port 8080 of
-this server: use your own names. The files of version 1.0.0 are in `C:\Temp\publish` on the server.
+The example is called `my-app` and listens on port 8080 of this server. Use your own names.
 
-There are two ways, and your program decides which one:
+**You need**
+
+| | What it is, and where you get it |
+|---|---|
+| An application that is ready for a server | It says at an address such as `/health` whether it works, and reads its settings from outside. [Prepare your application](../prepare-app.md) shows both, with code |
+| A server | Windows Server, or Windows 10 or 11, from your company or as a virtual machine in a cloud. You work on it with **Remote Desktop**, a program of Windows that shows the screen of the server on your own, with an account that is an administrator there |
+| The runtime of your language | The program that runs yours, such as Node.js, Java or Python. Install it on the server, **for all users**. A .NET program that was published with everything included needs none, and Go and Rust need none either |
+| For HTTPS: a name and a certificate | [The part about HTTPS](#https) says what they are and where you get them |
+
+**Bring the files to the server.** Build the program on your computer. For .NET, this is one command.
+[What to build for other languages](../deploy/windows-service.md#2-copy-your-program-to-the-server):
+
+```text
+dotnet publish -c Release -r win-x64 --self-contained -o publish
+```
+
+In Remote Desktop, create the folder `C:\Temp` on the server. Copy the folder `publish` on your computer with Ctrl+C, and paste it there with Ctrl+V. When your
+company does not allow copying like this, use a network share or your pipeline. `C:\Temp` is only for the way: every user of the server can read it, so delete
+`C:\Temp\publish` when you are done.
+
+Windows starts a program without anybody signed in, in one of two ways. Your program decides which one:
 
 | Your program | Way |
 |---|---|
 | Was written as a Windows service, for example with `AddWindowsService()` in .NET | [A Windows service](#a-program-that-was-written-as-a-windows-service) |
 | Anything else: Node.js, Java, Python, an ordinary `.exe` | [A scheduled task](#any-other-program) |
 
-Windows only accepts a program as a service when it answers to the service manager. Any other program ends in error 1053, so a scheduled
-task that starts with the server runs it.
+The service manager is the part of Windows that starts and stops services. It sends them messages such as "stop", and a program has to be written for
+that. Any other program ends in error 1053. So Task Scheduler runs it, which can start every program, and does it together with the server.
 
-![IIS takes the requests over HTTPS and passes them to your program on port 8080. A program written as a Windows service is started by Windows with an account of its own, and any other program by a scheduled task as LOCAL SERVICE](../diagrams/by-hand-windows.png)
+![IIS takes the requests over HTTPS and passes them to your program on port 8080. A program written as a Windows service is started by Windows, and any other program by a scheduled task. Both run it with an account for it alone, which can read the program and writes only to the folder data and its log. All of it is in one folder on a second disk, which other users cannot open](../diagrams/by-hand-windows.png)
 
 ## Get the toolkit
 
@@ -36,16 +55,23 @@ git clone https://github.com/NemesLaszlo/production-toolkit.git 'C:\Program File
 Without Git, download the ZIP file from GitHub, unpack it, and move the folder `production-toolkit-main` in it to this path. When Windows refuses to run the scripts, run these two in this folder:
 `Get-ChildItem -Recurse -Include *.ps1 | Unblock-File` and `Set-ExecutionPolicy RemoteSigned -Scope LocalMachine`.
 
-All commands below are run from this folder. In a new window, go there first:
+All commands below are run from this folder. These two lines come first, also in every new window. `$app` is the folder of your application, and
+all commands below use it:
 
 ```powershell
 cd 'C:\Program Files\ToolkitScripts'
+$app = 'D:\Apps\my-app'      # without a second disk: 'C:\Program Files\my-app'
 ```
+
+**Which disk?** Best a second one, such as `D:`. Data and logs grow. When they fill the disk of Windows, the whole server stops: no sign-in, no
+updates, no other application. On a disk of their own, they only stop this one. Without a second disk, take `C:\Program Files\my-app`. Do not take
+a new folder directly below `C:\` as it is: every user of the server can create files in it.
 
 | File | What it does | For |
 |---|---|---|
 | [`update-service.ps1`](../../by-hand/windows/update-service.ps1) | Starts another version of a service, and goes back when it does not answer | A Windows service |
 | [`start.cmd`](../../by-hand/windows/start.cmd) | Starts your program with its settings, and writes its log. **The only file that you change** | A scheduled task |
+| [`new-account.ps1`](../../by-hand/windows/new-account.ps1) | Creates the account that runs your program, and nothing else | A scheduled task |
 | [`register-task.ps1`](../../by-hand/windows/register-task.ps1) | Creates the task that runs `start.cmd` | A scheduled task |
 | [`stop-task.ps1`](../../by-hand/windows/stop-task.ps1) | Stops the program until you start it again | A scheduled task |
 | [`update-task.ps1`](../../by-hand/windows/update-task.ps1) | Starts another version of the program, and goes back when it does not answer | A scheduled task |
@@ -58,27 +84,79 @@ values.
 
 ## Copy your program to the server
 
-For both ways. Each version gets a folder of its own. Windows cannot overwrite a program that runs, and the way back needs the old
-files. [How to build it](../deploy/windows-service.md#2-copy-your-program-to-the-server)
+For both ways. [How to build it](../deploy/windows-service.md#2-copy-your-program-to-the-server)
+
+**On a second disk, first create a folder for all applications.** Once for each server. A new disk lets every user of the server read everything on
+it and create files, so this folder is closed for everybody except administrators and the system. The two numbers are these two, the same in every
+language of Windows:
 
 ```powershell
-$null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.0.0', 'C:\Program Files\my-app\data' -Force
-Copy-Item C:\Temp\publish\* 'C:\Program Files\my-app\releases\1.0.0' -Recurse
+$null = New-Item -ItemType Directory D:\Apps -Force
+icacls.exe D:\Apps /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
 ```
 
-Below `C:\Program Files`, only administrators can change files. In a new folder directly below `C:\`, every user can, and could change
-what the server runs.
+**Then the folder of your application, on either disk.** It is closed before anything is in it. This is needed below `C:\Program Files` too: every
+user of the server can read what is there, and so can every other program.
+
+```powershell
+$null = New-Item -ItemType Directory $app -Force
+icacls.exe $app /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
+$null = New-Item -ItemType Directory "$app\releases\1.0.0", "$app\data" -Force
+```
+
+Each version gets a folder of its own. Windows cannot overwrite a program that runs, and the way back needs the old files:
+
+```powershell
+Copy-Item C:\Temp\publish\* "$app\releases\1.0.0" -Recurse
+```
+
+Later, the program gets an account of its own, and this account gets its rights. This is who can do what then:
+
+| | Administrators and Windows itself | The account of this program | Other users, and other programs |
+|---|---|---|---|
+| The program, `releases` | Own it, and can change it | Can read it, and not change it | Cannot open it |
+| The data, `data` | Can read and change it | Can read and change it | Cannot open it |
+| The passwords, `secrets.json` or `settings.env` | Can read and change them | Can read them | Cannot open the file |
+| The log of a scheduled task, `logs` | Can read and change it | Writes it | Cannot open it |
+
+A second program on this server gets a folder and an account of its own in the same way. Then neither of them can open the files of the other,
+also when somebody breaks into one.
+
+**Why does the program belong to administrators, and not to the account that runs it?** The owner of a file can always change it, also when
+the rights say something else, because the owner can change the rights. Somebody who finds a hole in your application can do everything that its
+account can do. If this account owned the program, this person could put another one in its place, and that one would still run after every
+restart. A program only needs to read its own files, so it loses nothing.
+
+### In detail: the rights
+
+| In the command | Means |
+|---|---|
+| `/inheritance:r` | Takes away what the folder has from the one above it. Below `C:\Program Files`, that is the right of all users to read |
+| `/grant:r` | Gives a right, in the place of one that this account had here before. `/grant` alone adds it |
+| `*S-1-5-32-544`, `*S-1-5-18` | The administrators, and Windows itself (`SYSTEM`). Windows knows every account by such a number, the SID. The names are translated: a German Windows calls the first one `Administratoren` |
+| `(OI)(CI)` | It counts for all files and folders below as well, also for those that come later |
+| `F`, `M`, `RX` | Everything. Read, write and delete. Read, and start a program |
+
+`icacls.exe` with nothing but a folder shows who has a right on it, and changes nothing. After this step, there are only two lines. `(I)` in front of a
+right, as you see it for `$app\releases`, means that it comes from the folder above:
+
+```text
+PS> icacls.exe $app
+D:\Apps\my-app NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+               BUILTIN\Administrators:(OI)(CI)(F)
+```
 
 ## A program that was written as a Windows service
 
 ### 1 Create the service
 
 ```powershell
-$null = New-Service -Name my-app -DisplayName my-app -StartupType Automatic -BinaryPathName '"C:\Program Files\my-app\releases\1.0.0\MyApp.exe"'
+$null = New-Service -Name my-app -DisplayName my-app -StartupType Automatic -BinaryPathName "`"$app\releases\1.0.0\MyApp.exe`""
 Get-CimInstance Win32_Service -Filter "Name='my-app'" | Invoke-CimMethod -MethodName Change -Arguments @{ StartName = 'NT SERVICE\my-app' } | Select-Object ReturnValue      # 0 is good
 ```
 
-The quotes inside of the quotes are important: without them, Windows would try `C:\Program.exe` first. `NT SERVICE\my-app` is an account
+The quotes inside of the quotes, written as `` `" ``, are important: without them, Windows would try `C:\Program.exe` first when the path begins with
+`C:\Program Files`. `NT SERVICE\my-app` is an account
 that Windows creates for this service alone. It has no password and few rights. Without the second line, the program would run as the
 system, which may do everything.
 
@@ -88,8 +166,8 @@ It can read its versions, and write only to `data`. The numbers are the administ
 Windows:
 
 ```powershell
-icacls.exe 'C:\Program Files\my-app\releases' /grant 'NT SERVICE\my-app:(OI)(CI)RX'
-icacls.exe 'C:\Program Files\my-app\data' /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' 'NT SERVICE\my-app:(OI)(CI)M'
+icacls.exe "$app\releases" /grant 'NT SERVICE\my-app:(OI)(CI)RX'
+icacls.exe "$app\data" /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' 'NT SERVICE\my-app:(OI)(CI)M'
 ```
 
 ### 3 Settings and passwords
@@ -97,21 +175,22 @@ icacls.exe 'C:\Program Files\my-app\data' /inheritance:r /grant:r '*S-1-5-32-544
 Settings become environment variables of this service, all of them in one command:
 
 ```powershell
-$settings = 'ASPNETCORE_URLS=http://127.0.0.1:8080', 'DATA_FOLDER=C:\Program Files\my-app\data', 'SECRETS_FILE=C:\Program Files\my-app\secrets.json'
+$settings = 'ASPNETCORE_URLS=http://127.0.0.1:8080', "DATA_FOLDER=$app\data", "SECRETS_FILE=$app\secrets.json"
 $null = New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\my-app -Name Environment -PropertyType MultiString -Value $settings -Force
 ```
 
-- `127.0.0.1`: only this server reaches it. A reverse proxy with HTTPS makes it public, see [below](#https).
+- `127.0.0.1` is the address of the server for itself, so nobody else reaches the program there. A reverse proxy, a web server that takes the visitors over
+  HTTPS and passes them on, makes it public. See [below](#https).
 - **No passwords here.** Every user of the server can read this place. They go into a file that only the service can read:
 
 ```powershell
-$file = 'C:\Program Files\my-app\secrets.json'
+$file = "$app\secrets.json"
 if (-not (Test-Path $file)) { Set-Content $file '{ "ConnectionStrings": { "Default": "" } }' }      # an existing one stays as it is
 icacls.exe $file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' 'NT SERVICE\my-app:R'
 ```
 
 ```powershell
-notepad.exe 'C:\Program Files\my-app\secrets.json'
+notepad.exe "$app\secrets.json"
 ```
 
 The program has to load this file. In .NET, that is one line:
@@ -132,8 +211,9 @@ Start-Service my-app
 
 Windows starts it again 5 seconds after a crash. With `failureflag`, an exit code other than 0 counts as a crash too.
 
-**It worked when** it answers under its own account, also after it was killed. `/health` is an example here and below: take an address of your
-application that answers with `200` without a sign-in, such as `/`. An update asks the same address, and goes back when it answers with an error.
+**It worked when** it answers under its own account, also after it was killed. `/health` is the
+[health check](../prepare-app.md#1-an-address-that-says-whether-it-works) of your application, an address that answers with `200` when it works. It has
+none? Then take one that answers without a sign-in, such as `/`, here and below. An update asks the same address, and goes back when it answers with an error.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/health
@@ -148,13 +228,32 @@ curl.exe -i http://127.0.0.1:8080/health
 
 Then restart the server once, and look again before anybody signs in.
 
+### In detail: starting, crashing and stopping
+
+| | What Windows does |
+|---|---|
+| Start | The service has 30 seconds to answer to the service manager. Otherwise, there is error 1053 |
+| Crash | It is started again after 5 seconds (`restart/5000`, in milliseconds). Three are written down, and the last one counts for all later crashes. `reset= 86400` sets the count back after a day without one |
+| `Stop-Service` | The service gets the message "stop", and says when it is done. .NET then takes no new requests, finishes the open ones, and has 30 seconds for its background work (`HostOptions.ShutdownTimeout`). [What your program should do](../prepare-app.md#6-it-stops-when-it-is-told-to) |
+| Restart of the server | All services together get only some seconds. The first line below shows how many milliseconds. So do not keep work in memory that must not be lost |
+
+```text
+Get-ItemPropertyValue HKLM:\SYSTEM\CurrentControlSet\Control WaitToKillServiceTimeout
+sc.exe qc my-app                  # the path of its program, how it starts, and its account
+sc.exe qfailure my-app            # what happens after a crash
+```
+
+The account `NT SERVICE\my-app` is not in the list of users. Windows makes it from the name of the service, and its number starts with `S-1-5-80-`. On the network, it is
+the server itself, such as `EXAMPLE\SERVER01$`, like every other service of this kind.
+
 ### 5 Update, and go back
 
-Copy the new version next to the old one, while that one still runs:
+Delete `C:\Temp\publish`, and bring the new files there as you did with the first ones. Then copy the new version next to the old one, while that one
+still runs:
 
 ```powershell
-$null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.1.0' -Force
-Copy-Item C:\Temp\publish\* 'C:\Program Files\my-app\releases\1.1.0' -Recurse
+$null = New-Item -ItemType Directory "$app\releases\1.1.0" -Force
+Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse
 ```
 
 Then change over:
@@ -163,14 +262,30 @@ Then change over:
 .\by-hand\windows\update-service.ps1 my-app 1.1.0 http://127.0.0.1:8080/health
 ```
 
+![update-service.ps1 checks, stops the old version, starts the new one and asks it. When a check fails, nothing has changed. When the new version does not answer, the old one starts again](../diagrams/update-windows.png)
+
 Leave the window open until it is done, and do not cut off the output, such as with `| Select-Object -First 5`.
 It stops the service, writes the new folder into the path of its program, starts it, and asks this address for up to a minute. **When the new
-version does not answer, the old one comes back by itself.** Everything else about the service stays as it is.
+version does not answer, the old one comes back by itself.** Everything else about the service stays as it is. Does your application have
+[two addresses](../prepare-app.md#start-with-one-address-then-add-a-second)? Then take `/health/ready` here.
 
 To go back later, use the same command with the old number. The data does not go back with it:
 [What a rollback cannot do](../operations.md#what-a-rollback-cannot-do).
 
 In a script of your own, `$LASTEXITCODE` is `0` when the version runs, `1` when it went back, and `2` when nothing was changed.
+
+### In detail: update-service.ps1
+
+1. **It checks first.** The folder of the version is there and has the program in it, only administrators can change it, and no other service needs this one.
+   Only one update runs at a time: the lock is the file `update.lock` in `releases`, and it is gone when the script ends, however it ends.
+2. **It stops the service.** After 60 seconds, a service that still runs is ended by force. Then the address must not answer any more. If it does, another
+   program answers there, and the check at the end would say nothing.
+3. **It changes the path of the service** (`ImagePath` in the registry), and starts it.
+4. **It asks the address once a second.** A status below 400 is good, and it follows redirects, also to a page for signing in. So take an address that
+   needs no sign-in. One answer may take 5 seconds.
+5. **Without a good answer after 60 seconds, it goes back:** errors from the event log, stop, the old path, start, and it asks again. The same happens after Ctrl+C.
+
+A slow start needs more time. The number of seconds is the fourth value: `update-service.ps1 my-app 1.1.0 http://127.0.0.1:8080/health 180`.
 
 ### 6 Logs
 
@@ -181,56 +296,96 @@ Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Con
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2, 3 } -MaxEvents 20 | Format-List TimeCreated, ProviderName, Message
 ```
 
+The first command looks at what the service manager says. The numbers of its events (`Id`):
+
+| Number | Means |
+|---|---|
+| 7000, 7009 | It could not be started, or did not answer in time. The account cannot read the program, or it was not written as a service |
+| 7031, 7034 | It ended without being told to. With 7031, Windows starts it again |
+| 7023, 7024 | It ended by itself with an error. The number of the error is in the text |
+
 ### Remove the service
 
 ```powershell
 Stop-Service my-app
-icacls.exe 'C:\Program Files\my-app' /remove:g 'NT SERVICE\my-app' /T /Q
+icacls.exe $app /remove:g 'NT SERVICE\my-app' /T /Q
 sc.exe delete my-app
 ```
 
 The files are still there. This deletes them, **with the data**:
 
 ```powershell
-Remove-Item 'C:\Program Files\my-app' -Recurse -Force
+Remove-Item $app -Recurse -Force
 ```
 
 ## Any other program
 
-The example is a program in Node.js, which starts with `node server.js`. Install the runtime **for all users, below `C:\Program Files`**: the
-program cannot see what is installed only for you, and in a folder such as `C:\nodejs` every user could put something else in its place.
+The example is a program in Node.js, which starts with `node server.js`. Install the runtime **for all users, below `C:\Program Files`**. For Node.js, that is
+the Windows Installer (`.msi`) from [nodejs.org](https://nodejs.org). For Python, choose "Install Python for all users" in the installer from
+[python.org](https://www.python.org). The program cannot see what is installed only for you, and in a folder such as `C:\nodejs` every user could put something
+else in its place.
 `register-task.ps1` checks that, and refuses `node` without its path: Windows would look for it in every folder of `PATH`.
 
-### 1 Folders and rights
+### 1 Its account, folders and rights
 
-The program runs as `LOCAL SERVICE`, an account of Windows with few rights. Its number is `S-1-5-19`, in every language of Windows. It can
-read its folder, and write only to `data` and `logs`:
+The program gets a local account that runs nothing else. The second line is needed again in every new window:
 
 ```powershell
-$null = New-Item -ItemType Directory 'C:\Program Files\my-app\logs' -Force
-icacls.exe 'C:\Program Files\my-app' /grant '*S-1-5-19:(OI)(CI)RX'
-icacls.exe 'C:\Program Files\my-app\data' /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M'
-icacls.exe 'C:\Program Files\my-app\logs' /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M'
+.\by-hand\windows\new-account.ps1 my-app
+$account = "$env:COMPUTERNAME\my-app"
 ```
 
-All services that run as `LOCAL SERVICE` can read each other's files. When that matters, take a
-[managed account](../production/windows.md#4-the-application-and-its-account).
+- **Nobody can sign in with it.** The script gives it a random password and shows it to nobody. Step 4 hands a new one to Task Scheduler, which
+  keeps it.
+- It is in no group, so it can do no more than any ordinary user. The script adds one right, "Log on as a batch job", which a scheduled task needs.
+- **A group policy of your company can set "Log on as a batch job" itself.** Then the policy counts, and not what the script has added. Ask whoever
+  looks after it to add this account, or the task does not start.
+- The name of a Windows account has at most 20 characters. The name of the task can be longer.
+
+![Two applications on one server, each with an account of its own. An account reads its program, writes its data, and cannot open the files of the other application. When somebody breaks into one, its data and passwords are in danger, and the files of the other application stay safe](../diagrams/own-user-windows.png)
+
+**Why not `LOCAL SERVICE`?** Windows has this account for services with few rights, and many guides take it. But all programs with it are one and
+the same account: each of them can read the files and the passwords of all others.
+
+**In a domain, a managed account is the better choice.** Windows changes its password by itself, and it can sign in to SQL Server and to shares
+without a password in a file. The local account of this page can do neither. [How to create one](../production/windows.md#4-the-application-and-its-account).
+Then leave out `new-account.ps1`, and name it here: `$account = 'EXAMPLE\my-app$'`.
+
+Now the rights. The account can read its folder, and write only to `data` and `logs`:
+
+```powershell
+$null = New-Item -ItemType Directory "$app\logs" -Force
+icacls.exe $app /grant "${account}:(OI)(CI)RX"
+icacls.exe "$app\data" /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "${account}:(OI)(CI)M"
+icacls.exe "$app\logs" /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "${account}:(OI)(CI)M"
+```
+
+This shows what the account may do. `$app` has a line for it with `(RX)`, and the other two have one with `(M)`:
+
+```text
+icacls.exe $app
+icacls.exe "$app\data"
+icacls.exe "$app\logs"
+```
+
+**Does your task run as `LOCAL SERVICE` until now?** It goes on working. To give it an account of its own, take steps 1, 2 and 4 again: they keep
+your files, and step 4 restarts the program. Then take the old right away: `icacls.exe $app /remove:g '*S-1-5-19' /T /Q`.
 
 ### 2 Settings and passwords
 
-One `NAME=value` in each line, without quotes. The program finds them as environment variables. Only administrators can read the file, and
-what runs as `LOCAL SERVICE`: this program, and every other one with this account:
+One `NAME=value` in each line, without quotes. The program finds them as environment variables. Only administrators and the account of this
+program can read the file:
 
 ```powershell
-$file = 'C:\Program Files\my-app\settings.env'
-if (-not (Test-Path $file)) { Set-Content $file 'PORT=8080', 'HOST=127.0.0.1', 'DATA_FOLDER=C:\Program Files\my-app\data' }      # an existing one stays as it is
-icacls.exe $file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' '*S-1-5-19:R'
+$file = "$app\settings.env"
+if (-not (Test-Path $file)) { Set-Content $file 'PORT=8080', 'HOST=127.0.0.1', "DATA_FOLDER=$app\data" }      # an existing one stays as it is
+icacls.exe $file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' "${account}:R"
 ```
 
 Now add the passwords. Letters with accents do not arrive as they are:
 
 ```powershell
-notepad.exe 'C:\Program Files\my-app\settings.env'
+notepad.exe "$app\settings.env"
 ```
 
 `HOST=127.0.0.1` helps only when your program reads it. It should listen on this address: then only this server reaches it, and a reverse
@@ -239,12 +394,12 @@ proxy with HTTPS makes it public, see [below](#https).
 ### 3 The file that starts it
 
 ```powershell
-$file = 'C:\Program Files\my-app\start.cmd'
+$file = "$app\start.cmd"
 if (-not (Test-Path $file)) { Copy-Item .\by-hand\windows\start.cmd $file }      # an existing one stays as it is
 ```
 
 ```powershell
-notepad.exe 'C:\Program Files\my-app\start.cmd'
+notepad.exe "$app\start.cmd"
 ```
 
 It goes to the folder of the version, reads `settings.env`, starts the program, and writes its output to `logs\output.log`. When the log is
@@ -265,23 +420,25 @@ Leave `>> "%~dp0logs\output.log" 2>&1` at the end as it is.
 ### 4 The task
 
 ```powershell
-.\by-hand\windows\register-task.ps1 my-app 'C:\Program Files\my-app\start.cmd'
+.\by-hand\windows\register-task.ps1 my-app "$app\start.cmd" $account
 ```
 
-It creates a scheduled task that runs `start.cmd` as `LOCAL SERVICE`, and starts it. You find it in Task Scheduler under `my-app`:
+It creates a scheduled task that runs `start.cmd` with this account, and starts it. You find it in Task Scheduler under `my-app`:
 
 - It starts with the server, and **every minute** once more. While the program runs, Windows ignores that. After a crash, it is what brings
   the program back. "If the task fails, restart" in Task Scheduler does not do this: it is about tasks that could not be started.
 - The defaults of a task are made for small chores. They end it after three days and on battery power, and give it a low priority. The
   script changes these.
+- Each time you run the script, the local account gets a new password. What your program has encrypted with the password of its account (DPAPI) can
+  be lost then. An update and a restart do not change it.
 
-**It worked when** it answers, also after it was killed. After a crash, it takes up to a minute. `/health` is an example here and below: take an
-address of your application that answers with `200` without a sign-in, such as `/`. An update asks the same address, and goes back when it
-answers with an error.
+**It worked when** it answers, also after it was killed. After a crash, it takes up to a minute. `/health` is the
+[health check](../prepare-app.md#1-an-address-that-says-whether-it-works) of your application, an address that answers with `200` when it works. It has
+none? Then take one that answers without a sign-in, such as `/`, here and below. An update asks the same address, and goes back when it answers with an error.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/health
-Get-Content 'C:\Program Files\my-app\logs\output.log' -Tail 20
+Get-Content "$app\logs\output.log" -Tail 20
 ```
 
 ```powershell
@@ -292,6 +449,31 @@ curl.exe -i http://127.0.0.1:8080/health
 ```
 
 Then restart the server once, and look again before anybody signs in.
+
+### In detail: the task
+
+Task Scheduler writes down the last result of each task. The number is the exit code of the program, or one of its own:
+
+| Result | Means |
+|---|---|
+| `267009` | It runs. This is what you want to see here |
+| `267011` | It has never run |
+| `0` | The program ended without an error. A web application should not do that |
+| `1`, or another small number | The exit code of your program, or `start.cmd` did not find `settings.env` or the folder of the version. `logs\output.log` says why |
+| `2147943785`, which is `0x80070569` | The account may not "Log on as a batch job": step 1 |
+
+```text
+(Get-ScheduledTaskInfo -TaskName my-app).LastTaskResult
+(Get-ScheduledTask -TaskName my-app).Principal.UserId          # the account
+(Get-ScheduledTask -TaskName my-app).Settings | Format-List MultipleInstances, ExecutionTimeLimit, Priority
+```
+
+`MultipleInstances` is `IgnoreNew`: the start of every minute does nothing while the program runs. `ExecutionTimeLimit` is `PT0S`, which means no limit. Task Scheduler
+can also write every start and every end into the event log. This is off at first. It costs little, and helps when a task ends in the middle of the night:
+
+```text
+wevtutil.exe set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true
+```
 
 ### 5 Stop and start
 
@@ -312,11 +494,12 @@ After a change in `settings.env`, stop it and start it. Change `start.cmd` only 
 
 ### 6 Update, and go back
 
-Copy the new version next to the old one, while that one still runs:
+Delete `C:\Temp\publish`, and bring the new files there as you did with the first ones. Then copy the new version next to the old one, while that one
+still runs:
 
 ```powershell
-$null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.1.0' -Force
-Copy-Item C:\Temp\publish\* 'C:\Program Files\my-app\releases\1.1.0' -Recurse
+$null = New-Item -ItemType Directory "$app\releases\1.1.0" -Force
+Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse
 ```
 
 Then change over:
@@ -327,24 +510,33 @@ Then change over:
 
 Leave the window open until it is done, and do not cut off the output, such as with `| Select-Object -First 5`.
 It stops the program, writes the new version into `start.cmd`, starts it, and asks this address for up to a minute. **When the new version does
-not answer, the old one comes back by itself**, and you see the last lines of the log.
+not answer, the old one comes back by itself**, and you see the last lines of the log. Does your application have
+[two addresses](../prepare-app.md#start-with-one-address-then-add-a-second)? Then take `/health/ready` here.
 
 To go back later, use the same command with the old number. The data does not go back with it:
 [What a rollback cannot do](../operations.md#what-a-rollback-cannot-do).
 
 In a script of your own, `$LASTEXITCODE` is `0` when the version runs, `1` when it went back, and `2` when nothing was changed.
 
+### In detail: update-task.ps1
+
+It does the same as [`update-service.ps1`](#in-detail-update-serviceps1), with two differences: it changes the line `set VERSION=` in `start.cmd` and not the path of a
+service, and it **does not wait for the program at the stop**. `taskkill.exe /T /F` ends the program and everything that it has started at once. So a request that runs at
+this moment is cut off, and a file that is being written can be incomplete. Write to a new file first, and rename it when it is complete.
+
 ### Remove the task
 
 ```powershell
 .\by-hand\windows\stop-task.ps1 my-app
 Unregister-ScheduledTask -TaskName my-app -Confirm:$false
+icacls.exe $app /remove:g $account /T /Q
+Remove-LocalUser my-app
 ```
 
-The files are still there. This deletes them, **with the data**:
+The last line is only for the account of `new-account.ps1`. Windows can leave its profile in `C:\Users\my-app`. The files are still there. This deletes them, **with the data**:
 
 ```powershell
-Remove-Item 'C:\Program Files\my-app' -Recurse -Force
+Remove-Item $app -Recurse -Force
 ```
 
 ### What this way does not do
@@ -361,8 +553,15 @@ If your program is in .NET, the first way is the better one: a service is told t
 
 ## HTTPS
 
-Until now, only the server itself reaches the program. IIS in front of it takes care of HTTPS, and passes the requests on. You need
-Windows Server 2019 or later, your certificate as a `.pfx` file, here `C:\Temp\app.pfx`, and `app.example.com` has to lead to this server.
+Until now, only the server itself reaches the program. IIS, the web server of Windows, comes in front of it: it takes the visitors over HTTPS, and passes their
+requests on. A web server in this place is called a reverse proxy.
+
+**You need** Windows Server 2019 or later, and two things that take some days in a company:
+
+| | What it is, and where you get it |
+|---|---|
+| A name | Where you bought `example.com`, or from whoever manages DNS in your company: an entry of the type `A` for `app.example.com`, with the IP address of the server. DNS is the phone book that turns a name into this address. On your own computer, `Resolve-DnsName app.example.com` shows whether it is there |
+| A certificate for this name | A file that proves to browsers that this server is `app.example.com`. Your company or a seller of certificates gives you a `.pfx` file: it holds the certificate and its private key, and has a password. Copy it to the server as `C:\Temp\app.pfx`. Let's Encrypt has free ones, but they end after some weeks, and this page does not renew them by itself |
 
 ### 1 Install IIS and two modules
 
@@ -450,6 +649,29 @@ are sure. It is the command of step 3 with one word more:
 .\reverse-proxy\iis\setup.ps1 -ServerName app.example.com -Upstream 127.0.0.1:8080 -Thumbprint $certificate.Thumbprint -Hsts
 ```
 
+### The log of the requests
+
+IIS writes every request into a file, by default below `C:\inetpub\logs\LogFiles` on the disk of Windows. It **never** deletes these files. The first
+lines put them next to your program, and the task deletes those that are older than 30 days, every night:
+
+```powershell
+$appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
+$null = New-Item -ItemType Directory "$app\iis-logs" -Force
+& $appcmd set site proxy-app.example.com "/logFile.directory:$app\iis-logs"
+$logs = "$app\iis-logs\W3SVC$(& $appcmd list site proxy-app.example.com /text:id)"
+$job = @{
+    TaskName  = 'my-app-logs'
+    Action    = New-ScheduledTaskAction -Execute forfiles.exe -Argument "/p `"$logs`" /m *.log /d -30 /c `"cmd /c del @path`""
+    Trigger   = New-ScheduledTaskTrigger -Daily -At '04:00'
+    Settings  = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    Principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount
+}
+$null = Register-ScheduledTask @job -Force
+```
+
+Task Scheduler shows the result `1` for a night in which there was nothing to delete. `C:\inetpub` itself stays where it is: Microsoft does not
+support moving it, and the site in there is only one small file.
+
 ### A new certificate
 
 Import the new file as in step 2, and run the command of step 3 again, with `-Hsts` when you have used it before. The site goes on without a
@@ -463,6 +685,7 @@ $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
 & $appcmd delete apppool proxy-app.example.com
 netsh.exe http delete sslcert hostnameport=app.example.com:443
 Remove-Item C:\inetpub\proxy-app.example.com -Recurse
+Unregister-ScheduledTask -TaskName my-app-logs -Confirm:$false
 ```
 
 The settings for the whole server stay, because other sites can need them, and so do the modules and the certificate.
@@ -474,14 +697,14 @@ ones are deleted only when the new one is complete. The script belongs next to t
 it once by hand:
 
 ```powershell
-Copy-Item .\by-hand\windows\backup.ps1 'C:\Program Files\my-app'
-& 'C:\Program Files\my-app\backup.ps1' 'C:\Program Files\my-app\data' '\\backup.example.com\my-app'
+Copy-Item .\by-hand\windows\backup.ps1 $app
+& "$app\backup.ps1" "$app\data" '\\backup.example.com\my-app'
 ```
 
 Then every night at 03:30:
 
 ```powershell
-.\by-hand\windows\register-backup.ps1 my-app 'C:\Program Files\my-app\data' '\\backup.example.com\my-app'
+.\by-hand\windows\register-backup.ps1 my-app "$app\data" '\\backup.example.com\my-app'
 ```
 
 The task is called `my-app-backup` and runs as the system, which is the account of the computer on the network. Let this one, such as
@@ -491,7 +714,7 @@ that the program has open cannot be copied, and the backup then fails. It also f
 
 **This backup does not help against somebody who has broken into the program.** On the network, a service with an account such as
 `NT SERVICE\my-app` is the same account as the task, so it can read and delete these files too. Let the backup server keep older versions
-of them, or let it fetch the files itself.
+of them, or let it fetch the files itself. The local account of a scheduled task is another one, which the share does not know.
 
 Start the task now, because it has other rights than you, and look at the result:
 
@@ -524,6 +747,8 @@ ones.
 
 ## Go live
 
+Delete `C:\Temp\publish`, and `C:\Temp\app.pfx` when it is still there: every user of the server can read this folder.
+
 The program runs, comes back after a crash, and has HTTPS and a backup. For real users, the rest is on the next page: a safe server, a message
 when something is down, a restore on another computer, and a check that shows what is still missing. Go on with
 **[Go live on Windows](go-live-windows.md)**.
@@ -535,7 +760,9 @@ when something is down, a restore on another computer, and a check that shows wh
 | Error 1053 at `Start-Service` | The program was not written as a Windows service. Take [the scheduled task](#any-other-program) |
 | Error 5, "Access is denied", at `Start-Service` | The account cannot read the folder of the version. Repeat step 2, and look at `ReturnValue` in step 1 |
 | `No mapping between account names and security IDs` | The service does not exist yet, or has another name |
-| The task ends at once | `logs\output.log` says why. No log? Then `LOCAL SERVICE` cannot write to `logs`: repeat step 1 |
+| The task ends at once | `logs\output.log` says why. No log? Then its account cannot write to `logs`: repeat step 1 |
+| The task does not start at all, and Task Scheduler shows the result `0x80070569` | Its account may not "Log on as a batch job". Run `new-account.ps1` again. When that does not help, a group policy sets this right: step 1 |
+| A path such as `\releases` in an error, or `Cannot bind argument to parameter 'Path'` | `$app` is empty, because the window is a new one. Run the two lines of [Get the toolkit](#get-the-toolkit) again, and the one with `$account` |
 | `is not recognized as an internal or external command` in the log | The path of the runtime in `start.cmd` is wrong. `where.exe node` prints it |
 | Address already in use, `EADDRINUSE` | Something else has the port: `Get-Process -Id (Get-NetTCPConnection -LocalPort 8080).OwningProcess` |
 | 502.3 at `https://` | The program does not answer. Does `curl.exe http://127.0.0.1:8080` work on the server? |
@@ -543,6 +770,6 @@ when something is down, a restore on another computer, and a check that shows wh
 | 500.19 at `https://` | A module of step 1 is missing |
 | Works by hand, but not as a service | It runs without your drives, variables and rights: [Accounts](../windows.md#accounts) |
 
-**What was tested:** a test runs every command of this page on Windows Server 2025, with a small service in .NET Framework, a program in Node.js, and
-IIS in front of a program. It does not cover Windows 10 and 11, a restart of the server, a certificate of a real company, and a share on
+**What was tested:** a test runs the commands of this page on Windows Server 2025, with a small service in .NET Framework, a program in Node.js, and
+IIS in front of a program, apart from those that only show something in the parts "In detail". It does not cover Windows 10 and 11, a restart of the server, a certificate of a real company, and a share on
 another server.

@@ -13,6 +13,9 @@ You do not have to write your program as a Windows service. The toolkit starts i
 
 ![An ordinary program becomes a scheduled task, a program written as a Windows service becomes a service, a web application becomes a site in IIS](../diagrams/windows-types.png)
 
+Is your application ready for a server? [Prepare your application](../prepare-app.md) shows what it needs, such as the address `/health` that the
+commands below use.
+
 ## 1 Get the toolkit
 
 Open PowerShell with "Run as administrator":
@@ -42,6 +45,8 @@ Each version gets a folder of its own below `releases`. Windows cannot overwrite
 | Java | `mvn package`, and take the `.jar` | A Java runtime |
 | Python | Your files | Python, installed **for all users** |
 
+Does the server have a second disk? Then read [On a second disk](#on-a-second-disk) first.
+
 ```powershell
 $null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.0.0' -Force
 Copy-Item .\publish\* 'C:\Program Files\my-app\releases\1.0.0' -Recurse      # the files that you have copied to the server
@@ -70,6 +75,7 @@ WORKING_FOLDER=./releases/1.0.0
 COMMAND=./releases/1.0.0/MyApp.exe
 ENV=PORT=8080
 WRITABLE_PATH=./data
+ENV=DATA_FOLDER=C:\Program Files\my-app\data
 ENV_FILE=./my-app.env
 HEALTH_URL=http://127.0.0.1:8080/health
 HEALTH_TIMEOUT=60
@@ -90,6 +96,13 @@ writes it this way by itself. [All keys](../configuration.md)
 
 `check` changes nothing. When something is wrong, it says what, and how to repair it. `install` starts the program and waits until
 `HEALTH_URL` answers. When nothing answers, it removes the service again and shows the last lines of the log.
+
+The first installation also **closes the folder `my-app`**. Until then, every user of the server and every other program can read what is below
+`C:\Program Files`. Afterwards, only administrators and the account of the service can. Administrators own the files, so the program cannot
+change itself, and neither can somebody who breaks into it.
+
+This account is `LOCAL SERVICE`, and **all programs with it can read each other's files and passwords**. When a second application runs on this
+server, give each one an account of its own: [Accounts](../windows.md#accounts).
 
 **It worked when** `curl.exe http://127.0.0.1:8080/health` on the server answers, also after a restart of the server and before anybody signs in.
 
@@ -120,16 +133,44 @@ It prints what is fine, what to fix and how, and what only a person can tell. Wh
 | A backup in another place, restored once | [Backup and restore](../production/windows.md#8-backup-and-restore) |
 | A message when it is down | [Monitoring](../production/windows.md#9-monitoring) |
 
+## On a second disk
+
+Data grows, and a full disk of Windows stops the whole server. When there is a second disk, such as `D:`, put your applications there. First create a
+folder for all of them, once for each server. A new disk lets every user create and change files, so close this folder for everybody except
+administrators and the system. The two numbers are these two in every language of Windows:
+
+```powershell
+$null = New-Item -ItemType Directory D:\Apps -Force
+icacls.exe D:\Apps /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
+```
+
+Then copy your files in step 2 to `D:\Apps\my-app\releases\1.0.0`, and name the folder in step 3:
+
+```powershell
+.\toolkit.ps1 new my-app -Folder D:\Apps\my-app -Program releases\1.0.0\MyApp.exe -Port 8080 -Health /health -Data data
+```
+
+Until it is installed, the toolkit looks for the name only below `C:\Program Files`. So give the folder in the place of the name:
+
+```powershell
+.\toolkit.ps1 check D:\Apps\my-app
+.\toolkit.ps1 install D:\Apps\my-app
+```
+
+From then on, `my-app` is enough for all commands, also for an update. The log of the program stays in `C:\Program Files\production-toolkit`, 60 MB
+at most.
+
 ## When it does not start
 
 `.\toolkit.ps1 logs my-app` shows what the program wrote. The usual reasons:
 
 | You see | Do this |
 |---|---|
-| `Other users can change what this service runs` | The folder is directly below `C:\`. Use `C:\Program Files\my-app`, or run the command that the message shows |
+| `Other users can change what this service runs` | The folder is directly below `C:\`, or on a second disk that is still open. Use `C:\Program Files\my-app`, or run the command that the message shows |
 | "COMMAND was not found in the PATH of the machine" | The runtime was installed for your user only. Install it for all users |
 | "Access is denied" in the log | The program writes somewhere else. Add the folder: `WRITABLE_PATH=./logs` |
 | `did not answer within 60 seconds` | Is the port right? Does the address answer without a sign-in? A slow start needs `HEALTH_TIMEOUT=180` |
+| Another program cannot read files in the folder any more | The first installation has closed it. Move what others need into a folder of its own |
 | `cannot read ...\my-app.env` | The service has another `ACCOUNT` now. Run the `icacls` command that the message shows |
 | `did not come to its end` | The first installation was cut off. `.\toolkit.ps1 uninstall my-app`, then install again. Your files and data stay |
 | Works by hand, but not as a service | It runs as `LOCAL SERVICE`, without your drives, variables and rights: [Accounts](../windows.md#accounts) |

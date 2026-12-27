@@ -73,7 +73,7 @@ function Show-State($Plan) {
 # IIS has no console output, so this shows the event log.
 function Show-SiteEvent($Plan) {
     $events = @(Get-SiteEvent $Plan $Lines)
-    if (-not $events) { Write-Host "Windows has no events about $($Plan.Name). Requests are in the log of IIS: $env:SystemDrive\inetpub\logs\LogFiles\W3SVC$($Plan.SiteId)" }
+    if (-not $events) { Write-Host "Windows has no events about $($Plan.Name). Requests are in the log of IIS: $(Get-SiteLogFolder $Plan.Name)\W3SVC$($Plan.SiteId)" }
     $events | ForEach-Object { Format-SiteEvent $_ }
     $last = if ($events) { $events[-1].TimeCreated } else { [DateTime]::Now }
     while ($Follow) {

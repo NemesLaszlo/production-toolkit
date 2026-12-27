@@ -81,8 +81,11 @@ function Write-Note([string]$Text) {
 
 function Write-State([string]$State, [int]$ProcessId = 0, $ExitCode = $null) {
     $text = [ordered]@{ State = $State; Starts = $script:Starts; ProcessId = $ProcessId; ExitCode = $ExitCode; Time = [DateTime]::Now.ToString('s') } | ConvertTo-Json
-    # Somebody can be reading the file at this moment. The next state replaces a missed one.
-    try { [System.IO.File]::WriteAllText($StateFile, $text) } catch { Write-Verbose "$_" }
+    # Somebody can be reading the file at this moment. A service that keeps running writes no other state, so this one must not get lost.
+    for ($i = 0; $i -lt 20; $i++) {
+        try { [System.IO.File]::WriteAllText($StateFile, $text); return } catch { Write-Verbose "$_" }
+        Start-Sleep -Milliseconds 100
+    }
 }
 
 # A stop counts until the next start or the next restart of the computer, and for a job only for the run that it

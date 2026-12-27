@@ -51,6 +51,17 @@ function Grant-Access([string]$Path, [string]$Right, [string]$Sid) {
     Invoke-AccessTool @($Path, '/grant:r', "*${Sid}:(OI)(CI)$Right", '/L')
 }
 
+# From then on, other users of the server and other applications cannot read the program, not even its settings. The service gets its own
+# right a moment later. Administrators stay the owner: whoever owns a file can always change it, and the program should not change itself.
+# Only at the first installation, and only for a folder with the name of the service: somebody can count on the folder of a service that is
+# installed already. audit.ps1 shows the command for that one. The files of a site without a program are public anyway.
+function Protect-Folder($Plan) {
+    if ('program', 'iis' -notcontains $Plan.Type -or ($Plan.Type -eq 'iis' -and -not $Plan.AspNetCore)) { return }
+    if ((Split-Path $Plan.Folder -Leaf) -ne $Plan.Name -or -not (Get-WideReader $Plan.Folder)) { return }
+    Write-Host "Closing $($Plan.Folder): from now on, only administrators and the service can read it"
+    Invoke-AccessTool (Get-CloseArgument $Plan.Folder)
+}
+
 # What the account has to read, besides the program itself.
 function Get-ReadFolder($Plan) {
     if ($Plan.Type -eq 'iis') { return $Plan.SiteFolder }
@@ -356,6 +367,7 @@ function Install-Service($Plan, $Old, [bool]$WasRunning) {
         } else {
             $null = New-Item -ItemType Directory -Path (Get-InstallFolder $Plan.Name) -Force
             [System.IO.File]::WriteAllText((Get-UnfinishedFile $Plan.Name), '')
+            Protect-Folder $Plan
         }
         Install-Plan $Plan
         if ($Plan.Schedule) { $reason = '' } else {

@@ -22,7 +22,7 @@ The value, when it is no secret.
 Takes the value from the variable PTK_VALUE of this session, for a script that knows a secret.
 
 .EXAMPLE
-.\by-hand\windows\set-pool-variable.ps1 my-app Data__Folder 'C:\Program Files\my-app\data'
+.\by-hand\windows\set-pool-variable.ps1 my-app DATA_FOLDER 'C:\Program Files\my-app\data'
 
 .EXAMPLE
 .\by-hand\windows\set-pool-variable.ps1 my-app ConnectionStrings__Default

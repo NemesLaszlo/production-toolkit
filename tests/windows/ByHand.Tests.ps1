@@ -1,6 +1,6 @@
 # Follows docs/by-hand/iis.md, windows-service.md and go-live-windows.md from the first step to the last: it takes the commands out of the
 # pages and runs them in one Windows PowerShell, as a reader would. It uses the names of the pages, installs features of IIS, the .NET
-# Hosting Bundle, URL Rewrite and Application Request Routing, turns the firewall on, and needs the .NET 10 SDK, Node.js, Python and Git. Run it on a machine for tests, such as a CI runner.
+# Hosting Bundle, URL Rewrite and Application Request Routing, turns the firewall on, creates two accounts and a virtual disk, and needs the .NET 10 SDK, Node.js, Python and Git. Run it on a machine for tests, such as a CI runner.
 BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
@@ -8,8 +8,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'guide.ps1')
     if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'The pages are written for Windows PowerShell. Run these tests with powershell.exe.' }
     if (-not (Test-Administrator)) { throw 'These tests need administrator rights.' }
-    $app = Join-Path $env:ProgramFiles 'my-app'
-    foreach ($path in $app, (Join-Path $env:ProgramFiles 'my-files'), 'C:\inetpub\proxy-app.example.com') { if (Test-Path $path) { throw "$path exists already. These tests would delete it." } }
+    foreach ($path in (Join-Path $env:ProgramFiles 'my-app'), (Join-Path $env:ProgramFiles 'my-files'), 'C:\inetpub\proxy-app.example.com') { if (Test-Path $path) { throw "$path exists already. These tests would delete it." } }
+    foreach ($name in 'my-app', 'ptk-visitor') { if (Get-LocalUser $name -ErrorAction SilentlyContinue) { throw "There is an account $name already. These tests would delete it." } }
     if (Get-Service my-app -ErrorAction SilentlyContinue) { throw 'There is a service my-app already. These tests would delete it.' }
     if (Get-ScheduledTask -TaskPath '\' -TaskName 'my-app*' -ErrorAction SilentlyContinue) { throw 'There is a task my-app already. These tests would delete it.' }
     $script:appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
@@ -28,6 +28,36 @@ BeforeAll {
     $null = New-Item -ItemType Directory $share, $toolkit -Force
     # What the reader gets with Git
     Copy-Item "$repo\by-hand", "$repo\windows", "$repo\reverse-proxy", "$repo\toolkit.ps1" $toolkit -Recurse -Force
+    # The second disk of the pages: a new one in a file, which is as open as every new disk.
+    $script:vhd = Join-Path $work 'disk.vhdx'
+    $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name[0] })
+    $script:disk = "$([char[]](90..70) | Where-Object { $used -notcontains $_ } | Select-Object -First 1):"
+    function Invoke-DiskPart([string[]]$Lines) {
+        Set-Content "$work\diskpart.txt" $Lines
+        $result = Invoke-Tool "$env:SystemRoot\System32\diskpart.exe" @('/s', "$work\diskpart.txt")
+        if ($result.Code) { throw "diskpart: $($result.Output)" }
+    }
+    Invoke-DiskPart "create vdisk file=`"$vhd`" maximum=1000 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk', 'create partition primary', 'format fs=ntfs quick', "assign letter=$($disk[0])"
+    $script:app = "$disk\Apps\my-app"
+
+    # Another user of the server, who is in no group and has no right of their own. The answer is what the file holds, or "closed".
+    $visitorPassword = "aZ9!$([Guid]::NewGuid())"
+    $null = New-LocalUser ptk-visitor -Password (New-Object Net.NetworkCredential '', $visitorPassword).SecurePassword
+    Add-Type -TypeDefinition @'
+using System; using System.ComponentModel; using System.IO; using System.Runtime.InteropServices; using System.Security.Principal;
+public static class PtkVisitor {
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
+    public static string Read(string password, string path) {
+        IntPtr token;
+        if (!LogonUser("ptk-visitor", ".", password, 3, 0, out token)) throw new Win32Exception(); // 3: over the network
+        using (var identity = new WindowsIdentity(token)) using (identity.Impersonate()) {
+            try { return File.ReadAllText(path).Trim(); } catch (UnauthorizedAccessException) { return "closed"; }
+        }
+    }
+}
+'@
+    function Read-AsVisitor([string]$Path) { return [PtkVisitor]::Read($visitorPassword, $Path) }
     $script:clone = 'The test has copied the folder, because GitHub does not have this version yet.'
     # The answer to every question of the pages. It has what breaks when a command puts it together carelessly.
     $secret = 'a "b" <c>=d %x&'
@@ -37,6 +67,7 @@ BeforeAll {
         $script:values = $Values
         $values['C:\Program Files\ToolkitScripts'] = $toolkit
         $values['C:\Temp'] = $work
+        if (-not $values.Contains('D:\Apps')) { $values['D:\Apps'] = "$disk\Apps" }
         # A second window for the same page goes on with what the first one has done.
         if ($Guide -ne $script:guide) { $script:done = @{} }
         $script:guide = $Guide
@@ -145,9 +176,37 @@ BeforeAll {
     function Get-Rule([string]$Path, [string]$Sid) {
         return (Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $Sid }
     }
+    # Only administrators, the system and the named accounts, and an administrator owns it.
+    function Assert-Closed([string[]]$Paths, [string[]]$Accounts) {
+        foreach ($path in $Paths) {
+            $sids = (Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique
+            $sids | Where-Object { @('S-1-5-18', 'S-1-5-32-544') + $Accounts -notcontains $_ } | Should -BeNullOrEmpty -Because $path
+            $owner = (Get-Acl $path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+            $owner | Should -BeIn 'S-1-5-32-544', ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -Because $path
+        }
+    }
+    # Opens the folder as it would be below C:\Program Files, and closes it again with the commands that the check prints.
+    function Assert-ClosedByCheck([string[]]$Arguments) {
+        $file = "$app\releases\1.0.0\version.txt"
+        Read-AsVisitor "$env:SystemRoot\win.ini" | Should -Not -Be 'closed'
+        Read-AsVisitor $file | Should -Be 'closed'
+        $null = icacls.exe $app /grant '*S-1-5-32-545:(OI)(CI)RX'
+        Read-AsVisitor $file | Should -Be '1.0.0'
+        $output = Invoke-Check $Arguments
+        $output | Should -BeLike '*FIX   Every user of this server can read the program: *'
+        $commands = [regex]::Matches($output, '(?m)^ +Run: (icacls "[^\r\n]+)')
+        $commands.Count | Should -Be 1
+        foreach ($command in $commands) { & ([scriptblock]::Create($command.Groups[1].Value)) | ForEach-Object { Write-Host $_ } }
+        Read-AsVisitor $file | Should -Be 'closed'
+        Invoke-Check $Arguments | Should -BeLike "*ok    Ordinary users of this server cannot read the program*This server*% of the disk $env:SystemDrive is free*% of the disk $disk is free*"
+    }
 }
 
-AfterAll { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+AfterAll {
+    Remove-LocalUser ptk-visitor -ErrorAction SilentlyContinue
+    if ($vhd -and (Test-Path $vhd)) { try { Invoke-DiskPart "select vdisk file=`"$vhd`"", 'detach vdisk' } catch { Write-Host "$_" } }
+    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Describe 'IIS by hand' {
     BeforeAll {
@@ -221,10 +280,15 @@ app.Run();
 
     It 'installs the application' {
         Set-Release 'built' '1.0.0'
-        $null = Invoke-Step '4 Copy your application to the server'
+        # Every user can create files on a new disk.
+        @('S-1-5-11', 'S-1-5-32-545' | ForEach-Object { Get-Rule "$disk\" $_ }) | Should -Not -BeNullOrEmpty
+        foreach ($i in 1, 2) { $null = Invoke-Step '4 Copy your application to the server' }
+        Assert-Closed "$disk\Apps", $app, "$app\releases", "$app\releases\1.0.0\version.txt", "$app\data", "$app\logs"
         $null = Invoke-Step '5 Create the application pool'
         Wait-Account 'IIS AppPool\my-app'
         $null = Invoke-Step '6 Give it its rights'
+        Assert-Closed "$app\releases", "$app\releases\1.0.0\version.txt", "$app\data" (Get-AccountSid 'IIS AppPool\my-app')
+        Assert-Closed $app, "$app\logs"
         foreach ($i in 1, 2) { $null = Invoke-Step '7 Settings and passwords' }
         $null = Invoke-Step '8 Create the site' 1
         Wait-Answer { Invoke-Step '8 Create the site' 2 } '*200 OK*version 1.0.0*'
@@ -290,8 +354,13 @@ app.Run();
     }
 
     It 'deletes old logs at night, and only those of this site' {
-        $logs = "C:\inetpub\logs\LogFiles\W3SVC$(& $appcmd list site my-app /text:id)"
-        foreach ($folder in $logs, 'C:\inetpub\logs\LogFiles\W3SVC99999') {
+        $logs = "$app\logs\W3SVC$(& $appcmd list site my-app /text:id)"
+        # What IIS itself has written, with the requests of the steps above
+        $null = Get-Page 'https://app.example.com/health'
+        $null = netsh.exe http flush logbuffer
+        Wait-Answer { Get-ChildItem "$logs\u_ex*.log" -ErrorAction SilentlyContinue | Get-Content | Where-Object { $_ -like '* /health *' } | Select-Object -First 1 } '* GET /health *'
+        Assert-Closed (Get-ChildItem "$logs\u_ex*.log").FullName
+        foreach ($folder in $logs, "$app\logs\W3SVC99999") {
             $null = New-Item -ItemType Directory $folder -Force
             foreach ($name in 'old', 'new') { Set-Content "$folder\$name.log" '' }
             (Get-Item "$folder\old.log").LastWriteTime = (Get-Date).AddDays(-31)
@@ -300,8 +369,8 @@ app.Run();
         Start-ScheduledTask -TaskName my-app-logs
         Wait-Answer { Test-Path "$logs\old.log" } 'False'
         Test-Path "$logs\new.log" | Should -BeTrue
-        Test-Path 'C:\inetpub\logs\LogFiles\W3SVC99999\old.log' | Should -BeTrue
-        Remove-Item 'C:\inetpub\logs\LogFiles\W3SVC99999', "$logs\new.log" -Recurse
+        Test-Path "$app\logs\W3SVC99999\old.log" | Should -BeTrue
+        Remove-Item "$app\logs\W3SVC99999", "$logs\new.log" -Recurse
     }
 
     It 'backs up the data, and brings it back' { Assert-Backup }
@@ -311,8 +380,16 @@ app.Run();
         Add-Trust $thumbprints[0]
         $output = Invoke-Check 'my-app', 'https://app.example.com/health'
         ($output -csplit 'This server')[0] | Should -Not -Match '(?m)^  FIX '
-        $output | Should -BeLike ('my-app, a site in IIS*ok    It runs*ok    It starts with the server*ok    It runs as IIS AppPool\my-app, an account*It runs 1.0.0*ok    Only administrators can change its files*' +
+        $output | Should -BeLike ('my-app, a site in IIS*ok    It runs*ok    It starts with the server*ok    It runs as IIS AppPool\my-app, an account*It runs 1.0.0*ok    Only administrators can change its files*ok    Ordinary users of this server cannot read the program*' +
             'ok    https://app.example.com/health answers on this server*LOOK  https://app.example.com/health does not work from here: curl: *ok    The certificate is good until*ok    http://app.example.com leads to HTTPS*ok    The backup ran without an error*LOOK  Nobody gets a message*')
+    }
+
+    It 'gets a command that closes its folder, and works afterwards' {
+        Assert-ClosedByCheck 'my-app', 'https://app.example.com/health'
+        $null = & $appcmd stop apppool my-app
+        Wait-Answer { & $appcmd list apppool my-app /text:state } 'Stopped'
+        $null = & $appcmd start apppool my-app
+        Wait-Answer { Get-Page 'https://app.example.com/health' } 'version 1.0.0'
     }
 
     It 'takes a new certificate' {
@@ -343,14 +420,18 @@ app.Run();
         }
     }
 
-    It 'installs a site made of files, whose addresses are no files' {
+    It 'installs a site made of files, whose addresses are no files, on the disk of Windows' {
+        $values['D:\Apps'] = $env:ProgramFiles
         $values['my-app'] = 'my-files'
         $values['app.example.com'] = 'files.example.com'
         $values['/health'] = '/'
         Set-Content "$work\files\index.html" 'the page'
         Set-Content "$work\files\web.config" (Get-GuideBlock (Join-Path $repo 'docs\by-hand\iis.md') 'xml').Text
         Set-Release 'files' '1.0.0'
-        $null = Invoke-Step '4 Copy your application to the server'
+        $null = Invoke-Step '1 Get the toolkit' 2
+        # Without the block for a second disk
+        $null = Invoke-Step '4 Copy your application to the server' 2, 3
+        Assert-Closed "$env:ProgramFiles\my-files", "$env:ProgramFiles\my-files\releases\1.0.0\index.html"
         $null = Invoke-Step '5 Create the application pool'
         Wait-Account 'IIS AppPool\my-files'
         $null = Invoke-Step '6 Give it its rights'
@@ -359,6 +440,7 @@ app.Run();
         Get-Page 'http://files.example.com/orders/17?x=1' -Head | Should -Match '^HTTP/1.1 200 '
         Get-Page 'http://files.example.com/orders/17?x=1' | Should -Be 'the page'
         Get-Page 'http://files.example.com/version.txt' | Should -Be '1.0.0'
+        & $appcmd list site my-files /text:logFile.directory | Should -Be "$env:ProgramFiles\my-files\logs"
     }
 }
 
@@ -427,6 +509,7 @@ require('http').createServer((request, response) => response.end(answer)).listen
         Unregister-ScheduledTask -TaskName my-app, my-app-backup -Confirm:$false -ErrorAction SilentlyContinue
         Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
         $null = sc.exe delete my-app
+        Remove-LocalUser my-app -ErrorAction SilentlyContinue
         Remove-Item $app -Recurse -Force -ErrorAction SilentlyContinue
         $window.Dispose()
     }
@@ -435,6 +518,7 @@ require('http').createServer((request, response) => response.end(answer)).listen
         $null = Invoke-Step 'Get the toolkit' 2
         Set-Release 'service' '1.0.0'
         $null = Invoke-Step 'Copy your program to the server'
+        Assert-Closed "$disk\Apps", $app, "$app\releases", "$app\releases\1.0.0\version.txt", "$app\data"
         Invoke-Step '1 Create the service' | Should -Match '(?m)^\s*0\s*$'
         $null = Invoke-Step '2 Give it its rights'
         $null = Invoke-Step '3 Settings and passwords' 1, 2
@@ -446,6 +530,7 @@ require('http').createServer((request, response) => response.end(answer)).listen
         (Invoke-Tool "$env:SystemRoot\System32\sc.exe" @('qfailureflag', 'my-app')).Output | Should -Match ':\s*(TRUE|1)'
         (Get-CimInstance Win32_Service -Filter "Name='my-app'").PathName | Should -Be "`"$app\releases\1.0.0\MyApp.exe`""
         foreach ($path in "$app\data", "$app\secrets.json") { Get-Rule $path 'S-1-5-32-545' | Should -BeNullOrEmpty }
+        Assert-Closed "$app\releases\1.0.0\version.txt", "$app\data", "$app\secrets.json" (Get-AccountSid 'NT SERVICE\my-app')
         (Get-Rule "$app\secrets.json" (Get-AccountSid 'NT SERVICE\my-app')).FileSystemRights | Should -Be 'Read, Synchronize'
         Get-NetTCPConnection -LocalPort $port -State Listen | Select-Object -ExpandProperty LocalAddress | Should -Be '127.0.0.1'
     }
@@ -467,6 +552,12 @@ require('http').createServer((request, response) => response.end(answer)).listen
         $output | Should -BeLike '*FIX   Windows does not start it again after every crash*'
         foreach ($command in [regex]::Matches($output, '(?m)^ +(?:Run|Then): (sc\.exe [^\r\n]+)')) { $null = & ([scriptblock]::Create($command.Groups[1].Value)) }
         Invoke-Check 'my-app', $address | Should -BeLike '*ok    Windows starts it again after a crash*'
+    }
+
+    It 'gets a command that closes the folder of the service, which works afterwards' {
+        Assert-ClosedByCheck 'my-app', 'https://app.example.com/health'
+        Restart-Service my-app
+        Wait-Answer { Get-Page } "version 1.0.0|NT SERVICE\my-app|$secret|writable|protected"
     }
 
     It 'takes the service back from a broken version by itself, and updates to one that works' {
@@ -498,7 +589,13 @@ require('http').createServer((request, response) => response.end(answer)).listen
     It 'installs any other program as a task' {
         Set-Release 'node' '1.0.0'
         $null = Invoke-Step 'Copy your program to the server'
-        $null = Invoke-Step '1 Folders and rights'
+        # A second time changes nothing.
+        foreach ($i in 1, 2) { $null = Invoke-Step '1 Its account, folders and rights' }
+        $user = Get-LocalUser my-app
+        $user.PasswordExpires | Should -BeNullOrEmpty
+        $user.UserMayChangePassword | Should -BeFalse
+        # In no group. net.exe also works when a group has an account that is deleted.
+        (net.exe localgroup Administrators) + (net.exe localgroup Users) | Should -Not -Contain 'my-app'
         $null = Invoke-Step '2 Settings and passwords' 1
         # What the reader writes in Notepad
         Add-Content "$app\settings.env" '# a comment', "SECRET=$secret"
@@ -511,7 +608,8 @@ require('http').createServer((request, response) => response.end(answer)).listen
         Get-Content "$app\start.cmd" -Tail 1 | Should -Be 'rem changed'
         # A second time creates the task anew.
         foreach ($i in 1, 2) { $null = Invoke-Step '4 The task' 1 }
-        Wait-Answer { Get-Page } "version 1.0.0|LOCAL SERVICE|$secret|writable|protected"
+        Wait-Answer { Get-Page } "version 1.0.0|my-app|$secret|writable|protected"
+        Assert-Closed $app, "$app\releases\1.0.0\version.txt", "$app\data", "$app\logs", "$app\settings.env" $user.SID.Value
         Invoke-Step '4 The task' 2 | Should -BeLike '*200 OK*version 1.0.0*started 1.0.0*'
         foreach ($path in "$app\data", "$app\logs", "$app\settings.env") { Get-Rule $path 'S-1-5-32-545' | Should -BeNullOrEmpty }
         $settings = (Get-ScheduledTask -TaskName my-app).Settings
@@ -527,9 +625,39 @@ require('http').createServer((request, response) => response.end(answer)).listen
     It 'passes the check for production as a task, apart from HTTPS' {
         $output = Invoke-Check 'my-app', 'https://app.example.com/health', '-Port', "$port"
         @($output -split '\r?\n' | Where-Object { $_ -like '  FIX *' })[0] | Should -BeLike '*https://app.example.com/health does not work'
-        $output | Should -BeLike ('my-app, a scheduled task*ok    It runs*ok    It starts with the server*ok    Windows starts it again after a crash*ok    It runs as *LOCAL SERVICE*It runs 1.0.0*' +
-            '*ok    Only administrators can change its files*ok    Only administrators and the application can read *settings.env*ok    It listens only on this server*')
+        $output | Should -BeLike ('my-app, a scheduled task*ok    It runs*ok    It starts with the server*ok    Windows starts it again after a crash*ok    It runs as *my-app*It runs 1.0.0*' +
+            '*ok    Only administrators can change its files*ok    Ordinary users of this server cannot read the program*ok    Only administrators and the application can read *settings.env*ok    It listens only on this server*')
+        $output | Should -Not -BeLike '*Other programs can run as LOCAL SERVICE*'
         $output.Contains($secret) | Should -BeFalse
+    }
+
+    It 'gets a command that closes the folder of the task, also when its account had its right only as one of all users' {
+        $null = icacls.exe $app /remove:g "$env:COMPUTERNAME\my-app"
+        Assert-ClosedByCheck 'my-app', 'https://app.example.com/health', '-Port', "$port"
+        (Get-Rule $app (Get-LocalUser my-app).SID.Value).FileSystemRights | Should -Be 'ReadAndExecute, Synchronize'
+        $null = Invoke-Step '5 Stop and start' 1
+        $null = Invoke-Step '5 Stop and start' 2
+        Wait-Answer { Get-Page } "version 1.0.0|my-app|$secret|writable|protected"
+    }
+
+    It 'moves a task from LOCAL SERVICE to an account of its own' {
+        # What the page did before there were accounts for one program
+        $null = icacls.exe $app /grant '*S-1-5-19:(OI)(CI)RX'
+        foreach ($path in "$app\data", "$app\logs") { $null = icacls.exe $path /grant '*S-1-5-19:(OI)(CI)M' }
+        $null = icacls.exe "$app\settings.env" /grant '*S-1-5-19:R'
+        & "$toolkit\by-hand\windows\register-task.ps1" my-app "$app\start.cmd" 'LOCAL SERVICE'
+        $LASTEXITCODE | Should -Be 0
+        Wait-Answer { Get-Page } "version 1.0.0|LOCAL SERVICE|$secret|writable|protected"
+        $output = Invoke-Check 'my-app', 'https://app.example.com/health', '-Port', "$port"
+        $output | Should -BeLike '*LOOK  Other programs can run as LOCAL SERVICE too*'
+        @($output -split '\r?\n' | Where-Object { $_ -like '  FIX *' })[0] | Should -BeLike '*https://app.example.com/health does not work'
+
+        $null = Invoke-Step '1 Its account, folders and rights'
+        $null = Invoke-Step '2 Settings and passwords' 1
+        $null = Invoke-Step '4 The task' 1
+        $null = icacls.exe $app /remove:g '*S-1-5-19' /T /Q
+        Wait-Answer { Get-Page } "version 1.0.0|my-app|$secret|writable|protected"
+        Assert-Closed $app, "$app\data", "$app\logs", "$app\settings.env" (Get-LocalUser my-app).SID.Value
     }
 
     It 'stops the program until somebody starts it' {
@@ -546,11 +674,11 @@ require('http').createServer((request, response) => response.end(answer)).listen
         $null = Invoke-Step '6 Update, and go back' 1
         Invoke-Step '6 Update, and go back' 2 -MayFail | Should -BeLike '*my-app: from 1.0.0 to 1.1.0*this version is broken*Putting 1.0.0 back*1.0.0 runs again*'
         Get-ExitCode | Should -Be 1
-        Get-Page | Should -BeLike 'version 1.0.0|LOCAL SERVICE|*'
+        Get-Page | Should -BeLike 'version 1.0.0|my-app|*'
         Set-Content "$app\releases\1.1.0\version.txt" '1.1.0'
         Invoke-Step '6 Update, and go back' 2 | Should -BeLike '*my-app 1.1.0 runs*'
         Get-ExitCode | Should -Be 0
-        Get-Page | Should -BeLike 'version 1.1.0|LOCAL SERVICE|*'
+        Get-Page | Should -BeLike 'version 1.1.0|my-app|*'
         # It stays up when the task starts again after a minute.
         Start-Sleep -Seconds 75
         Get-Page | Should -BeLike 'version 1.1.0|*'
@@ -565,7 +693,10 @@ require('http').createServer((request, response) => response.end(answer)).listen
     }
 
     It 'leaves the files of the program when the task is removed, and then nothing' {
+        $sid = (Get-LocalUser my-app).SID.Value
         $null = Invoke-Step 'Remove the task' 1
+        Get-LocalUser my-app -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        foreach ($path in $app, "$app\data", "$app\logs", "$app\settings.env") { Get-Rule $path $sid | Should -BeNullOrEmpty }
         Get-ScheduledTask -TaskName 'my-app*' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         Get-Page | Should -BeNullOrEmpty
         Test-Path "$app\data\written" | Should -BeTrue
@@ -613,7 +744,8 @@ Describe 'HTTPS in front of a program by hand' {
         $null = netsh.exe http delete sslcert hostnameport=app.example.com:443
         # With the path right here: only then does Remove-Item know -DeleteKey.
         foreach ($thumbprint in $thumbprints) { Remove-Item "Cert:\LocalMachine\My\$thumbprint" -DeleteKey -ErrorAction SilentlyContinue }
-        Remove-Item $site -Recurse -Force -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName my-app-logs -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item $site, $app -Recurse -Force -ErrorAction SilentlyContinue
         $window.Dispose()
     }
 
@@ -638,6 +770,20 @@ Describe 'HTTPS in front of a program by hand' {
         Assert-Proxy
     }
 
+    It 'writes the log of the requests next to the program, and deletes old ones' {
+        foreach ($i in 1, 2) { $null = Invoke-Step 'The log of the requests' }
+        $logs = "$app\iis-logs\W3SVC$(& $appcmd list site proxy-app.example.com /text:id)"
+        # Another run of setup.ps1 leaves it there.
+        $null = Invoke-Step '3 Create the site'
+        Wait-Answer { Invoke-Step '4 Look at it' 1 } '* 200 *'
+        $null = netsh.exe http flush logbuffer
+        Wait-Answer { Get-ChildItem "$logs\u_ex*.log" -ErrorAction SilentlyContinue | Get-Content | Where-Object { $_ -like '* /health *' } | Select-Object -First 1 } '* /health *'
+        Set-Content "$logs\old.log" ''
+        (Get-Item "$logs\old.log").LastWriteTime = (Get-Date).AddDays(-31)
+        Start-ScheduledTask -TaskName my-app-logs
+        Wait-Answer { Test-Path "$logs\old.log" } 'False'
+    }
+
     It 'can tell browsers to use only HTTPS' {
         $null = Invoke-Step '5 Later: only HTTPS'
         Wait-Answer { Invoke-Step '4 Look at it' 1 } '* 200 *Strict-Transport-Security: max-age=31536000*'
@@ -659,6 +805,7 @@ Describe 'HTTPS in front of a program by hand' {
         & $appcmd list apppool proxy-app.example.com | Should -BeNullOrEmpty
         (Get-Binding).Code | Should -Not -Be 0
         Test-Path $site | Should -BeFalse
+        Get-ScheduledTask -TaskName 'my-app*' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
 
     It 'has run every command of the page, with those above' {
@@ -675,15 +822,18 @@ Describe 'HTTPS in front of a program by hand' {
 
 Describe 'Go live on Windows' {
     BeforeAll {
-        # What the reader has from the other page: a site made of files, with HTTPS.
-        Open-Window 'iis.md' ([ordered]@{ })
+        # What the reader has from the other page: a site made of files, with HTTPS. This server has no second disk.
+        $script:app = Join-Path $env:ProgramFiles 'my-app'
+        Open-Window 'iis.md' ([ordered]@{ 'D:\Apps' = $env:ProgramFiles })
         $null = Invoke-Step '1 Get the toolkit' 2
         if (-not (Test-Path $appcmd)) { $null = Invoke-Step '2 Prepare IIS' 1 }
         $script:thumbprints = @(New-Certificate)
         $null = New-Item -ItemType Directory "$work\live" -Force
         Set-Content "$work\live\index.html" 'the page'
         Set-Release 'live' '1.0.0'
-        foreach ($step in '3 Import the certificate', '4 Copy your application to the server', '5 Create the application pool') { $null = Invoke-Step $step }
+        $null = Invoke-Step '3 Import the certificate'
+        $null = Invoke-Step '4 Copy your application to the server' 2, 3
+        $null = Invoke-Step '5 Create the application pool'
         Wait-Account 'IIS AppPool\my-app'
         $null = Invoke-Step '6 Give it its rights'
         $null = Invoke-Step '8 Create the site' 1
@@ -714,6 +864,7 @@ Describe 'Go live on Windows' {
                 # There is no second server. The task writes into a folder.
                 '\\backup.example.com\my-app' = $share
                 'https://monitoring.example.com/' = $monitoring
+                'D:\Apps' = $env:ProgramFiles
                 '--resolve' = '--insecure --resolve'
                 '/health' = '/'
             })

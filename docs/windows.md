@@ -28,7 +28,7 @@ Open PowerShell with "Run as administrator", and go to the folder of the toolkit
 | `.\toolkit.ps1 uninstall my-app` | Removes the service and keeps its data |
 
 The name leads to `C:\Program Files\my-app\service.conf`, or to the file from which the service was installed. When yours is in another place,
-give the path in the place of the name: `.\toolkit.ps1 install D:\apps\shop\service.conf`.
+give the path in the place of the name: `.\toolkit.ps1 install D:\Apps\shop`.
 
 The exit code is 0 when the service runs, 1 when the new version did not come up and the old one was put
 back, and 2 when a check failed and nothing was changed.
@@ -112,8 +112,8 @@ After a change of `ACCOUNT`, the new one also has to read `ENV_FILE`. `check` sa
 
 To change from an ordinary user to another account, run `uninstall.ps1` first: going back would need the old password.
 
-`LOCAL SERVICE` is shared: two services that run as it can read each other's files. Where that matters, give each its own
-account.
+`LOCAL SERVICE` is shared: two services that run as it can read each other's files and passwords. With more than one application on a
+server, give each its own account. `ENV_FILE` is no secret between them otherwise.
 
 ## Native services
 
@@ -131,9 +131,19 @@ starts it again when it fails.
 
 ## Where to put the application
 
-`C:\Program Files\my-app` is a good place. A new folder directly below `C:\` lets **every user** create and change files in
-it. The installer refuses that, because they could change what the service runs, and prints the command that repairs the
-rights.
+Best on a second disk, in `D:\Apps\my-app`: data grows, and a full disk of Windows stops the whole server.
+[How to create this folder](deploy/windows-service.md#on-a-second-disk). Without a second disk, `C:\Program Files\my-app` is a good place.
+
+A new folder directly below `C:\` or on a new disk lets **every user** create and change files in it. The installer refuses that, because they
+could change what the service runs, and prints the command that repairs the rights.
+
+**Who can read it.** Below `C:\Program Files`, every user can read everything. So the first installation closes the folder of `service.conf`:
+only administrators, the system and the account of the service can open it from then on. It says so in one line. It does this for a program and
+for an ASP.NET Core application in IIS, and only when the folder has the name of the service. The installer never closes the folder of a service that is
+installed already, because another program can count on it. `audit` tells you when every user can read it, and prints the commands.
+
+**Who owns it.** Administrators, and not the account of the service. The owner of a file can always change it, so somebody who breaks into the
+application could put another program in its place.
 
 Do not put anything into `C:\Program Files\production-toolkit`. The installed services are there, one folder for each.
 The toolkit itself can be in any other folder that only administrators can change, such as `C:\Program Files\ToolkitScripts`.

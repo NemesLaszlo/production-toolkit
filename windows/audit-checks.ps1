@@ -35,7 +35,39 @@ function Test-Port([int[]]$Ports, [string]$Todo) {
     } else { Write-Ok 'It listens only on this server' }
 }
 
-function Test-Server {
+# The commands of Test-ProgramReader. $Folder is the folder of the application and $Release the one with the version that runs, below it.
+# Without -Installed, the account can have its right only as one of all users until now. Then it needs one of its own.
+function Get-CloseCommand([string]$Folder, [string]$Release, [string]$Account, [switch]$Installed) {
+    $arguments = @(Get-CloseArgument $Folder)
+    $sid = if (-not $Installed) { try { Get-AccountSid $Account } catch { '' } }
+    if ($sid -and 'S-1-5-18', 'S-1-5-32-544' -notcontains $sid) {
+        $own = foreach ($path in @($Folder) + @(if ($Release -ne $Folder) { Split-Path $Release -Parent })) {
+            (Get-Acl -LiteralPath $path).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $sid }
+        }
+        if (-not $own) { $arguments += "*${sid}:(OI)(CI)RX" }
+    }
+    # Quotes, because a path can have spaces, and because PowerShell does not take a bracket without them.
+    'icacls ' + (@($arguments | ForEach-Object { if ($_ -match '\A/') { $_ } else { '"' + $_ + '"' } }) -join ' ')
+    # A right that somebody has given on a folder below does not go away with the one above.
+    for ($path = $Release; $path.Length -gt $Folder.Length; $path = Split-Path $path -Parent) {
+        $wide = @(Get-WideReader $path -Own)
+        if ($wide) { "icacls `"$path`" /remove:g " + (@($wide | ForEach-Object { '"*' + $_ + '"' }) -join ' ') }
+    }
+}
+
+# Whether every user of the server can read the program, and with it its settings and its mistakes. -Installed: with a service.conf, where
+# install.ps1 has given the account its rights.
+function Test-ProgramReader([string]$Folder, [string]$Release, [string]$Account, [switch]$Installed) {
+    if (-not $Release -or -not (Test-Path -LiteralPath $Release)) { return }
+    if (-not "$Release\".StartsWith("$Folder\", [StringComparison]::OrdinalIgnoreCase)) { $Folder = $Release }
+    $readers = @(Get-WideReader $Release | ForEach-Object { Get-AccountName $_ })
+    if (-not $readers) { Write-Ok 'Ordinary users of this server cannot read the program'; return }
+    Write-Fix "Every user of this server can read the program: $($readers -join ', ')" (@(Get-CloseCommand $Folder $Release $Account -Installed:$Installed | ForEach-Object { "Run: $_" }) +
+        "Then only administrators and accounts with a right of their own can open $Folder. If another program reads files in there, move those out first")
+}
+
+# $Folders: what belongs to the application. The disks that they are on count too, and not only the one of Windows.
+function Test-Server([string[]]$Folders) {
     $off = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { "$($_.Enabled)" -ne 'True' } | ForEach-Object { $_.Name })
     if ($off) {
         Write-Fix "The firewall is off for: $($off -join ', ')" @(
@@ -45,10 +77,15 @@ function Test-Server {
             'When it stays off, a group policy decides about it: ask whoever manages that')
     } else { Write-Ok 'The firewall is on' }
 
-    $disk = New-Object System.IO.DriveInfo $env:SystemDrive
-    $free = [int](100 * $disk.AvailableFreeSpace / $disk.TotalSize)
-    if ($free -gt 20) { Write-Ok "$free % of the disk $env:SystemDrive is free" }
-    else { Write-Fix "Only $free % of the disk $env:SystemDrive is free" 'Run: Dism.exe /Online /Cleanup-Image /StartComponentCleanup, and look for old versions, logs and images: docker system df' }
+    $drives = @($env:SystemDrive) + @($Folders | Where-Object { $_ -match '\A[A-Za-z]:' } | ForEach-Object { $_.Substring(0, 2) })
+    foreach ($drive in $drives | ForEach-Object { $_.ToUpperInvariant() } | Select-Object -Unique) {
+        $disk = New-Object System.IO.DriveInfo $drive
+        if (-not $disk.IsReady) { continue }
+        $free = [int](100 * $disk.AvailableFreeSpace / $disk.TotalSize)
+        if ($free -gt 20) { Write-Ok "$free % of the disk $drive is free" }
+        elseif ($drive -eq $env:SystemDrive) { Write-Fix "Only $free % of the disk $drive is free" 'Run: Dism.exe /Online /Cleanup-Image /StartComponentCleanup, and look for old versions, logs and images: docker system df' }
+        else { Write-Fix "Only $free % of the disk $drive is free" 'Look for old versions, logs and backups, or make the disk larger' }
+    }
 
     $time = Get-Service -Name W32Time -ErrorAction SilentlyContinue
     if ($time -and "$($time.Status)" -eq 'Running') { Write-Ok 'The time service runs' }

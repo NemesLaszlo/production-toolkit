@@ -19,6 +19,10 @@ BeforeAll {
 
     # PowerShell 7 hands this over to Windows PowerShell. The command is the one that install.ps1 prints when it is missing.
     powershell.exe -NoProfile -Command 'Install-WindowsFeature Web-Server, Web-Default-Doc, Web-Static-Content, Web-Http-Errors, Web-AppInit, Web-WebSockets, Web-Mgmt-Console | Out-Null'
+    # For the sign-in of a visitor. Without the name in this list, Windows refuses one from the server itself.
+    powershell.exe -NoProfile -Command 'Install-WindowsFeature Web-Windows-Auth | Out-Null'
+    $script:lsa = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0'
+    $null = New-ItemProperty $lsa -Name BackConnectionHostNames -PropertyType MultiString -Value $hostName -Force
     $bundle = Join-Path $work 'dotnet-hosting.exe'
     curl.exe --fail --silent --show-error --location --retry 3 --output $bundle https://aka.ms/dotnet/10.0/dotnet-hosting-win.exe
     $signature = Get-AuthenticodeSignature $bundle
@@ -43,6 +47,8 @@ var version = File.ReadAllText(Path.Combine(app.Environment.ContentRootPath, "ve
 if (version == "1.2.0") throw new Exception("this version is broken");
 app.MapGet("/", () => "version " + version);
 app.MapGet("/health", () => "ok");
+// IIS turns this 401 into a question for the Windows account.
+app.MapGet("/visitor", (HttpContext context) => context.User.Identity?.IsAuthenticated == true ? Results.Text(context.User.Identity.Name) : Results.StatusCode(401));
 app.MapGet("/who", (HttpRequest request) => {
     using var user = System.Security.Principal.WindowsIdentity.GetCurrent();
     return $"{user.User!.Value}|{Environment.GetEnvironmentVariable("SECRET_TEXT")}|{request.Scheme}";
@@ -74,10 +80,14 @@ app.Run();
         Copy-Item "$work\out\*" "$Folder\releases\$Version" -Recurse -Force
         Set-Content "$Folder\releases\$Version\version.txt" $Version
     }
+    # Who has a right on a path, by number
+    function Get-Reader([string]$Path) { return (Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object -Unique }
     function Get-Binding([string]$Name) { return Invoke-Tool "$env:SystemRoot\System32\netsh.exe" @('http', 'show', 'sslcert', "hostnameport=${Name}:443") }
 }
 
 AfterAll {
+    if (Get-CimInstance Win32_UserAccount -Filter "Name='ptk-visitor' AND LocalAccount=TRUE") { $null = net.exe user ptk-visitor /delete }
+    Remove-ItemProperty $lsa -Name BackConnectionHostNames -ErrorAction SilentlyContinue
     foreach ($name in 'ptk-site', 'ptk-files', 'ptk-foreign', 'ptk-second') {
         $null = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\windows\uninstall.ps1", '-Name', $name)
     }
@@ -92,12 +102,15 @@ Describe 'An ASP.NET Core application in IIS' {
         Invoke-Toolkit 'new', 'ptk-site', '-Site', 'releases\1.0.0', '-HostName', $hostName, '-Certificate', $certificate, '-Health', '/health', '-Data', 'data', '-Folder', $folder |
             Should -BeLike '*Copy the site to*'
         New-Release $folder '1.0.0'
-        Add-Content "$folder\service.conf" "ENV=DATA_FOLDER=$folder\data"
         Add-Content "$folder\ptk-site.env" 'SECRET_TEXT=a "b" <c>=d'
 
         Invoke-Toolkit 'check', $folder | Should -BeLike '*All checks passed*'
         & $appcmd list site ptk-site | Should -BeNullOrEmpty
-        Invoke-Toolkit 'install', $folder | Should -BeLike "*ptk-site is running at https://$hostName*"
+        # Below C:\Program Files, every user can read. The first installation ends that.
+        Get-Reader "$folder\releases\1.0.0" | Should -Contain 'S-1-5-32-545'
+        Invoke-Toolkit 'install', $folder | Should -BeLike "*Closing $folder`:*ptk-site is running at https://$hostName*"
+        Get-Reader $folder | Should -Be 'S-1-5-18', 'S-1-5-32-544'
+        Get-Reader "$folder\releases\1.0.0\app.dll" | Should -Be 'S-1-5-18', 'S-1-5-32-544', (Get-AccountSid 'IIS AppPool\ptk-site')
 
         Get-Page "https://$hostName/" | Should -Be 'version 1.0.0'
         Get-Page "https://$hostName/who" | Should -Be "$(Get-AccountSid 'IIS AppPool\ptk-site')|a `"b`" <c>=d|https"
@@ -137,9 +150,38 @@ Describe 'An ASP.NET Core application in IIS' {
         Invoke-Toolkit 'logs', 'ptk-site' | Should -BeLike '*this version is broken*'
         $null = Invoke-Toolkit 'install', 'ptk-site'
         $audit = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1", 'audit', 'ptk-site')
-        foreach ($line in 'What is installed is what service.conf says', "https://$hostName/health answers", 'It runs as IIS AppPool\ptk-site', 'Its certificate is good until') {
+        foreach ($line in 'What is installed is what service.conf says', "https://$hostName/health answers", 'It runs as IIS AppPool\ptk-site', 'Ordinary users of this server cannot read the program', 'Its certificate is good until') {
             $audit.Output | Should -BeLike "*  ok    $line*" -Because $audit.Error
         }
+    }
+
+    It 'signs in a user who has no right on its folder, and keeps the folder of its log' {
+        $password = "aZ9!$([Guid]::NewGuid().ToString('N').Substring(0, 10))" # net.exe asks a question above 14 characters
+        $null = net.exe user ptk-visitor $password /add
+        $null = & $appcmd set config ptk-site -section:system.webServer/security/authentication/windowsAuthentication /enabled:true /commit:apphost
+        $null = New-Item -ItemType Directory "$folder\logs" -Force
+        $null = & $appcmd set site ptk-site "/logFile.directory:$folder\logs"
+        # Both are settings of the reader, and stay at an installation.
+        $null = Invoke-Toolkit 'install', 'ptk-site'
+        & $appcmd list site ptk-site /text:logFile.directory | Should -Be "$folder\logs"
+        Get-Page "https://$hostName/visitor" -Head | Should -Match '^HTTP/\S+ 401'
+        $answer = Invoke-Tool "$env:SystemRoot\System32\curl.exe" @('--silent', '--insecure', '--noproxy', '*', '--max-time', '30', '--http1.1', '--ntlm', '--user', "ptk-visitor:$password",
+            '--resolve', "${hostName}:443:127.0.0.1", "https://$hostName/visitor")
+        $answer.Output | Should -Be "$env:COMPUTERNAME\ptk-visitor"
+        Get-Reader "$folder\releases\1.1.0\app.dll" | Should -Be 'S-1-5-18', 'S-1-5-32-544', (Get-AccountSid 'IIS AppPool\ptk-site')
+    }
+
+    It 'stays open when it is open after the first installation, and the audit prints the command' {
+        $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
+        Invoke-Toolkit 'install', 'ptk-site' | Should -Not -BeLike '*Closing *'
+        $audit = Invoke-Toolkit @('audit', 'ptk-site') 1
+        $audit | Should -BeLike '*FIX   Every user of this server can read the program: *'
+        $commands = [regex]::Matches($audit, '(?m)^ +Run: (icacls "[^"]+ptk-site" /inheritance:r /remove:g [^\r\n]+)')
+        $commands.Count | Should -Be 1
+        $null = & ([scriptblock]::Create($commands[0].Groups[1].Value))
+        Get-Reader $folder | Should -Be 'S-1-5-18', 'S-1-5-32-544'
+        $null = Invoke-Toolkit 'restart', 'ptk-site'
+        Get-Page "https://$hostName/" | Should -Be 'version 1.1.0'
     }
 
     It 'refuses a name and an address that belong to somebody else' {
@@ -185,7 +227,10 @@ Describe 'A site of files in IIS' {
         $null = New-Item -ItemType Directory "$folder\releases\1.0.0"
         Set-Content "$folder\releases\1.0.0\index.html" 'Hello!'
         Set-Content "$folder\releases\1.0.0\app.js" 'script'
-        Invoke-Toolkit 'install', $folder | Should -BeLike '*ptk-files is running at http://files.example.test*'
+        $output = Invoke-Toolkit 'install', $folder
+        $output | Should -BeLike '*ptk-files is running at http://files.example.test*'
+        # Everybody can see these files anyway.
+        $output | Should -Not -BeLike '*Closing *'
         Get-Page 'http://files.example.test/' | Should -Be 'Hello!'
         Get-Page 'http://files.example.test/service.conf' -Head | Should -Match '^HTTP/1.1 404'
         Get-Page 'http://files.example.test/orders/17' -Head | Should -Match '^HTTP/1.1 404'
