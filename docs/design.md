@@ -118,6 +118,7 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | `tests/windows/IisApp.Tests.ps1` | Windows Server, administrator | [Applications in IIS](deploy/iis.md): install, update, rollback, certificate, uninstall |
 | `tests/windows/ByHand.Tests.ps1` | Windows Server, administrator | The commands of the guides step by step for [IIS](by-hand/iis.md), [Windows](by-hand/windows-service.md) and [going live](by-hand/go-live-windows.md), taken from the page |
 | `tests/docker-images.sh` | Docker | [`docker/`](../docker/README.md): builds every Dockerfile with a small application, checks it, and publishes to a registry of its own |
+| `tests/prepare-app.sh` | Docker | The complete examples of [Prepare your application](prepare-app.md) for Node.js, Python and .NET, taken from the page: health check, settings, data folder, stop. The one for Java is not tested |
 | `tests/kubernetes-deploy.sh` | Bash | What `kubernetes/deploy.sh` refuses, asks and prints, without a cluster |
 | `tests/helm.sh`, `tests/helm-install.sh` | Helm, a kind cluster | [The chart](kubernetes.md#tests) |
 | `tests/by-hand-kubernetes.sh` | A kind cluster | The commands of [Deploy to Kubernetes](by-hand/kubernetes.md), taken from the page: Gateway, installation, an update without a gap, a version that does not start, alerts, the closed network |

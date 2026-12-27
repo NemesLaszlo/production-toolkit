@@ -31,6 +31,8 @@ COPY --from=build /app .
 # The user "app" of this image, as a number: Kubernetes cannot tell from a name that it is not root.
 USER 1654
 # ASP.NET Core in this image listens on 8080 already (ASPNETCORE_HTTP_PORTS).
+# Where the data goes, for code that reads this variable
+ENV DATA_FOLDER=/data
 EXPOSE 8080
 # Asks http://127.0.0.1:8080/health, with Bash because the image has no curl. Another address: change /health.
 # In the application: builder.Services.AddHealthChecks(); app.MapHealthChecks("/health");

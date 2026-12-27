@@ -26,6 +26,8 @@ WORKDIR /app
 COPY --from=build /src/target/*.jar app.jar
 # A number and not the name: Kubernetes cannot tell from a name that it is not root.
 USER 10001
+# For code that reads them. With HOST=127.0.0.1, nobody outside of the container could reach the application.
+ENV HOST=0.0.0.0 DATA_FOLDER=/data
 # Spring Boot listens on 8080 already.
 EXPOSE 8080
 # Asks http://127.0.0.1:8080/health, with Bash because the image has no curl. Another address: change /health. In Spring

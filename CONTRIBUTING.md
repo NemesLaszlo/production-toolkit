@@ -16,6 +16,7 @@ The tests install real services. Run them in containers or on a machine for test
 | `Invoke-Pester tests\windows\IisApp.Tests.ps1` | The same machine. Pester 6 and the .NET 10 SDK. Installs IIS and the .NET Hosting Bundle |
 | `Invoke-Pester tests\windows\ByHand.Tests.ps1` | The same machine. Runs the commands of the guides for Windows in `docs/by-hand` |
 | `bash tests/docker-images.sh` | Docker |
+| `bash tests/prepare-app.sh` | Docker. Runs the examples of [Prepare your application](docs/prepare-app.md) |
 | `bash tests/kubernetes-deploy.sh` | Bash |
 | `bash tests/helm.sh` | Helm and Docker |
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |

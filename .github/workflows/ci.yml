@@ -177,6 +177,9 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/docker-images.sh
+      - name: The examples of the page "Prepare your application"
+        if: success() || failure()
+        run: bash tests/prepare-app.sh
 
   proxy:
     name: Reverse proxy

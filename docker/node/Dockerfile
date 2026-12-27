@@ -24,7 +24,8 @@ RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 # The application does not need npm to run, and most findings of a scanner in this image are in the packages of npm.
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* \
     /usr/local/bin/yarn /usr/local/bin/yarnpkg && install -d -o 1000 -g 1000 /data
-ENV NODE_ENV=production PORT=8080
+# For code that reads them. With HOST=127.0.0.1, nobody outside of the container could reach the application.
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 DATA_FOLDER=/data
 WORKDIR /app
 # The files belong to root, so the application cannot change itself. What must survive an update goes to /data. A new volume
 # takes over the owner of that folder, so the application may write.
