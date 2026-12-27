@@ -168,21 +168,16 @@ function Write-Docker($App) {
 # Always a fixed version. "toolkit.ps1 update $($App.Name) 1.2.4" changes it here.
 IMAGE=$($App.What)
 "@
-    if ($App.Port -ne 'none' -and $App.WindowsContainers) {
+    if ($App.Port -ne 'none') {
+        $reach, $address = if ($App.WindowsContainers) {
+            "Windows containers cannot limit that to this server,`n# so the firewall of Windows has to keep others away.", ''
+        } else { '127.0.0.1: only this server can reach it.', '127.0.0.1:' }
         @"
 
 # ---- Network
-# Port $($App.ServerPort) of this server leads to port $($App.AppPort) of the application. Windows containers cannot limit that to this server,
-# so the firewall of Windows has to keep others away. A reverse proxy with HTTPS makes it public, see docs/reverse-proxy.md
-PORT=$($App.Port)
-"@
-    } elseif ($App.Port -ne 'none') {
-        @"
-
-# ---- Network
-# Port $($App.ServerPort) of this server leads to port $($App.AppPort) of the application. 127.0.0.1: only this server can reach it.
+# Port $($App.ServerPort) of this server leads to port $($App.AppPort) of the application. $reach
 # A reverse proxy with HTTPS makes it public, see docs/reverse-proxy.md
-PORT=127.0.0.1:$($App.Port)
+PORT=$address$($App.Port)
 "@
     }
     @'

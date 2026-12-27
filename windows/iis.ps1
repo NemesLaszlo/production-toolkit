@@ -10,8 +10,6 @@ param(
 . (Join-Path $PSScriptRoot 'checks.ps1')
 Add-Type -Path "$System32\inetsrv\Microsoft.Web.Administration.dll"
 
-function Invoke-Netsh([string[]]$Arguments) { return Invoke-Tool "$System32\netsh.exe" (@('http') + $Arguments) }
-
 # What there is, for the checks before an installation.
 function Get-Overview($Manager) {
     $modules = $Manager.GetApplicationHostConfiguration().GetSection('system.webServer/globalModules').GetCollection()
@@ -114,20 +112,9 @@ function Get-SiteHost($Manager, [string]$Name) {
     foreach ($binding in $site.Bindings) { if ($binding.Protocol -eq 'https') { ($binding.BindingInformation -split ':')[-1] } }
 }
 
-# TLS 1.0 and 1.1 are off for this name, whatever the rest of the server allows.
-function Set-Certificate($Plan) {
-    $address = "hostnameport=$($Plan.HostName):443"
-    # An update instead of delete and add: the old certificate stays when Windows does not accept the new one.
-    $verb = if ((Invoke-Netsh 'show', 'sslcert', $address).Code -eq 0) { 'update' } else { 'add' }
-    $result = Invoke-Netsh $verb, 'sslcert', $address, "certhash=$($Plan.Certificate)", 'appid={4dc3e181-e14b-4a21-b022-59fc669b0914}', 'certstorename=MY', 'disablelegacytls=enable'
-    if ($result.Code -ne 0) { throw "Windows did not accept the certificate for $($Plan.HostName): $($result.Output)" }
-}
-
 function Remove-Certificate([string[]]$Names) {
     foreach ($hostName in $Names) {
-        if ((Invoke-Netsh 'show', 'sslcert', "hostnameport=${hostName}:443").Code -ne 0) { continue }
-        $result = Invoke-Netsh 'delete', 'sslcert', "hostnameport=${hostName}:443"
-        if ($result.Code -ne 0) { throw "Windows did not remove the certificate for ${hostName}: $($result.Output)" }
+        if (Test-NameCertificate $hostName) { $null = Invoke-RequiredTool "$System32\netsh.exe" @('http', 'delete', 'sslcert', "hostnameport=${hostName}:443") }
     }
 }
 
@@ -196,7 +183,7 @@ function Invoke-Action([string]$Action, [string]$Name) {
             Set-Pool $manager $plan @(Read-EnvFile (Join-Path (Get-InstallFolder $Name) 'variables.env'))
             Set-Site $manager $plan
             $manager.CommitChanges()
-            if ($plan.Certificate) { Set-Certificate $plan }
+            if ($plan.Certificate) { Set-NameCertificate $plan.HostName $plan.Certificate }
             Remove-Certificate @($before | Where-Object { -not $plan.Certificate -or $_ -ne $plan.HostName })
             return [pscustomobject]@{ SiteId = (New-Object Microsoft.Web.Administration.ServerManager).Sites[$Name].Id }
         }

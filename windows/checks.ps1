@@ -368,11 +368,8 @@ function Assert-WebServer($Plan, $Old) {
     }
     # Without a certificate, the site leaves port 443 alone, and whoever has one there.
     $ours = $Old -and $Old.Certificate -and $Old.HostName -eq $Plan.HostName
-    if ($Plan.Certificate -and -not $ours) {
-        $address = "hostnameport=$($Plan.HostName):443"
-        if ((Invoke-Tool "$System32\netsh.exe" @('http', 'show', 'sslcert', $address)).Code -eq 0) {
-            Stop-Check "Windows has a certificate for $($Plan.HostName):443 already, and this toolkit did not set it. When nobody needs it: netsh http delete sslcert $address"
-        }
+    if ($Plan.Certificate -and -not $ours -and (Test-NameCertificate $Plan.HostName)) {
+        Stop-Check "Windows has a certificate for $($Plan.HostName):443 already, and this toolkit did not set it. When nobody needs it: netsh http delete sslcert hostnameport=$($Plan.HostName):443"
     }
 }
 

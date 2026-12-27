@@ -3,10 +3,7 @@
 
 # ---- Rights on files
 
-function Invoke-AccessTool([string[]]$Arguments) {
-    $result = Invoke-Tool "$System32\icacls.exe" $Arguments
-    if ($result.Code -ne 0) { throw "icacls $($Arguments -join ' ') failed: $($result.Error) $($result.Output)" }
-}
+function Invoke-AccessTool([string[]]$Arguments) { $null = Invoke-RequiredTool "$System32\icacls.exe" $Arguments }
 
 # /L: if the path is a link after all, its own rights change and not those of the folder behind it.
 function Grant-Access([string]$Path, [string]$Right, [string]$Sid) {
@@ -55,6 +52,13 @@ function New-ProgramAccount([string]$Name, [string]$Description) {
     # PowerShell 7 cannot run New-LocalUser itself, and hands it to Windows PowerShell.
     if ($PSVersionTable.PSVersion.Major -ge 6) { Import-Module Microsoft.PowerShell.LocalAccounts -UseWindowsPowerShell -Force -WarningAction SilentlyContinue }
     $null = New-LocalUser -Name $Name -Password (New-RandomPassword) -Description $Description -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
+}
+
+# Task Scheduler needs the password once, and keeps it. Nobody else ever does, so it is a new one each time.
+function Register-OwnTask([hashtable]$Task, [string]$User, [string]$Sid) {
+    $password = New-RandomPassword
+    Set-LocalUser -SID $Sid -Password $password -ErrorAction Stop
+    Register-PasswordTask $Task $User $password
 }
 
 # A task can only start with an account that has the right "Log on as a batch job".

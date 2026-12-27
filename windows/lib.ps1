@@ -68,6 +68,21 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
     return [pscustomobject]@{ Code = $process.ExitCode; Output = $output.Trim(); Error = $errorText.Result.Trim() }
 }
 
+# Runs a program that has to succeed, and returns its output.
+function Invoke-RequiredTool([string]$File, [string[]]$Arguments) {
+    $result = Invoke-Tool $File $Arguments
+    if ($result.Code -ne 0) { throw "$(Split-Path $File -Leaf) $($Arguments -join ' ') failed: $("$($result.Output) $($result.Error)".Trim())" }
+    return $result.Output
+}
+
+# Runs a script in Windows PowerShell, because PowerShell 7 does not load the library of IIS reliably. The arguments must hold no secret:
+# every user can see the arguments of a process.
+function Invoke-WindowsPowerShell([string]$Script, [string[]]$Arguments, [hashtable]$Environment = @{}) {
+    # It must not inherit the module folders of PowerShell 7.
+    $Environment.PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+    return Invoke-Tool $PowerShellExe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments) $Environment
+}
+
 # ---- Installed services
 
 # Only administrators can write here: service.json is the plan, run.ps1 runs it, and request.txt holds "start" or "stop",
@@ -174,15 +189,22 @@ function Remove-OwnContainer($Plan) {
     $null = Invoke-Docker $Plan (@('rm', '--force') + @(if ($Plan.Type -eq 'docker') { '--volumes' }) + $ids)
 }
 
-# Everything about IIS happens in iis.ps1, in Windows PowerShell: PowerShell 7 does not load the library of IIS reliably.
-# The arguments hold no secret, because every user can see the arguments of a process.
+# Everything about IIS happens in iis.ps1.
 function Invoke-IisTool([string]$Action, [string]$Name) {
-    $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'iis.ps1'), $Action)
-    if ($Name) { $arguments += $Name }
-    # Windows PowerShell must not inherit the module folders of PowerShell 7.
-    $result = Invoke-Tool $PowerShellExe $arguments @{ PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
+    $result = Invoke-WindowsPowerShell (Join-Path $PSScriptRoot 'iis.ps1') @($Action, $Name | Where-Object { $_ })
     if ($result.Code -ne 0) { throw "IIS: $("$($result.Output) $($result.Error)".Trim())" }
     if ($result.Output) { return $result.Output | ConvertFrom-Json }
+}
+
+# Whether Windows has a certificate for a name on port 443. It belongs to the name, so that several sites can share the port (SNI).
+function Test-NameCertificate([string]$HostName) { return (Invoke-Tool "$System32\netsh.exe" @('http', 'show', 'sslcert', "hostnameport=${HostName}:443")).Code -eq 0 }
+
+# TLS 1.0 and 1.1 are off for this name, whatever the rest of the server allows.
+function Set-NameCertificate([string]$HostName, [string]$Thumbprint) {
+    # An update instead of delete and add: the old certificate stays when Windows does not accept the new one.
+    $verb = if (Test-NameCertificate $HostName) { 'update' } else { 'add' }
+    $null = Invoke-RequiredTool "$System32\netsh.exe" @('http', $verb, 'sslcert', "hostnameport=${HostName}:443", "certhash=$Thumbprint",
+        'appid={4dc3e181-e14b-4a21-b022-59fc669b0914}', 'certstorename=MY', 'disablelegacytls=enable')
 }
 
 function Get-SiteAddress($Plan) { return "$(if ($Plan.Certificate) { 'https' } else { 'http' })://$($Plan.HostName)" }
@@ -220,8 +242,7 @@ function Remove-Installed($Plan) {
         foreach ($note in (Invoke-IisTool 'remove' $Plan.Name).Notes) { Write-Host "  $note" }
     } elseif ($Plan.Native) {
         if (-not (Get-Service -Name $Plan.Name -ErrorAction SilentlyContinue)) { return }
-        $result = Invoke-Tool "$System32\sc.exe" @('delete', $Plan.Name)
-        if ($result.Code -ne 0) { throw "sc.exe: $($result.Output)" }
+        $null = Invoke-RequiredTool "$System32\sc.exe" @('delete', $Plan.Name)
     } elseif (Get-ServiceTask $Plan.Name) {
         Unregister-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name -Confirm:$false
     }

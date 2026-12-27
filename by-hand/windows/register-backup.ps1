@@ -54,9 +54,10 @@ try {
     }
     $base = Split-Path $Folder -Parent
     $script = Join-Path $base 'backup.ps1'
-    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { Stop-Check "There is no $script. Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'" }
+    $copy = "Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'"
+    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { Stop-Check "There is no $script. $copy" }
     # An older copy would refuse the value, and every backup would fail.
-    if ($Report -and [IO.File]::ReadAllText($script) -notmatch '\[string\]\$Report') { Stop-Check "$script is older than -Report. Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'" }
+    if ($Report -and [IO.File]::ReadAllText($script) -notmatch '\[string\]\$Report') { Stop-Check "$script is older than -Report. $copy" }
     # The system runs this file, so nobody else may change it.
     Assert-FolderSafety $base, $script
     $task = "$Name-backup"
