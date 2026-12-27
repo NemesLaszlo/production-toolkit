@@ -32,7 +32,7 @@ NEW=releases/$VERSION
 [ -n "$(ls -A "$FOLDER/$NEW")" ] || fail "The folder $FOLDER/$NEW is empty."
 # Whoever can change a folder above can exchange the version as well.
 loose=$(find "$FOLDER" "$FOLDER/releases" -maxdepth 0 \( ! -user root -o -perm /022 \) -print -quit)
-[ -z "$loose" ] || fail "Not only root can change $loose." "sudo chown root:root $loose && sudo chmod 755 $loose"
+[ -z "$loose" ] || fail "Not only root can change $loose." "sudo chown root $loose && sudo chmod go-w $loose"
 loose=$(find "$FOLDER/$NEW" ! -type l \( ! -user root -o -perm /022 \) -print -quit)
 [ -z "$loose" ] || fail "Not only root can change $loose." \
     "sudo chown -R root:root $FOLDER/$NEW && sudo chmod -R u=rwX,go=rX $FOLDER/$NEW"

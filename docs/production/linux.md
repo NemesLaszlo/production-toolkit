@@ -36,6 +36,7 @@ You need:
 
 - **A server** with a version of its distribution that still gets updates for years. Half of its memory should be free
   when the application works hard.
+- **An application** that is [prepared for a server](../prepare-app.md).
 - **A DNS name** that points at it.
 - **A second place for backups** that does not belong to the same account, such as object storage of another provider.
 - **A way in when SSH fails**: the console of your provider. Try it now. Step 2 changes SSH and the firewall.
@@ -136,10 +137,12 @@ sudoedit /opt/my-app/service.conf
 ```
 
 `new` writes a `service.conf` that explains each of its lines. How to build and start .NET, Node.js, Python and Java:
-[Linux service](../deploy/linux-service.md). Three lines matter most:
+[Linux service](../deploy/linux-service.md). This matters most:
 
 - **It listens on `127.0.0.1`.** Then nobody can get around the reverse proxy, even when the firewall has a gap.
 - **It writes only to `./data`.** Everything else is read-only for it.
+- **It has an account of its own**, which `install` creates. Then only root and this account can open `/opt/my-app`. Give each application
+  its own folder and its own name: whoever breaks into one of them cannot read the files of the others.
 - **It has a `HEALTH_URL`.** Without one, the installer cannot tell a working version from one that only started.
 
 An application in a container is set up in the same way, with `TYPE=docker`. For the database next to it, see
@@ -167,7 +170,7 @@ write this file. More: [Secrets](../security.md#secrets).
 **It worked when** only root can read it:
 
 ```bash
-stat -c '%U %a' /opt/my-app/my-app.env             # root 600
+sudo stat -c '%U %a' /opt/my-app/my-app.env        # root 600
 ```
 
 ## 6 Install
@@ -195,8 +198,9 @@ server once. It is better to find out today whether everything comes back.
 
 ## 7 HTTPS
 
-Follow [Reverse proxy](../reverse-proxy.md): nginx or Apache, with the file from this repository, and a certificate from
-Let's Encrypt or from your company. On the RHEL family, do not forget the line for SELinux.
+Follow the steps 1 to 4 of [HTTPS with nginx](../by-hand/https.md), or of [HTTPS with Apache](../by-hand/https-apache.md) when it already runs on this
+server. They get a certificate from Let's Encrypt or take the one of your company, and copy the configuration from this repository. Then come back
+here. What each part of the configuration does, and a load balancer in front: [Reverse proxy](../reverse-proxy.md).
 
 **It worked when** HTTP leads to HTTPS, old TLS is refused, and port 8080 cannot be reached. Run this on **another**
 computer:
@@ -365,7 +369,8 @@ sudo ./toolkit.sh audit my-app
 | Updates install themselves | `systemctl list-timers 'apt-daily-upgrade*' 'dnf-automatic*'` |
 | The application is not root | `ps -o user= -p "$(systemctl show -p MainPID --value my-app)"` |
 | It has few rights | `systemd-analyze security my-app \| tail -1` says less than 3 |
-| Only root can read the secrets | `stat -c '%U %a' /opt/my-app/my-app.env` says `root 600` |
+| Only root can read the secrets | `sudo stat -c '%U %a' /opt/my-app/my-app.env` says `root 600` |
+| Other users cannot read the program | `stat -c '%U %G %a' /opt/my-app` says `root my-app 750` |
 | HTTPS works, and HTTP leads to it | `curl -sI http://app.example.com` and `curl -sI https://app.example.com` |
 | The certificate renews itself | `sudo certbot renew --dry-run` |
 | It comes back after a restart | `sudo reboot`, then the address answers by itself |

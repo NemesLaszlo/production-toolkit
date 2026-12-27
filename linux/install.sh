@@ -39,6 +39,28 @@ prepare_account() {
     done
 }
 
+# Afterwards only root and the account of the service can open the folder: other users, and the other applications of this server, cannot
+# read the files in it. COMMAND, ARGUMENT and ENV are not hidden: they are in the unit, which everybody can read.
+# The folder belongs to root as before, so the program still cannot change itself.
+# Only at the first installation. On a server that runs already, something else can count on the folder. audit.sh says how to close it there.
+close_folder() {
+    local program why
+    ! is_installed || return 0
+    program=$(program_folder)
+    why=$(why_open "$program" "$CONFIG_DIR" "$ACCOUNT" "${CONF[ACCOUNT]:-}")
+    if [ -n "$why" ]; then
+        # Somebody can have closed it by hand already.
+        [ "$(open_for_all "$program")" != no ] || return 0
+        echo "NOTE: every user of this server can still read $program"
+        echo "  ${why//$'\n'/$'\n'  }"
+    elif chgrp "$(id -gn "$ACCOUNT")" "$CONFIG_DIR" && chmod u=rwx,g=rx,o= "$CONFIG_DIR"; then
+        echo "Closing $CONFIG_DIR: only root and the account $ACCOUNT can open it now"
+    else
+        echo "NOTE: $CONFIG_DIR could not be closed, so other users of this server can still read it."
+        echo "  A disk that is read-only does not allow it, and some network drives do not either."
+    fi
+}
+
 # Writes stdin to a unit file. The rename makes sure that systemd never reads half a file.
 write_unit() {
     cat > "$1.new"
@@ -207,7 +229,10 @@ install_units() {
         [ ! -f "$UNIT_DIR/$NAME.timer" ] || cp -p "$UNIT_DIR/$NAME.timer" "$BACKUP/"
         ! systemctl is-active --quiet "$NAME.service" "$NAME.timer" || WAS_ACTIVE=yes
     fi
-    [ "$TYPE" != program ] || prepare_account
+    if [ "$TYPE" == program ]; then
+        prepare_account
+        close_folder
+    fi
 
     CHANGING=yes
     if [ -f "$BACKUP/$NAME.service" ]; then

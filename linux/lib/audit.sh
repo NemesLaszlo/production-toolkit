@@ -36,6 +36,23 @@ audit_secret_file() { # <file>
     fi
 }
 
+# audit_readers <folder with the program> <folder of the application> <account> [ACCOUNT of service.conf]: whether every user of the server can
+# read the program. The folders above count too.
+audit_readers() {
+    local program why=()
+    [ "$3" != root ] || return 0
+    program=$(realpath "$1")
+    case "$(open_for_all "$program")" in
+        no) ok "Only root and the account $3 can read the program" ;;
+        yes)
+            mapfile -t why < <(why_open "$program" "$2" "$3" "${4:-}")
+            [ "${#why[@]}" -gt 0 ] || why=("Run: $(close_command "$2" "$3")"
+                "Then only root and the account $3 can open this folder. If another program reads files in there, move those out first")
+            fix "Every user of this server can read the program in $program" "${why[@]}" ;;
+        *) look "Who can read the program in $program was not checked, because setpriv failed" "The reason: sudo setpriv --reuid=65533 --regid=65533 --clear-groups true" ;;
+    esac
+}
+
 # Whether the service runs, and will run after a restart of the server. Sets RUNNING to yes or no.
 audit_running() {
     local restarts
@@ -179,8 +196,10 @@ audit_listening() {
 # The server
 # ---------------------------------------------------------------------------------------------------------------------
 
+# audit_server [folder of the application]...: also looks at the disks of these folders
 audit_server() {
     local used path members settings
+    local -A disks=()
     if [ "$(timedatectl show -p NTPSynchronized --value 2> /dev/null)" == yes ]; then
         ok "The clock is synchronized"
     else
@@ -192,10 +211,12 @@ audit_server() {
         fix "The logs are gone after a restart of the server" \
             "Run: sudo mkdir -p /var/log/journal && sudo systemd-tmpfiles --create --prefix /var/log/journal && sudo systemctl restart systemd-journald && sudo journalctl --flush"
     fi
-    for path in / /var; do
-        [ "$path" == / ] || [ "$(stat -c %d "$path")" != "$(stat -c %d /)" ] || continue
+    for path in / /var "$@"; do
+        [ -d "$path" ] && [ -z "${disks[$(stat -c %d "$path")]:-}" ] || continue
+        disks[$(stat -c %d "$path")]=seen
         used=$(df --output=pcent "$path" | tail -n 1 | tr -dc 0-9)
-        if [ "$used" -lt 80 ]; then ok "The disk of $path is $used % full"; else fix "The disk of $path is $used % full" "Find what is large: sudo du -xh $path --max-depth=3 | sort -h | tail"; fi
+        [ -n "$used" ] || continue # not every file system knows it
+        if [ "$used" -lt 80 ]; then ok "The disk of $path is $used % full"; else fix "The disk of $path is $used % full" "Find what is large: sudo du -xh \"$path\" --max-depth=3 | sort -h | tail"; fi
     done
 
     if has apt-config; then

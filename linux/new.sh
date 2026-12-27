@@ -86,6 +86,12 @@ section() { printf '\n# ---- %s\n' "$1"; }
 # A path below the folder of service.conf starts with ./
 local_path() { case "$1" in /*) echo "$1" ;; *) echo "./$1" ;; esac; }
 
+# data_variable <path>: tells the application where its data folder is
+data_variable() {
+    echo "# Where the application finds this folder. Another name is fine, if your code reads another one."
+    echo "ENV=DATA_FOLDER=$1"
+}
+
 write_docker() {
     section "What runs"
     echo "# Always a fixed version. \"toolkit.sh update $NAME 1.2.4\" changes it here."
@@ -98,7 +104,7 @@ write_docker() {
     fi
     section "Data"
     echo "# NAME:FOLDER keeps a folder of the container in a Docker volume. Everything else is gone after an update."
-    if [ -n "$DATA" ]; then echo "VOLUME=$NAME-data:$DATA"; else echo "#VOLUME=$NAME-data:/data"; fi
+    if [ -n "$DATA" ]; then echo "VOLUME=$NAME-data:$DATA"; data_variable "$DATA"; else echo "#VOLUME=$NAME-data:/data"; fi
     echo "# A file from here, which the application can only read"
     echo "#VOLUME=./settings.json:/app/settings.json:ro"
     section "Protection. Each line, and what to do when the application needs more: docs/hardening.md"
@@ -137,7 +143,12 @@ write_program() {
     fi
     section "Data"
     echo "# It runs as its own account, $NAME, and can write only to these folders and to /var/lib/$NAME"
-    if [ -n "$DATA" ]; then echo "WRITABLE_PATH=$(local_path "$DATA")"; else echo "#WRITABLE_PATH=./data"; fi
+    if [ -n "$DATA" ]; then
+        echo "WRITABLE_PATH=$(local_path "$DATA")"
+        data_variable "$(cd "$FOLDER" && realpath -ms -- "$DATA")"
+    else
+        echo "#WRITABLE_PATH=./data"
+    fi
 }
 
 write_compose() {

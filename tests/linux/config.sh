@@ -78,7 +78,7 @@ test_new_writes_a_strict_file_that_the_installer_accepts() {
     new --image registry.example.com:5000/me/my-app:1355 --port 8081:80 --health /health --data /data > /dev/null
     local out part
     out=$("$INSTALL" --config "$WORK/new/service.conf" --print)
-    for part in '"127.0.0.1:8081:80"' '"my-app-data:/data"' '"--cap-drop=ALL"' '"--read-only"' '"--memory=1g"' '"--pids-limit=500"' "my-app.env"; do
+    for part in '"127.0.0.1:8081:80"' '"my-app-data:/data"' '"DATA_FOLDER=/data"' '"--cap-drop=ALL"' '"--read-only"' '"--memory=1g"' '"--pids-limit=500"' "my-app.env"; do
         [[ "$out" == *"$part"* ]] || die "$part is missing: $out"
     done
     grep -qx "HEALTH_URL=http://127.0.0.1:8081/health" "$WORK/new/service.conf" || die "$(cat "$WORK/new/service.conf")"
@@ -98,6 +98,9 @@ app.jar|WORKING_FOLDER=./releases/1.0.0 COMMAND=java ARGUMENT=-jar ARGUMENT=app.
 app.js|WORKING_FOLDER=./releases/1.0.0 COMMAND=node ARGUMENT=app.js ENV=PORT=8080
 app.py|WORKING_FOLDER=./releases/1.0.0 COMMAND=python3 ARGUMENT=app.py ENV=PORT=8080
 EOT
+    rm -rf "$WORK/new"
+    new --program releases/1.0.0/app --data ./data > /dev/null
+    grep -qx "ENV=DATA_FOLDER=$(realpath "$WORK")/new/data" "$WORK/new/service.conf" || die "$(cat "$WORK/new/service.conf")"
 }
 
 test_new_names_the_folder_when_it_is_not_below_opt() {

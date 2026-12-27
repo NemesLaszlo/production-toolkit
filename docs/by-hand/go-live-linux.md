@@ -4,9 +4,11 @@ Your application runs, has HTTPS and a backup. This page brings it from there to
 down, a backup that has come back once, and a check that shows what is still missing. About an hour.
 
 It goes on where these pages end: [Deploy on Linux](linux.md) or [Deploy with Docker](docker.md), and then HTTPS with [nginx](https.md) or
-[Apache](https-apache.md). You need no `service.conf`.
+[Apache](https-apache.md). It is for the way without a `service.conf`. With one, `sudo ./toolkit.sh audit my-app` does the check of step 4, and
+[Production on a Linux server](../production/linux.md) has the other steps.
 
-**You need** `sudo`, a key for SSH, the console of your provider in case SSH fails, and a place for the monitoring that is not this server.
+**You need** `sudo`, a key for SSH (step 1 shows how to create one), the console of your provider in case SSH fails, and a place for the monitoring
+that is not this server.
 
 ![The page for your platform ends with an application that runs, has HTTPS and a backup. Go live has six steps: a safe server, a message when it is down, the backup comes back on another computer, the check, the first users, and what to do every month](../diagrams/go-live.png)
 
@@ -56,7 +58,16 @@ sudo firewall-cmd --reload
 `sudo ufw allow 2222/tcp`, or `sudo firewall-cmd --permanent --add-port=2222/tcp`. **Does Docker run already?** Restart it after the firewall has
 started for the first time, because its own rules are gone then: `sudo systemctl restart docker`.
 
-**SSH only with keys, and not as root.** Passwords are guessed around the clock. Before you run this, sign in once with your key, with an account of your own
+**SSH only with keys, and not as root.** Passwords are guessed around the clock. A key is a pair of files: the private one stays on your computer, and
+the public one, `id_ed25519.pub`, goes to the server, into the file `~/.ssh/authorized_keys` of your account. You have none yet? On your computer:
+
+```text
+ssh-keygen -t ed25519
+ssh-copy-id you@app.example.com            # adds the public one. Windows does not have this command: add the line to the file yourself
+ssh -o PasswordAuthentication=no you@app.example.com           # has to let you in: this uses only the key
+```
+
+Before you run the next block, sign in once with your key, with an account of your own
 that may use `sudo`. Otherwise you lock yourself out.
 
 ```bash
@@ -79,9 +90,13 @@ The check in step 4 looks at all of this again.
 
 ## 2 Get a message when something is down
 
+![On your server are the application, the backup and the disk. The monitoring is on another computer. It asks the application at /health every minute. The backup calls it after each success, and an agent sends it how full the disk is. When there is no answer, no call since yesterday, or a disk that is more than 80 % full, you get a mail or a message on your phone](../diagrams/alerts.png)
+
+The monitoring has to be somewhere else, because a server that is down cannot tell you so.
+
 | Question | Who asks |
 |---|---|
-| Does it answer? | A check **from outside**, every minute, on `https://app.example.com/health`. It should also warn before the certificate ends. [Uptime Kuma](https://github.com/louislam/uptime-kuma) on another server does it, and so do the services of the clouds |
+| Does it answer? | A check **from outside**, every minute, on `https://app.example.com/health`. With [two addresses](../prepare-app.md#start-with-one-address-then-add-a-second), take `/health/ready`, which also notices that the database is away. It should also warn before the certificate ends. [Uptime Kuma](https://github.com/louislam/uptime-kuma) on another server does it, and so do the services of the clouds |
 | Did the backup run? | A check that expects a call after every backup, and complains when none comes: a "push" monitor in Uptime Kuma, or [healthchecks.io](https://healthchecks.io) |
 | Is the disk full? | The agent of your cloud or your company. Let it warn at 80 %: a full disk is a frequent reason why everything stops |
 
@@ -108,8 +123,12 @@ An intruder deletes the logs, and a broken server keeps them to itself. When you
 
 ## 3 Bring the backup back on another computer
 
-A backup that nobody has restored is a hope. Take a computer with [restic](https://restic.net), and your copy of `restic.env`: that is all you would have left after a
-fire. The first line reads the file without running what is in it:
+A backup that nobody has restored is a hope. Take a computer with [restic](https://restic.net), and your copy of `restic.env`. After a fire, this
+copy, the backup and the program from your build are all that you would have left.
+
+![The server is gone. You still have the backup in another place with the data, the passwords and the service file, restic.env in your password manager, without which nobody can open the backup, and the program, which you build again or have a copy of. On a new server, restic restore brings back the files, you follow the guide as the first time, copy the data back and start the service. Then you change the address in DNS](../diagrams/restore.png)
+
+The first line reads the file without running what is in it:
 
 ```bash
 while IFS= read -r line || [ -n "$line" ]; do case $line in [A-Z]*) export "$line" ;; esac; done < restic.env
@@ -119,7 +138,17 @@ restic restore latest --target ./restored
 
 Now set up the application there with these files, as in the guide, and measure the time. This is how long you are down when the server is gone.
 
-- **A Linux service:** the data is in `restored/var/lib/my-app`, the passwords are in `restored/opt/my-app`.
+- **A Linux service:** the data is in `restored/var/lib/my-app`, the passwords are in `restored/opt/my-app`, and the unit is in
+  `restored/etc/systemd/system`. **The program itself is not in the backup.** Build the same version again, or keep the files of each version in
+  another place. Follow [Deploy on Linux](linux.md) with it. After its step 4, before you
+  start the service, copy the data back. The first line creates the folder, because it does not exist before the first start:
+
+  ```text
+  sudo install -d -m 750 -o my-app -g my-app /var/lib/my-app
+  sudo cp -r restored/var/lib/my-app/. /var/lib/my-app/
+  sudo chown -R my-app:my-app /var/lib/my-app
+  ```
+
 - **Docker:** copy `restored/opt/my-app` to `/opt/my-app`, start it, and give the newest file in `restored/var/backups/my-app` to `restore.sh`.
 
 **Protect the backup from this server.** Somebody who takes it over finds the keys in `restic.env`. Let the storage refuse to delete for some
@@ -146,7 +175,8 @@ This server
 ```
 
 `FIX` is something to repair, and the line below says how. `LOOK` is something that a script cannot know. Repeat it until there is no `FIX` left, or until
-you have written down why one of them stays.
+you have written down why one of them stays. The exit code is 0 when there is nothing to fix, 1 when there is something, and 2 when the check could not
+run, so a job can run it too.
 
 **Is every port closed that should be?** Only another computer can tell. It has to show 22, 80 and 443, and nothing else: `nmap -Pn app.example.com`.
 

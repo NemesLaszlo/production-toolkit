@@ -24,6 +24,8 @@ RestartSec=5
 TimeoutStopSec=30
 # What .NET and Java return after an ordinary stop
 SuccessExitStatus=143
+# 78 means "a setting is wrong". Trying again cannot help. Guide: docs/prepare-app.md
+RestartPreventExitStatus=78
 
 # The only folder that it can write to: /var/lib/my-app
 StateDirectory=my-app

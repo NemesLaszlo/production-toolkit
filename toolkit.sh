@@ -103,6 +103,8 @@ status() {
         if [ -n "$url" ]; then
             if answers "$url"; then url+=" answers"; else url+=" does not answer" now="not healthy"; fi
             echo "  Health:       $url"
+        elif [ ! -r "$config" ] && [ "$(id -u)" -ne 0 ]; then
+            echo "  Health:       only root can read the settings. Run it with sudo"
         fi
     fi
     echo "  Settings:     $config"

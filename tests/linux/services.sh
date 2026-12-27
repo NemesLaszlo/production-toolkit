@@ -36,6 +36,10 @@ active() { systemctl is-active --quiet "$1"; }
 log() { journalctl -u "$1" --no-pager -o cat; }
 log_has() { grep -qF -- "$2" <<< "$(log "$1")"; }
 
+# as_foreigner <command...>: as an ordinary user of the server, who has nothing to do with the application
+as_foreigner() { setpriv --reuid=65534 --regid=65534 --clear-groups "$@"; }
+foreign_can_read() { as_foreigner cat "$1" > /dev/null 2>&1; }
+
 # example <folder> <name>: a copy of an example under another path, so that the repository stays clean
 example() {
     mkdir -p "$ROOT"
@@ -205,8 +209,8 @@ test_update_from_a_pipeline_can_only_choose_the_version() {
 
 # The whole way of somebody who starts: new, check, install, update, audit, uninstall, with a name and never with a path.
 test_program_from_new_to_uninstall_by_name() {
-    trap '"$UNINSTALL" --name ptk-first > /dev/null 2>&1; userdel ptk-first 2> /dev/null; rm -rf /opt/ptk-first /var/lib/ptk-first' EXIT
-    local dir=/opt/ptk-first version
+    trap 'set +e; "$UNINSTALL" --name ptk-first > /dev/null 2>&1; userdel ptk-first 2> /dev/null; userdel ptk-between 2> /dev/null; rm -rf /opt/ptk-first /var/lib/ptk-first' EXIT
+    local dir=/opt/ptk-first version out command number
     cd /
     refuse 2 "toolkit.sh new ptk-first" "$TOOLKIT" install ptk-first
     refuse 2 "Say what ptk-first is" "$TOOLKIT" new ptk-first < /dev/null
@@ -228,8 +232,25 @@ test_program_from_new_to_uninstall_by_name() {
     expect "All checks passed for ptk-first" "$TOOLKIT" check ptk-first
     ! systemctl cat ptk-first > /dev/null 2>&1 || die "check has installed it"
     expect "WorkingDirectory=$dir/releases/1.0.0" "$TOOLKIT" show ptk-first
-    expect "ptk-first is running" "$TOOLKIT" install ptk-first
+    expect "Closing $dir: only root and the account ptk-first can open it now" "$TOOLKIT" install ptk-first
+    [ "$(stat -c '%U %G %a' "$dir")" == "root ptk-first 750" ] || die "$(stat -c '%U %G %a' "$dir")"
+    ! foreign_can_read "$dir/releases/1.0.0/server.py" || die "another user can read the program"
+    # A new version is behind the same door, whatever its own rights are.
+    ! foreign_can_read "$dir/releases/v1.1-rc.1/server.py" || die "another user can read the next version"
     expect "http://127.0.0.1:18095/ answers" "$TOOLKIT" status ptk-first
+    # Whoever forgets sudo must not read that the file is gone.
+    expect "Health:       only root can read the settings. Run it with sudo" as_foreigner "$TOOLKIT" status ptk-first
+    for command in show check install audit update; do
+        refuse 2 "Only root can open $dir. Run it with sudo." as_foreigner "$TOOLKIT" "$command" ptk-first v1.1-rc.1
+    done
+    refuse 2 "Only root can open $dir. Run it with sudo." as_foreigner "$INSTALL" --config "$dir/service.conf" --print
+    # A second service in the folder that is closed now. It has to learn that before systemd does.
+    printf '%s\n' NAME=ptk-second TYPE=program COMMAND=/bin/sleep > "$dir/second.conf"
+    refuse 2 "or let it run with the account that can open this one: ACCOUNT=ptk-first" "$INSTALL" --config "$dir/second.conf" --check
+    echo ACCOUNT=ptk-first >> "$dir/second.conf"
+    expect "All checks passed" "$INSTALL" --config "$dir/second.conf" --check
+    out=$("$TOOLKIT" audit ptk-first 2>&1) || true
+    [[ "$out" == *"ok    Only root and the account ptk-first can read the program"* ]] || die "$out"
     expect "./releases/1.0.0" "$TOOLKIT" status
     expect "ptk-first is running" "$TOOLKIT" update ptk-first v1.1-rc.1
     expect "v1.1-rc.1" curl -fsS http://127.0.0.1:18095/
@@ -261,6 +282,18 @@ test_program_from_new_to_uninstall_by_name() {
     [ -f "$dir/data/visits.txt" ] || die "the data is gone"
     refuse 2 "ptk-first is not installed" "$TOOLKIT" restart ptk-first
     expect "  removed  ./releases/v1.1-rc.1" "$TOOLKIT" history ptk-first
+    refuse 2 "Only root can open $dir. Run it with sudo." as_foreigner "$TOOLKIT" show ptk-first
+    # The account was deleted, as uninstall says, and the folder is still closed for its number. It can be installed again, and gets another number.
+    number=$(id -g ptk-first)
+    useradd --system --user-group ptk-between
+    userdel ptk-first
+    # Closed for somebody who exists: this must not pass with the rights of that group.
+    chgrp ptk-between "$dir"
+    refuse 2 "The first installation closes it again" "$TOOLKIT" check ptk-first
+    chgrp "$number" "$dir"
+    expect "ptk-first is running" "$TOOLKIT" install ptk-first
+    [ "$(id -g ptk-first)" -ne "$number" ] || die "the new account has the old number, so this proves nothing"
+    [ "$(stat -c '%U %G %a' "$dir")" == "root ptk-first 750" ] || die "$(stat -c '%U %G %a' "$dir")"
 }
 
 # "python3 server.py" runs every module in this folder, and not only the file that is named.
@@ -318,6 +351,125 @@ test_update_changes_the_version_only_where_it_is_one() {
     # A file is no folder for a version. Refused before anything stops.
     printf '%s\n' NAME=ptk-lines TYPE=program COMMAND=/bin/sleep ARGUMENT=releases/app-1.0.0.jar > "$dir/service.conf"
     refuse 2 "service.conf, line 4" "$TOOLKIT" update ptk-lines 1.1.0
+}
+
+# A service that was installed before the toolkit closed folders: it stays as it is, and audit says what to do.
+test_program_folder_that_is_open_stays_open_until_somebody_closes_it() {
+    trap 'remove_app ptk-open; rm -f /etc/nginx/ptk-open.conf /etc/nginx/ptk-open2.conf /usr/lib/systemd/system/ptk-reader.service "$ROOT/ptk-link"' EXIT
+    local dir out command
+    dir=$(app ptk-open TYPE=program COMMAND=python3 ARGUMENT=-m ARGUMENT=http.server ARGUMENT=--bind ARGUMENT=127.0.0.1 ARGUMENT=18097 \
+        WORKING_FOLDER=./releases/1.0.0 HEALTH_URL=http://127.0.0.1:18097/)
+    mkdir -p "$dir/releases/1.0.0" /etc/nginx
+    echo "a page" > "$dir/releases/1.0.0/index.html"
+    # A web server that reads files in there would lose them, also when it knows the folder by a link. So the first installation says it, and
+    # leaves the folder open.
+    ln -s "$dir" "$ROOT/ptk-link"
+    echo "root $ROOT/ptk-link;" > /etc/nginx/ptk-open.conf
+    echo "root ${dir}2;" > /etc/nginx/ptk-open2.conf # another application, which must not count
+    out=$(install_app ptk-open)
+    [[ "$out" == *"NOTE: every user of this server can still read $dir"*/etc/nginx/ptk-open.conf* ]] || die "$out"
+    foreign_can_read "$dir/releases/1.0.0/index.html" || die "it was closed all the same"
+    out=$(audit 1 ptk-open)
+    [[ "$out" == *"FIX   Every user of this server can read the program in $dir/releases/1.0.0"*"/etc/nginx/ptk-open.conf"* ]] || die "$out"
+    # Without the web server, an update still changes no rights: something else can count on them.
+    rm /etc/nginx/ptk-open.conf
+    out=$(install_app ptk-open)
+    [[ "$out" != *Closing* ]] || die "an update has closed the folder: $out"
+    foreign_can_read "$dir/releases/1.0.0/index.html" || die "an update has closed the folder without a word"
+    # The service of a package, with another account
+    printf '%s\n' '[Service]' User=daemon "ExecStart=/bin/cat \"$dir/releases/1.0.0/index.html\"" > /usr/lib/systemd/system/ptk-reader.service
+    out=$(audit 1 ptk-open)
+    [[ "$out" == *"/usr/lib/systemd/system/ptk-reader.service"* && "$out" != *"sudo chgrp"* ]] || die "$out"
+    rm /usr/lib/systemd/system/ptk-reader.service
+    # What it prints closes the gap, and the application goes on.
+    out=$(audit 1 ptk-open)
+    command=$(sed -n 's/^ *Run: sudo \(chgrp .*\)/\1/p' <<< "$out")
+    [ -n "$command" ] || die "$out"
+    eval "${command//sudo /}"
+    ! foreign_can_read "$dir/releases/1.0.0/index.html" || die "it is still open after: $command"
+    out=$("$TOOLKIT" audit ptk-open 2>&1) || true
+    [[ "$out" == *"ok    Only root and the account ptk-open can read the program"* ]] || die "$out"
+    systemctl restart ptk-open
+    wait_for 10 curl -fsS http://127.0.0.1:18097/
+    expect "ptk-open is running" install_app ptk-open
+}
+
+# job <name> <line...>: a program that is quick to install, because nothing has to run
+job() { app "$1" TYPE=program COMMAND=/bin/true "SCHEDULE=daily 03:00" "${@:2}"; }
+
+# Where closing the folder would take something away, or change nothing, the installer leaves it open and says why. The audit says the same, and
+# gives the command only when it is right.
+test_program_folder_that_the_installer_does_not_close() {
+    trap 'set +e; umount "$ROOT/ptk-disk"; for dir in chosen folder owner far disk; do remove_app "ptk-$dir"; done
+        "$UNINSTALL" --name ptk-named > /dev/null; userdel ptk-named; rm -rf "$ROOT/ptk-elsewhere" "$ROOT/ptk-bin"' EXIT
+    local dir out
+    dir=$(job ptk-chosen ACCOUNT=nobody)
+    out=$(install_app ptk-chosen)
+    [[ "$out" == *"NOTE: every user of this server can still read $dir"*"service.conf names ACCOUNT=nobody"* ]] || die "$out"
+    out=$(audit 1 ptk-chosen)
+    [[ "$out" == *"FIX   Every user of this server can read"*"When nothing else needs $dir, run: sudo chgrp $(id -gn nobody) \"$dir\" && sudo chmod 750"* ]] || die "$out"
+    # A program that runs as nobody is no reason to call the folder open for ever.
+    chgrp "$(id -gn nobody)" "$dir"
+    chmod 750 "$dir"
+    out=$(audit 1 ptk-chosen)
+    [[ "$out" == *"ok    Only root and the account nobody can read the program"* ]] || die "$out"
+    # No answer is no good answer.
+    mkdir "$ROOT/ptk-bin"
+    script "$ROOT/ptk-bin/setpriv" <<< 'exit 1'
+    out=$(PATH=$ROOT/ptk-bin:$PATH audit 1 ptk-chosen)
+    [[ "$out" == *"LOOK  Who can read the program in $dir was not checked"* ]] || die "$out"
+
+    # A folder with another name, such as /opt or /srv/apps
+    dir=$(job ptk-folder)
+    sed -i s/NAME=ptk-folder/NAME=ptk-named/ "$dir/service.conf"
+    expect "$dir is not named ptk-named" install_app ptk-folder
+    foreign_can_read "$dir/service.conf" || die "it closed a folder that can belong to others too"
+    out=$(audit 1 ptk-named)
+    [[ "$out" == *"$dir is not named ptk-named"* && "$out" != *"sudo chgrp"* ]] || die "$out"
+
+    # Another user puts the versions there, and another service is in the folder that is not installed yet.
+    dir=$(job ptk-owner)
+    mkdir "$dir/releases"
+    chown daemon "$dir/releases"
+    printf '%s\n' NAME=ptk-second TYPE=program COMMAND=/bin/true > "$dir/second.conf"
+    expect "$dir/releases belongs to daemon" install_app ptk-owner
+    foreign_can_read "$dir/service.conf" || die "it closed the folder for daemon"
+    out=$(audit 1 ptk-owner)
+    [[ "$out" == *"$dir/releases belongs to daemon"* && "$out" != *"sudo chgrp"* ]] || die "$out"
+    chown root "$dir/releases"
+    "$UNINSTALL" --name ptk-owner > /dev/null
+    expect "$dir/second.conf" install_app ptk-owner
+    foreign_can_read "$dir/service.conf" || die "it closed the folder for the second service"
+
+    # The program is somewhere else, so closing this folder would not help.
+    mkdir "$ROOT/ptk-elsewhere"
+    dir=$(job ptk-far "WORKING_FOLDER=$ROOT/ptk-elsewhere")
+    out=$(install_app ptk-far)
+    [[ "$out" == *"can still read $ROOT/ptk-elsewhere"*"The program is not in $dir"* ]] || die "$out"
+    out=$(audit 1 ptk-far)
+    [[ "$out" == *"The program is not in $dir"* && "$out" != *"sudo chgrp"* ]] || die "$out"
+
+    # A disk that does not let the rights be changed
+    dir=$(job ptk-disk)
+    mount --bind "$dir" "$dir"
+    mount -o remount,bind,ro "$dir"
+    expect "NOTE: $dir could not be closed" install_app ptk-disk
+}
+
+# The disk of the application can be another one than the disk of the system.
+test_program_audit_looks_at_the_disk_of_the_application() {
+    trap 'set +e; umount -l "$ROOT/ptk-disk/my data" "$ROOT/ptk-work"; remove_app ptk-disk; rm -rf "$ROOT/ptk-work"' EXIT
+    local dir out
+    dir=$(job ptk-disk "WRITABLE_PATH=./my data" "WORKING_FOLDER=$ROOT/ptk-work")
+    mkdir "$dir/my data" "$ROOT/ptk-work"
+    mount -t tmpfs -o size=1m tmpfs "$dir/my data"
+    mount -t tmpfs -o size=1m,mode=755 tmpfs "$ROOT/ptk-work"
+    install_app ptk-disk > /dev/null
+    out=$(audit 1 ptk-disk)
+    [[ "$out" == *"ok    The disk of $ROOT/ptk-work is 0 % full"*"ok    The disk of $dir/my data is 0 % full"* ]] || die "$out"
+    head -c 900K /dev/zero > "$dir/my data/large"
+    out=$(audit 1 ptk-disk)
+    [[ "$out" == *"FIX   The disk of $dir/my data is "*"sudo du -xh \"$dir/my data\""* ]] || die "$out"
 }
 
 # audit <exit code> <name>: prints the report, and fails when it is not complete.
@@ -540,12 +692,16 @@ test_docker_from_new_to_uninstall_by_name() {
 }
 
 test_docker_audit_finds_loose_settings() {
-    trap 'remove_app ptk-loose' EXIT
+    trap 'remove_app ptk-loose; umount /run/ptk-volume' EXIT
     local out part
-    app ptk-loose TYPE=docker IMAGE=nginx:1.31-alpine PORT=18098:80 VOLUME=/var/run/docker.sock:/var/run/docker.sock HEALTH_URL=http://127.0.0.1:18098/ > /dev/null
+    mkdir -p /run/ptk-volume
+    mount -t tmpfs -o size=1m tmpfs /run/ptk-volume
+    app ptk-loose TYPE=docker IMAGE=nginx:1.31-alpine PORT=18098:80 VOLUME=/var/run/docker.sock:/var/run/docker.sock VOLUME=/run/ptk-volume:/x:ro \
+        HEALTH_URL=http://127.0.0.1:18098/ > /dev/null
     install_app ptk-loose > /dev/null
     out=$(audit 1 ptk-loose)
     for part in "runs as root" "has special rights of root" "can change its own files" "all the memory" "as many processes" "can control Docker" \
+        "The disk of $(docker info -f '{{.DockerRootDir}}') is" "The disk of /run/ptk-volume is" \
         "Other computers reach ptk-loose directly, without HTTPS, and Docker goes past the firewall: port 18098"; do
         [[ "$out" == *"$part"* ]] || die "'$part' is missing: $out"
     done
@@ -799,8 +955,9 @@ test_by_hand_linux() {
         rm -rf /tmp/publish
         mkdir -p /tmp/publish
         sed "s/VERSION/$1/" > /tmp/publish/server.py << 'EOT'
-import http.server, os, time
+import http.server, os, sys, time
 assert "VERSION" != "9.0.0", "this version is broken"
+if "VERSION" == "9.2.0": sys.exit(78)
 open(os.environ["DATA_FOLDER"] + "/marker", "a").write("VERSION\n")
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -825,6 +982,8 @@ EOT
     # Once more, as somebody does who is not sure whether it worked: the password is still there, and still closed.
     section linux.md 2 '/useradd/d'
     section linux.md 3
+    [ "$(stat -c '%U %G %a' /opt/my-app)" == "root my-app 750" ] || die "$(stat -c '%U %G %a' /opt/my-app)"
+    ! foreign_can_read /opt/my-app/releases/1.0.0/server.py || die "another user can read the program"
     [ "$(cat /opt/my-app/my-app.env)" == SECRET=from-the-file ] || die "the second time has emptied the file with the passwords"
     [ "$(stat -c '%U %a' /opt/my-app/my-app.env)" == "root 600" ] || die "others can read the passwords"
     section linux.md 4
@@ -843,6 +1002,7 @@ EOT
     publish 1.1.0
     section linux.md 6
     expect "1.1.0 from-the-file" curl -fsS http://127.0.0.1:8080/
+    ! foreign_can_read /opt/my-app/releases/1.1.0/server.py || die "another user can read the new version"
     refuse 2 "runs 1.1.0 already" "${update[@]}" 1.1.0 "$address"
     refuse 2 "There is no folder" "${update[@]}" 7.0.0 "$address"
     refuse 2 "is not a version" "${update[@]}" ../1.0.0 "$address"
@@ -857,6 +1017,15 @@ EOT
         refuse 1 "releases/1.1.0 runs again." "${update[@]}" "$version" "$address" 8
         expect "1.1.0 from-the-file" curl -fsS http://127.0.0.1:8080/
     done
+    # A wrong setting: started once, and not again every five seconds
+    publish 9.2.0
+    cp -R /tmp/publish /opt/my-app/releases/9.2.0
+    ln -sfn releases/9.2.0 /opt/my-app/current
+    systemctl restart my-app || true
+    sleep 7
+    [ "$(systemctl show -p ActiveState -p NRestarts --value my-app | sort | xargs)" == "0 failed" ] || die "it starts again after the exit code 78"
+    ln -sfn releases/1.1.0 /opt/my-app/current
+    systemctl restart my-app
     # A lost connection in the middle
     "${update[@]}" 9.1.0 "$address" 60 > /dev/null 2>&1 &
     for _ in $(seq 20); do [ "$(readlink /opt/my-app/current)" != releases/9.1.0 ] || break; sleep 0.5; done
@@ -935,7 +1104,7 @@ EOT
         out=$("$BY_HAND/linux/production-check.sh" my-app https://app.example.com/health 2>&1) || true
         only_the_machine "$out"
         has_line "$out" "ok    It runs" "ok    It starts with the server" "ok    Each version has a folder of its own" "ok    No secret in the service file" \
-            "ok    Only root can read /opt/my-app/my-app.env" "ok    It runs as the account my-app" "ok    It listens only on this server" "ok    It has few rights" \
+            "ok    Only root can read /opt/my-app/my-app.env" "ok    It runs as the account my-app" "ok    Only root and the account my-app can read the program" "ok    It listens only on this server" "ok    It has few rights" \
             "ok    https://app.example.com/health answers, with a certificate that is accepted" "ok    The certificate is good for more than 14 days" \
             "ok    http://app.example.com leads to HTTPS" "ok    The backup ran without an error the last time" "ok    The backup reports to your monitoring" \
             "ok    SSH accepts no passwords" " to look at."
@@ -955,6 +1124,8 @@ EOT
     mkdir -p /etc/systemd/system/my-app.service.d /etc/letsencrypt/live/app.example.com
     printf '%s\n' '[Service]' 'User=' 'ProtectSystem=no' 'CapabilityBoundingSet=~' 'SystemCallFilter=' 'Environment=COLOR=red "API_TOKEN=do not print" DB_PASSWORD_FILE=/x' > /etc/systemd/system/my-app.service.d/test.conf
     systemctl daemon-reload
+    # As it was in this guide until 2026-12-27
+    chmod 755 /opt/my-app
     systemctl disable -q my-app
     systemctl stop my-app my-app-backup.timer ptk-visitors
     out=$(checked 1 my-app)
@@ -968,7 +1139,11 @@ EOT
     systemctl enable -q --now my-app my-app-backup.timer
     visitors 90
     out=$(checked 1 my-app)
-    has_line "$out" "FIX   Nothing renews the certificate" "LOOK  Nobody gets a message when my-app-backup does not run any more" # the address is still the example
+    has_line "$out" "FIX   Every user of this server can read the program" 'Run: sudo chgrp my-app "/opt/my-app" && sudo chmod 750 "/opt/my-app"'
+    chgrp my-app /opt/my-app
+    chmod 750 /opt/my-app
+    out=$(checked 1 my-app)
+    has_line "$out" "ok    Only root and the account my-app can read the program" "FIX   Nothing renews the certificate" "LOOK  Nobody gets a message when my-app-backup does not run any more" # the address is still the example
     refuse 2 "is not an address that starts with https://" "$BY_HAND/linux/production-check.sh" my-app http://app.example.com
     refuse 2 "needs a name and the address" "$BY_HAND/linux/production-check.sh" my-app
     refuse 2 "There is neither" "$BY_HAND/linux/production-check.sh" ptk-nosuch https://app.example.com

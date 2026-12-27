@@ -83,6 +83,7 @@ check_service() {
         fix "It runs as root" "Create an account, and name it in $UNIT with User=. See: docs/by-hand/linux.md, step 2"
     else
         ok "It runs as the account $ACCOUNT"
+        [ ! -d "$FOLDER/current/" ] || audit_readers "$FOLDER/current/" "$FOLDER" "$ACCOUNT"
         [ "$RUNNING" == no ] || audit_listening
     fi
     score=$(systemd-analyze security "$NAME.service" --no-pager 2> /dev/null | sed -n 's/.*exposure level for .*: \([0-9.]*\) .*/\1/p' || true)
@@ -214,7 +215,7 @@ else
 fi
 echo
 echo "This server"
-audit_server
+if [ "$TYPE" == program ]; then audit_server "$FOLDER" "/var/lib/$NAME"; else audit_server "$FOLDER" "$(docker info -f '{{.DockerRootDir}}')"; fi
 echo
 audit_person
 audit_end "write the reason where the next person finds it"

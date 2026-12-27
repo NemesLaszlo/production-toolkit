@@ -14,6 +14,7 @@ TOOLKIT_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)
 
 # Reads NAME alone. The rest of service.conf may be broken or point to files that are gone.
 name_from_config() {
+    need_access "$1"
     [ -f "$1" ] || fail "The configuration file $1 does not exist." "Name the service instead: $0 --name NAME"
     sed -e '1s/^\xEF\xBB\xBF//' "$1" | sed -nE 's/^[[:space:]]*(LINUX_)?NAME[[:space:]]*=[[:space:]]*([^[:space:]]*)[[:space:]]*$/\1 \2/p' |
         sort -r | awk 'NR == 1 { print $NF }'

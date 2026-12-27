@@ -98,6 +98,7 @@ audit_program() {
     else
         ok "It runs as the account $ACCOUNT"
     fi
+    audit_readers "$(program_folder)" "$CONFIG_DIR" "$ACCOUNT" "${CONF[ACCOUNT]:-}"
     if [ "${CONF[HARDENING]}" == no ]; then
         fix "The sandbox is off" "Remove HARDENING=no from service.conf. When something fails then: docs/hardening.md"
     else
@@ -116,7 +117,7 @@ audit_backup() {
 }
 
 main() {
-    local config=./service.conf
+    local config=./service.conf entry folders
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --config)
@@ -132,6 +133,7 @@ main() {
     done
     need_root
     load_config "$config"
+    folders=("$CONFIG_DIR")
     is_installed || fail "$NAME is not installed." "Run: sudo $TOOLKIT_COMMAND install $NAME"
     if [ "$TYPE" != program ]; then
         find_docker
@@ -146,7 +148,14 @@ main() {
     audit_backup
     echo
     echo "This server"
-    audit_server
+    if [ "$TYPE" == program ]; then
+        folders+=("$WORKING_FOLDER" "/var/lib/$NAME" "${WRITABLE_PATHS[@]}")
+    else
+        # The volumes with a name are in the folder of Docker.
+        folders+=("$(docker info -f '{{.DockerRootDir}}')")
+        for entry in "${VOLUMES[@]}"; do [[ "$entry" != /* ]] || folders+=("${entry%%:*}"); done
+    fi
+    audit_server "${folders[@]}"
     if [ -z "$TIMER_LINES" ]; then
         echo
         audit_person

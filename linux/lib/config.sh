@@ -15,6 +15,7 @@ read_config() {
     local -A seen=()
     local -a entries=()
 
+    need_access "$1"
     [ -f "$1" ] || fail "The configuration file $1 does not exist." \
         "Create one with: sudo $TOOLKIT_COMMAND new NAME" "or name another file with --config."
     CONFIG_DIR=$(cd "$(dirname "$1")" && pwd -P)
