@@ -74,7 +74,7 @@ jobs:
   windows:
     name: Windows (${{ matrix.part }}, ${{ matrix.shell == 'pwsh' && 'PowerShell 7' || 'PowerShell 5.1' }})
     runs-on: windows-2025
-    timeout-minutes: ${{ matrix.part == 'ByHand' && 40 || 25 }}
+    timeout-minutes: ${{ matrix.part == 'ByHand' && 25 || 15 }} # they take 14 and at most 9
     strategy:
       fail-fast: false
       matrix:
