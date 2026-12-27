@@ -9,6 +9,8 @@ server. Ask whoever manages DNS. The toolkit is in `/opt/production-toolkit`, fr
 
 The commands differ between the two families of Linux. Take the block for yours.
 
+![The browser reaches the reverse proxy over HTTPS. The proxy passes the request to the application on 127.0.0.1, and tells it the real name and address. The direct way to the application is closed](../diagrams/reverse-proxy.png)
+
 ## 1 Install Apache
 
 It is called `apache2` on one family, and `httpd` on the other. The restart also interrupts other sites of this Apache for a moment.

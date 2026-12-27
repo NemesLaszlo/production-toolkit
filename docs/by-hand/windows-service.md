@@ -23,6 +23,8 @@ There are two ways, and your program decides which one:
 Windows only accepts a program as a service when it answers to the service manager. Any other program ends in error 1053, so a scheduled
 task that starts with the server runs it.
 
+![IIS takes the requests over HTTPS and passes them to your program on port 8080. A program written as a Windows service is started by Windows with an account of its own, and any other program by a scheduled task as LOCAL SERVICE](../diagrams/by-hand-windows.png)
+
 ## Get the toolkit
 
 Run everything in **Windows PowerShell**, opened with "Run as administrator":

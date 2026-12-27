@@ -9,6 +9,8 @@ This is the way with one command and one file, `service.conf`. To do and see eac
 `app.example.com`: use your own names. For a program that is no web application, or one in Node.js, Python or Java, follow
 [Windows service](windows-service.md).
 
+![An update: the checks run while the old version still works. Then the versions are exchanged. When the new one does not answer, the old one is started again](../diagrams/update.png)
+
 ## 1 Prepare IIS
 
 Once for each server. Open PowerShell with "Run as administrator":

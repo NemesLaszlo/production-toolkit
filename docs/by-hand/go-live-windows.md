@@ -13,6 +13,8 @@ Run everything in **Windows PowerShell**, opened with "Run as administrator", fr
 cd 'C:\Program Files\ToolkitScripts'
 ```
 
+![The page for your platform ends with an application that runs, has HTTPS and a backup. Go live has six steps: a safe server, a message when it is down, the backup comes back on another computer, the check, the first users, and what to do every month](../diagrams/go-live.png)
+
 ## 1 Make the server safe
 
 Once for each server.

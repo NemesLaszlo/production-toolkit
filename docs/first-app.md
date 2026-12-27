@@ -8,6 +8,8 @@ wrong. Two questions lead you to the right page. Then follow that page from top 
 There are two ways, and both end with the same kind of service. **Step by step:** you take a ready file or a small script for each step, and
 see what happens. **With one command:** you describe the application in `service.conf`, and one command does all steps.
 
+![Step by step, you take a ready file or a small script for each step. With one command, you describe the application in service.conf and the toolkit does all steps. Both ways end with the same kind of service](diagrams/two-ways.png)
+
 | You have | Step by step | With one command |
 |---|---|---|
 | A Linux server, and a program (.NET, Node.js, Python, Java, Go, ...) | [Deploy on Linux](by-hand/linux.md) | [Linux service](deploy/linux-service.md) |
@@ -59,7 +61,7 @@ On Windows it is `.\toolkit.ps1 new my-app`, in a PowerShell that was opened wit
 
 ## What happens during `install`
 
-![You change the version. The installer checks and downloads while the old version runs, then exchanges them. When the new one does not answer, the old one is started again](diagrams/update.png)
+![An update: the checks run while the old version still works. Then the versions are exchanged. When the new one does not answer, the old one is started again](diagrams/update.png)
 
 1. **It checks everything first.** Is the file correct, is the program there, can nobody else change it, can the image be
    downloaded? When something is wrong, it says what, and how to repair it. Nothing has changed.

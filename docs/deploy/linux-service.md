@@ -8,6 +8,8 @@ This is the way with one command and one file, `service.conf`. To do and see eac
 **You need** a server with systemd (Ubuntu, Debian, Rocky, AlmaLinux, RHEL) and `sudo`. The example is called `my-app` and
 listens on port 8080: use your own name and port.
 
+![install.sh reads service.conf once and writes the systemd files. systemd starts the program with its own account. The program writes only to its data folder](../diagrams/linux.png)
+
 ## 1 Get the toolkit
 
 On the server:

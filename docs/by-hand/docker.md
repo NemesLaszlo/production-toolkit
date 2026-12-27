@@ -11,6 +11,8 @@ There is also a shorter way, in which one file, `service.conf`, describes everyt
 a registry such as `ghcr.io`. The example is called `my-app` and listens on port 8080 in the container. On Windows, run the scripts for
 the image in Git Bash.
 
+![The container comes from the registry and runs as compose.yaml says. It writes to a volume. Every night, one job copies the volume to /var/backups/my-app, and a second one takes the copies to another place](../diagrams/by-hand-docker.png)
+
 ## 1 Build the image
 
 On your computer, get the toolkit, copy the [Dockerfile for your language](../../docker/README.md) next to your code, and change the lines

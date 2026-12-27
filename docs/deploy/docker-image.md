@@ -11,6 +11,8 @@ macOS, `brew install bash` first.
 
 You have an image already? Check it as in [step 3](#3-build-and-check-it), and go on with [step 5](#5-run-it-on-a-server).
 
+![Your code and a Dockerfile become an image with a version. It is checked and scanned, and published only when nothing is wrong. Then your server or cluster runs this version](../diagrams/image.png)
+
 ## 1 Get the toolkit
 
 On your computer:

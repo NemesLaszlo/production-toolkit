@@ -88,7 +88,7 @@ to an application that people can rely on, on [Linux](docs/production/linux.md),
 
 ## How it works
 
-[![One server, or several behind a load balancer: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS, with several servers through a load balancer, then nginx, Apache, IIS or a Gateway](docs/diagrams/overview.png)](docs/choosing.md)
+[![One server, or several behind a load balancer: step by step, or with service.conf and one command. systemd runs the application on Linux, and a scheduled task, a Windows service or IIS on Windows. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS, with several servers through a load balancer, then nginx, Apache, IIS or a Gateway](docs/diagrams/overview.png)](docs/choosing.md)
 
 On Linux, the installer writes a systemd unit, and nothing of the toolkit runs afterwards. On Windows, a scheduled task
 runs a small script that restarts the program, keeps its log and stops it properly. On Kubernetes, the cluster does this work,
@@ -96,7 +96,7 @@ and the chart gives it the right settings.
 
 ### An update
 
-[![You change the version. The installer checks and downloads while the old version runs, then exchanges them. When the new one does not answer, the old one is started again](docs/diagrams/update.png)](docs/operations.md#update)
+[![An update: the checks run while the old version still works. Then the versions are exchanged. When the new one does not answer, the old one is started again](docs/diagrams/update.png)](docs/operations.md#update)
 
 Everything that can fail comes first. The interruption is the time that the new version needs to start. When it does not
 answer, the old one is started again.

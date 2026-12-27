@@ -2,7 +2,7 @@
 
 Why the toolkit is built the way it is, for everybody who wants to change it or build something similar.
 
-![One server, or several behind a load balancer: service.conf and install.sh with systemd on Linux, or install.ps1 with Task Scheduler or a Windows service. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](diagrams/overview.png)
+![One server, or several behind a load balancer: step by step, or with service.conf and one command. systemd runs the application on Linux, and a scheduled task, a Windows service or IIS on Windows. A cluster: values.yaml and the Helm chart on Kubernetes. Users come in over HTTPS through nginx, Apache, IIS or a Gateway](diagrams/overview.png)
 
 ## Decisions
 
@@ -104,7 +104,7 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 
 ## Tests
 
-![Every pull request runs the code checks, five Linux distributions, Windows with both PowerShell editions, Kubernetes, the proxies, and the AI parts with real databases](diagrams/pipeline.png)
+![Every pull request runs the code checks, five Linux distributions, Windows with both PowerShell editions, Kubernetes, the images and proxies, the AI parts with real databases, and the commands of the pages step by step](diagrams/pipeline.png)
 
 | | Runs on | Covers |
 |---|---|---|

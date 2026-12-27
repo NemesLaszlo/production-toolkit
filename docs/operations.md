@@ -15,7 +15,7 @@ and has at least one digit: `1.4.0`, `v1.4.0`, `1355`. When a Compose file names
 
 ![What the installer does](diagrams/install.png)
 
-![You change the version. The installer checks and downloads while the old version runs, then exchanges them. When the new one does not answer, the old one is started again](diagrams/update.png)
+![An update: the checks run while the old version still works. Then the versions are exchanged. When the new one does not answer, the old one is started again](diagrams/update.png)
 
 The order is the point. The new image is downloaded, the Compose file checked and the rights examined **while the old
 version still serves its users**. The service is down only from the stop of the old version to the start of the new one.

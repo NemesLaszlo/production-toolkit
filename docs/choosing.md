@@ -1,6 +1,6 @@
 # Which way to run it
 
-![Which way to run it](diagrams/choosing.png)
+![Questions that lead to a type. With an image: docker, or compose for several containers. Without one: program, a native Windows service, or iis. With several servers: Kubernetes or a load balancer](diagrams/choosing.png)
 
 ## The short answer
 

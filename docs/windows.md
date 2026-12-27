@@ -7,7 +7,7 @@ program. This page is for looking things up. For a whole server, from the firewa
 Works in Windows PowerShell 5.1, which every Windows has, and in PowerShell 7. Every part is tested in both, on Windows Server
 2025.
 
-![An ordinary program becomes a scheduled task, a program written as a Windows service becomes a service, a container becomes a task](diagrams/windows-types.png)
+![A web application becomes a site in IIS, an ordinary program a scheduled task, a program written as a Windows service a service, and a container a task](diagrams/windows-types.png)
 
 ## Commands
 
