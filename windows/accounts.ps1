@@ -79,9 +79,9 @@ function Initialize-OwnAccount($Plan) {
 }
 
 # $Next is the version that runs from now on, or nothing. The rights go first: icacls.exe does not know the number of an account that is gone.
-# The program can have written something into the profile of its account, a folder below C:\Users. So that stays, unless Windows has created it
-# after $Since, for an installation that failed. Returns it when it is still there.
-function Remove-OwnAccount($Plan, $Next, [DateTime]$Since = [DateTime]::MaxValue) {
+# The profile of the account, a folder below C:\Users, stays: the program can have written something into it, and Windows can keep it open until the
+# next restart, also when nothing runs any more. Returns this folder when there is one.
+function Remove-OwnAccount($Plan, $Next) {
     if (-not (Test-OwnAccount $Plan)) { return }
     $sid = Get-PlanSid $Plan
     if (-not $sid -or ($Next -and (Get-PlanSid $Next) -eq $sid)) { return }
@@ -89,12 +89,7 @@ function Remove-OwnAccount($Plan, $Next, [DateTime]$Since = [DateTime]::MaxValue
     Set-BatchRight $sid $false
     Remove-LocalUser -SID $sid
     $userProfile = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"
-    if (-not $userProfile -or -not (Test-Path -LiteralPath $userProfile.LocalPath)) { return }
-    $new = (Get-Item -LiteralPath $userProfile.LocalPath -Force).CreationTime -ge $Since
-    # Windows can still hold the profile of a program that has just ended.
-    for ($try = 0; $new -and $try -lt 20 -and (Test-Path -LiteralPath $userProfile.LocalPath); $try++) {
-        if ($try) { Start-Sleep -Milliseconds 500 }
-        $userProfile | Remove-CimInstance -ErrorAction SilentlyContinue
-    }
-    if (Test-Path -LiteralPath $userProfile.LocalPath) { return $userProfile.LocalPath }
+    if ($userProfile -and (Test-Path -LiteralPath $userProfile.LocalPath)) { return $userProfile.LocalPath }
 }
+
+function Get-ProfileCommand([string]$Path) { return "Get-CimInstance Win32_UserProfile | Where-Object LocalPath -eq '$Path' | Remove-CimInstance" }
