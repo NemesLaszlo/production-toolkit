@@ -49,7 +49,7 @@ Does the server have a second disk? Then read [On a second disk](#on-a-second-di
 
 ```powershell
 $null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.0.0' -Force
-Copy-Item .\publish\* 'C:\Program Files\my-app\releases\1.0.0' -Recurse      # the files that you have copied to the server
+Copy-Item .\publish\* 'C:\Program Files\my-app\releases\1.0.0' -Recurse -Force      # the files that you have copied to the server
 ```
 
 ## 3 Create the settings
@@ -110,7 +110,7 @@ server, give each one an account of its own: [Accounts](../windows.md#accounts).
 
 ```powershell
 $null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.1.0' -Force
-Copy-Item .\publish\* 'C:\Program Files\my-app\releases\1.1.0' -Recurse
+Copy-Item .\publish\* 'C:\Program Files\my-app\releases\1.1.0' -Recurse -Force
 .\toolkit.ps1 update my-app 1.1.0
 ```
 

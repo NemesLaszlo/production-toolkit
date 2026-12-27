@@ -129,7 +129,7 @@ $null = New-Item -ItemType Directory "$app\releases\1.0.0", "$app\data" -Force
 Each version gets a folder of its own. Windows cannot overwrite a program that runs, and the way back needs the old files:
 
 ```powershell
-Copy-Item C:\Temp\publish\* "$app\releases\1.0.0" -Recurse
+Copy-Item C:\Temp\publish\* "$app\releases\1.0.0" -Recurse -Force
 ```
 
 Later, the program gets an account of its own, and this account gets its rights. This is who can do what then:
@@ -272,7 +272,7 @@ still runs:
 
 ```powershell
 $null = New-Item -ItemType Directory "$app\releases\1.1.0" -Force
-Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse
+Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse -Force
 ```
 
 Then change over:
@@ -520,7 +520,7 @@ still runs:
 
 ```powershell
 $null = New-Item -ItemType Directory "$app\releases\1.1.0" -Force
-Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse
+Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse -Force
 ```
 
 Then change over:

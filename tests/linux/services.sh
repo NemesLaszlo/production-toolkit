@@ -304,11 +304,12 @@ test_program_from_new_to_uninstall_by_name() {
     expect "  removed  ./releases/v1.1-rc.1" "$TOOLKIT" history ptk-first
     refuse 2 "Only root can open $dir. Run it with sudo." as_foreigner "$TOOLKIT" show ptk-first
     # The account was deleted, as uninstall says, and the folder is still closed for its number. It can be installed again, and gets another number.
-    number=$(id -g ptk-first)
     userdel ptk-first
     # Open for a group that exists: it stays as it is, and nobody is told to open it for everybody.
     chgrp ptk-between "$dir"
     refuse 2 "The group ptk-between can open $dir" "$TOOLKIT" check ptk-first
+    # A group that no account has, because some systems give the number that is free to the next account.
+    number=54321
     chgrp "$number" "$dir"
     expect "ptk-first is running" "$TOOLKIT" install ptk-first
     [ "$(id -g ptk-first)" -ne "$number" ] || die "the new account has the old number, so this proves nothing"

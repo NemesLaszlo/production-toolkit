@@ -133,7 +133,7 @@ Describe 'An ASP.NET Core application in IIS' {
         $null = Invoke-Toolkit 'install', 'ptk-site'
         & $appcmd list site ptk-site /text:logFile.directory | Should -Be "$folder\logs"
         Get-Page "https://$hostName/visitor" -Head | Should -Match '^HTTP/\S+ 401'
-        Get-Page "https://$hostName/visitor" -Login "ptk-visitor:$password" | Should -Be "$env:COMPUTERNAME\ptk-visitor"
+        Get-PageAs "https://$hostName/visitor" ptk-visitor $password | Should -Be "$env:COMPUTERNAME\ptk-visitor"
         Get-Reader "$folder\releases\1.1.0\app.dll" | Should -Be 'S-1-5-18', 'S-1-5-32-544', (Get-AccountSid 'IIS AppPool\ptk-site')
     }
 

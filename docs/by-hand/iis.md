@@ -185,7 +185,7 @@ $null = New-Item -ItemType Directory "$app\releases\1.0.0", "$app\data", "$app\l
 Each version gets a folder of its own. That is what makes the way back possible, and no file is locked at an update:
 
 ```powershell
-Copy-Item C:\Temp\publish\* "$app\releases\1.0.0" -Recurse
+Copy-Item C:\Temp\publish\* "$app\releases\1.0.0" -Recurse -Force
 ```
 
 **`C:\inetpub` stays where it is.** Microsoft does not support moving this folder away: IIS keeps the history of its settings there, and
@@ -387,7 +387,7 @@ still runs:
 
 ```powershell
 $null = New-Item -ItemType Directory "$app\releases\1.1.0" -Force
-Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse
+Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse -Force
 ```
 
 It gets the rights of the folder `releases` by itself.
