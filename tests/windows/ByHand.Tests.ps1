@@ -246,7 +246,7 @@ Describe 'IIS by hand' -Tag ByHandIis {
         $null = New-Item -ItemType Directory "$work\source", "$work\files" -Force
         # The lines of the page for the sign-in, before and after builder.Build(). With them, every address answers with the error 500 as long
         # as the sign-in is not switched on in IIS. So they wait for a variable.
-        $services, $pages = (Get-GuideBlock (Join-Path $repo 'docs\by-hand\iis.md') 'csharp' | Where-Object Heading -eq 'Sign in with a Windows account').Text -split '// after builder\.Build\(\)'
+        $services, $pages = (Get-GuideBlock (Join-Path $repo 'docs\by-hand\iis.md') 'csharp' | Where-Object Heading -eq 'Windows Authentication').Text -split '// after builder\.Build\(\)'
         # It says which version it is, who it is, what it was told, and where it can write.
         $code = @'
 using Microsoft.AspNetCore.Authentication.Negotiate;
@@ -357,7 +357,7 @@ app.Run();
     }
 
     It 'signs in a Windows account at /me, and answers at /health without one' {
-        $null = Invoke-Step 'Sign in with a Windows account' 1, 2
+        $null = Invoke-Step 'Windows Authentication' 1, 2
         & "$toolkit\by-hand\windows\set-pool-variable.ps1" my-app SIGN_IN yes
         Wait-Answer { Get-Page 'https://app.example.com/me' -Head } 'HTTP/* 401*'
         Get-Page 'https://app.example.com/me' -Head | Should -Match '(?m)^WWW-Authenticate: (Negotiate|NTLM)'
@@ -810,6 +810,7 @@ Describe 'HTTPS in front of a program by hand' -Tag ByHandService {
         $reason = 'It opens a window. The test writes into the file itself.'
         Assert-Complete @{
             'Get the toolkit, block 1' = $clone
+            'Remove the task, block 3' = 'Windows can keep the profile open until a restart, and the runner cannot restart.'
             '3 Settings and passwords, block 3' = $reason
             '2 Settings and passwords, block 2' = $reason
             '3 The file that starts it, block 2' = $reason

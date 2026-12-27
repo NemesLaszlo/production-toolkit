@@ -4,6 +4,7 @@ $windows = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'wi
 . (Join-Path $windows 'lib.ps1')
 . (Join-Path $windows 'config.ps1')
 . (Join-Path $windows 'checks.ps1')
+. (Join-Path $windows 'accounts.ps1')
 
 $AppCmd = "$System32\inetsrv\appcmd.exe"
 
@@ -102,59 +103,6 @@ function Get-CurrentAccount([string]$Name) {
         if ($account -match '\AS-1-') { $account } else { try { Get-AccountSid $account } catch { $account } }
     }
     return Get-TaskAccount $(if (-not $sid -or 'S-1-5-18', 'S-1-5-20' -contains $sid) { 'S-1-5-19' } else { $sid })
-}
-
-# 48 characters that nobody sees. The first four are there because Windows can ask for a letter of each kind, a digit and a sign.
-# "New-Object" in the place of "new" would write them into the event log of a server that logs what modules do.
-function New-RandomPassword {
-    $bytes = New-Object byte[] 33
-    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $random.GetBytes($bytes) } finally { $random.Dispose() }
-    return [Net.NetworkCredential]::new('', 'aZ9!' + [Convert]::ToBase64String($bytes)).SecurePassword
-}
-
-# In no group, so it has the rights of an ordinary user and nothing else.
-function New-ProgramAccount([string]$Name) {
-    # PowerShell 7 cannot run New-LocalUser itself, and hands it to Windows PowerShell.
-    if ($PSVersionTable.PSVersion.Major -ge 6) { Import-Module Microsoft.PowerShell.LocalAccounts -UseWindowsPowerShell -Force -WarningAction SilentlyContinue }
-    $null = New-LocalUser -Name $Name -Password (New-RandomPassword) -Description $AccountMarker -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
-}
-
-# A task can only start with an account that has the right "Log on as a batch job". This adds one line to the rights of this server, and
-# leaves all others as they are.
-function Add-BatchRight([string]$Sid) {
-    $rights = Add-Type -PassThru -Name Rights -Namespace Ptk -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential)] struct Text { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
-[StructLayout(LayoutKind.Sequential)] struct Attributes { public int Length; public IntPtr Root; public IntPtr Name; public int Flags; public IntPtr Descriptor; public IntPtr Quality; }
-[DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref Attributes attributes, uint access, out IntPtr policy);
-[DllImport("advapi32.dll")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, Text[] rights, uint count);
-[DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
-[DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
-public static int Add(byte[] sid, string right) {
-    IntPtr policy;
-    Attributes attributes = new Attributes();
-    uint status = LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x810, out policy); // POLICY_LOOKUP_NAMES, POLICY_CREATE_ACCOUNT
-    if (status != 0) return LsaNtStatusToWinError(status);
-    IntPtr buffer = Marshal.StringToHGlobalUni(right);
-    try {
-        Text text = new Text();
-        text.Buffer = buffer;
-        text.Length = (ushort)(right.Length * 2);
-        text.MaximumLength = (ushort)(right.Length * 2 + 2);
-        status = LsaAddAccountRights(policy, sid, new Text[] { text }, 1);
-        return status == 0 ? 0 : LsaNtStatusToWinError(status);
-    } finally {
-        Marshal.FreeHGlobal(buffer);
-        LsaClose(policy);
-    }
-}
-'@
-    $number = [Security.Principal.SecurityIdentifier]$Sid
-    $bytes = New-Object byte[] $number.BinaryLength
-    $number.GetBinaryForm($bytes, 0)
-    # The class comes with the ones inside of it.
-    $code = ($rights | Where-Object { $_.Name -eq 'Rights' })::Add($bytes, 'SeBatchLogonRight')
-    if ($code) { throw "Windows did not give the account the right `"Log on as a batch job`": $((New-Object ComponentModel.Win32Exception $code).Message)" }
 }
 
 # The line with the version, in the text of start.cmd. Exactly one, otherwise an update would change something else.

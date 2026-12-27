@@ -38,6 +38,13 @@ BeforeAll {
         }
     }
     function Test-Running([string]$Name) { $state = Get-RunState $Name; return $state -and $state.State -eq 'running' }
+    # The account that the installer has created for a service, or nothing
+    function Get-OwnSid([string]$Name) { return "$(Get-LocalUser $Name -ErrorAction SilentlyContinue | ForEach-Object { $_.SID })" }
+    # The accounts with the right "Log on as a batch job", by name or by number
+    function Get-BatchRight {
+        $null = secedit.exe /export /areas USER_RIGHTS /cfg "$TestDrive\rights.inf"
+        return "$(Get-Content "$TestDrive\rights.inf" | Where-Object { $_ -like 'SeBatchLogonRight*' })"
+    }
     function Get-Log([string]$Name) { return (Get-LogTail $Name 200) -join "`n" }
 
     # A web server that counts its visits, in few lines. HttpListener would need a reservation for the account.
@@ -70,7 +77,12 @@ Describe 'A program as a scheduled task' -Tag Task {
     It 'runs with few rights, stops cleanly and keeps its data' {
         $folder = New-App 'ptk-web' 'ENV=PORT=18080', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18080/' $script:web
         Install-App 'ptk-web' | Should -BeLike '*ptk-web is running*'
-        Get-Log 'ptk-web' | Should -BeLike '*user: S-1-5-19*'
+        $sid = Get-OwnSid 'ptk-web'
+        $sid | Should -BeLike 'S-1-5-21-*'
+        Get-Log 'ptk-web' | Should -BeLike "*user: $sid*"
+        Get-BatchRight | Should -Match "ptk-web|$sid"
+        # The line below this one always names "None", in which every account is.
+        @(net.exe user ptk-web) -match '^Local Group Memberships\s*$' | Should -Not -BeNullOrEmpty
         (Invoke-Script "$windows\service.ps1" 'status', 'ptk-web').Output | Should -BeLike '*running*'
         $null = Invoke-Checked "$windows\service.ps1" 'restart', 'ptk-web'
         Wait-Until { try { (Invoke-WebRequest http://127.0.0.1:18080/ -UseBasicParsing).Content -eq 'Hello!' } catch { $false } }
@@ -80,6 +92,50 @@ Describe 'A program as a scheduled task' -Tag Task {
         Get-ServiceTask 'ptk-web' | Should -BeNullOrEmpty
         Test-Path (Get-InstallFolder 'ptk-web') | Should -BeFalse
         Test-Path "$folder\data\visits" | Should -BeTrue
+        Get-OwnSid 'ptk-web' | Should -BeNullOrEmpty
+        Get-BatchRight | Should -Not -Match "ptk-web|$sid"
+        foreach ($path in $folder, "$folder\data") { Get-Reader $path | Should -Not -Contain $sid }
+    }
+
+    It 'reads after an update what it has encrypted before' {
+        $folder = New-App 'ptk-keys' 'ENV=VERSION=1', 'WRITABLE_PATH=./data' @'
+Add-Type -AssemblyName System.Security
+$file = "$PSScriptRoot\data\key"
+if (-not (Test-Path $file)) { [IO.File]::WriteAllBytes($file, [Security.Cryptography.ProtectedData]::Protect([byte[]](1, 2, 3), $null, 'CurrentUser')) }
+try { "version $env:VERSION reads: $([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($file), $null, 'CurrentUser') -join ',')" } catch { "version $env:VERSION fails: $_" }
+Start-Sleep 1000
+'@
+        $null = Install-App 'ptk-keys'
+        Wait-Until { (Get-Log 'ptk-keys') -like '*version 1 reads: 1,2,3*' }
+        (Get-Content "$folder\service.conf") -replace 'VERSION=1', 'VERSION=2' | Set-Content "$folder\service.conf"
+        $null = Install-App 'ptk-keys'
+        Wait-Until { (Get-Log 'ptk-keys') -like '*version 2 *' }
+        Get-Log 'ptk-keys' | Should -BeLike '*version 2 reads: 1,2,3*'
+    }
+
+    It 'reads its own passwords, and not those of another application' {
+        foreach ($name in 'ptk-one', 'ptk-two') {
+            $folder = New-App $name "ENV_FILE=./$name.env" @'
+"mine: $env:SECRET"
+foreach ($name in 'ptk-one', 'ptk-two') {
+    foreach ($file in "$name.env", 'app.ps1') { try { $null = Get-Content "$PSScriptRoot\..\$name\$file" -ErrorAction Stop; "open: $name $file." } catch { "closed: $name $file." } }
+}
+'done'
+Start-Sleep 1000
+'@
+            Set-Content "$folder\$name.env" "SECRET=of $name"
+            # As "new" leaves it: the account is not there yet.
+            $null = icacls.exe "$folder\$name.env" /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F'
+            $null = Install-App $name
+        }
+        # The first one has looked before the second one was there.
+        $null = Invoke-Checked "$windows\service.ps1" 'restart', 'ptk-one'
+        foreach ($name in 'ptk-one', 'ptk-two') {
+            $other = if ($name -eq 'ptk-one') { 'ptk-two' } else { 'ptk-one' }
+            Wait-Until { (Get-LogTail $name 1) -like '*done*' }
+            $log = (Get-LogTail $name 6) -join "`n"
+            foreach ($line in "mine: of $name", "open: $name $name.env.", "open: $name app.ps1.", "closed: $other $other.env.", "closed: $other app.ps1.") { $log | Should -BeLike "*$line*" }
+        }
     }
 
     It 'asks HEALTH_URL past the proxy of a company network' {
@@ -193,7 +249,8 @@ Start-Sleep 1000
             # Below C:\Program Files, every user can read. The first installation ends that.
             Get-Reader "$folder\releases\1.0.0" | Should -Contain 'S-1-5-32-545'
             Invoke-Toolkit 'install', 'ptk-kit' | Should -BeLike "*Closing $folder`:*ptk-kit is running*"
-            foreach ($path in $folder, "$folder\releases\1.0.0\version.txt") { Get-Reader $path | Should -Be 'S-1-5-18', 'S-1-5-19', 'S-1-5-32-544' }
+            $readers = 'S-1-5-18', 'S-1-5-32-544', (Get-OwnSid 'ptk-kit') | Sort-Object
+            foreach ($path in $folder, "$folder\releases\1.0.0\version.txt") { Get-Reader $path | Should -Be $readers }
             & $ask | Should -Be '1.0.0'
             $null = Invoke-Toolkit 'update', 'ptk-kit', '1.1.0'
             & $ask | Should -Be '1.1.0'
@@ -226,7 +283,7 @@ Start-Sleep 1000
             $audit = Invoke-Script "$repo\toolkit.ps1" 'audit', 'ptk-kit'
             0, 1 | Should -Contain $audit.Code -Because "$($audit.Output) $($audit.Error)"
             foreach ($line in 'What is installed is what service.conf says', 'It runs and starts*', '*18085/ answers', 'Each version has a folder*', 'No secret in ENV*', 'Only administrators and the service can read*',
-                'It runs as LOCAL SERVICE', 'Ordinary users of this server cannot read the program', 'It listens only on this server') { $audit.Output | Should -BeLike "*  ok    $line*" }
+                'It runs as ptk-kit', 'Ordinary users of this server cannot read the program', 'It listens only on this server') { $audit.Output | Should -BeLike "*  ok    $line*" }
             $audit.Output | Should -BeLike '*LOOK  There is no job named ptk-kit-backup*This server*Only a person can tell*'
             Add-Content "$folder\service.conf" 'ENV=API_TOKEN=hidden-value'
             Invoke-Toolkit @('audit', 'ptk-kit') 1 | Should -BeLike '*FIX   service.conf, its secrets, or the toolkit have changed*'
@@ -241,7 +298,7 @@ Start-Sleep 1000
             Invoke-Toolkit 'install', 'ptk-kit' | Should -Not -BeLike '*Closing *'
             Get-Reader $folder | Should -Contain 'S-1-5-32-545'
             Assert-ClosedByAudit 'ptk-kit'
-            Get-Reader "$folder\releases\1.1.0\version.txt" | Should -Be 'S-1-5-18', 'S-1-5-19', 'S-1-5-32-544'
+            Get-Reader "$folder\releases\1.1.0\version.txt" | Should -Be $readers
             $null = Invoke-Toolkit 'restart', 'ptk-kit'
             & $ask | Should -Be '1.1.0'
 
@@ -258,11 +315,12 @@ Start-Sleep 1000
         }
     }
 
-    It 'leaves nothing behind when the first installation fails' {
+    It 'removes everything when the first installation fails, and says how the profile goes' {
         $null = New-App 'ptk-first' @() '"I am broken"; exit 5'
-        Install-App 'ptk-first' 1 | Should -BeLike '*I am broken*It was removed again*'
+        Install-App 'ptk-first' 1 | Should -BeLike "*I am broken*until the next restart*LocalPath -eq 'C:\Users\ptk-first*' | Remove-CimInstance*It was removed again*"
         Get-ServiceTask 'ptk-first' | Should -BeNullOrEmpty
         Test-Path (Get-InstallFolder 'ptk-first') | Should -BeFalse
+        Get-OwnSid 'ptk-first' | Should -BeNullOrEmpty
     }
 
     It 'refuses a folder that other users can change, and lets the old version run' {
@@ -314,32 +372,35 @@ Start-Sleep 1000
             # A script with a credential needs a PowerShell of its own.
             function Install-WithLogin([string]$Text) {
                 $code = "`$p = ConvertTo-SecureString '$Text' -AsPlainText -Force; " +
-                    "& '$repo\windows\install.ps1' -Config '$root\ptk-user\service.conf' -Credential (New-Object pscredential 'ptk-user', `$p); exit `$LASTEXITCODE"
+                    "& '$repo\windows\install.ps1' -Config '$root\ptk-login\service.conf' -Credential (New-Object pscredential 'ptk-user', `$p); exit `$LASTEXITCODE"
                 return Invoke-Code $code
             }
-            $folder = New-App 'ptk-user' 'WRITABLE_PATH=./data' '"user: $env:USERNAME"; Start-Sleep 1000'
-            $null = Install-App 'ptk-user'
-            $id = (Get-RunState 'ptk-user').ProcessId
+            $folder = New-App 'ptk-login' 'WRITABLE_PATH=./data' '"user: $env:USERNAME"; Start-Sleep 1000'
+            $null = Install-App 'ptk-login'
+            $id = (Get-RunState 'ptk-login').ProcessId
+            $before = Get-OwnSid 'ptk-login'
             Add-Content "$folder\service.conf" 'ACCOUNT=ptk-user'
-            Install-App 'ptk-user' 2 | Should -BeLike '*needs its password*'
+            Install-App 'ptk-login' 2 | Should -BeLike '*needs its password*'
             $result = Install-WithLogin 'wrong'
             $result.Code | Should -Be 2 -Because $result.Output
             $result.Output | Should -BeLike '*does not accept the password*'
             $result = Install-WithLogin $password
             $result.Code | Should -Be 2 -Because $result.Output
             $result.Output | Should -BeLike "*lacks the right 'Log on as a batch job'*"
-            (Get-RunState 'ptk-user').ProcessId | Should -Be $id
+            (Get-RunState 'ptk-login').ProcessId | Should -Be $id
             # This group has the right on every Windows.
             $null = net.exe localgroup ((Get-LocalGroup -SID 'S-1-5-32-559').Name) ptk-user /add
             $result = Install-WithLogin $password
             $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-            Get-Log 'ptk-user' | Should -BeLike '*user: ptk-user*'
-            # LOCAL SERVICE, the account before, has lost its rights.
-            foreach ($path in (Get-InstallFolder 'ptk-user'), "$folder\data") {
-                Get-Reader $path | Should -Not -Contain 'S-1-5-19'
+            Get-Log 'ptk-login' | Should -BeLike '*user: ptk-user*'
+            # The account of its own is gone, with its rights.
+            $before | Should -Not -BeNullOrEmpty
+            Get-OwnSid 'ptk-login' | Should -BeNullOrEmpty
+            foreach ($path in (Get-InstallFolder 'ptk-login'), "$folder\data") {
+                Get-Reader $path | Should -Not -Contain $before
             }
         } finally {
-            Remove-App 'ptk-user'
+            Remove-App 'ptk-login'
             $null = net.exe user ptk-user /delete
         }
     }
@@ -364,7 +425,8 @@ Describe 'A scheduled job' -Tag Job {
         Install-App 'ptk-job' | Should -BeLike '*Next run*'
         Test-Path "$folder\data\runs" | Should -BeFalse
         $null = Invoke-Checked "$windows\service.ps1" 'start', 'ptk-job'
-        Wait-Until { Test-Path "$folder\data\runs" }
+        # The first start of a new account: Windows creates its profile, which took up to 26 seconds on a runner.
+        Wait-Until { Test-Path "$folder\data\runs" } 60
         Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
         Invoke-Toolkit 'stop', 'ptk-job' | Should -BeLike '*Its next run: *'
         Invoke-Toolkit 'status', 'ptk-job' | Should -BeLike '*NextRun*'

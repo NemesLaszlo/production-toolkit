@@ -57,8 +57,8 @@ ARGUMENT=Hello "World", 100% $HOME
 | `ALLOW_LOW_PORTS` | `no` | Linux: `yes` lets the program use ports below 1024 without root |
 | `NATIVE_SERVICE` | `no` | `yes` when the program was written as a service. Linux: it reports its start with `sd_notify`. Windows: it speaks the protocol of Windows services, see [Windows](windows.md#native-services) |
 
-Without `ACCOUNT`, Linux creates a system account with the name of the service, and Windows uses `LOCAL SERVICE`, or
-`NT SERVICE\<name>` for a native service.
+Without `ACCOUNT`, each service gets an account of its own. Linux creates a system account with the name of the service, and Windows a local account with
+this name, or `NT SERVICE\<name>` for a native service. [Accounts on Windows](windows.md#accounts)
 
 ## TYPE=docker
 

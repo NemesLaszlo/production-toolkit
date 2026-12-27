@@ -124,7 +124,7 @@ function Test-Secret($Plan) {
 
 function Test-ServiceAccount($Plan) {
     $account = $Plan.Account
-    $sid = try { Get-AccountSid $account } catch { '' }
+    $sid = try { Get-PlanSid $Plan } catch { '' }
     if ($sid -eq 'S-1-5-18') { Write-Fix 'It runs as SYSTEM, which may do everything on this server' 'Remove ACCOUNT from service.conf: the service then gets an account with few rights'; return }
     Write-Ok "It runs as $account"
     Test-ProgramReader $Plan.Folder (Get-PlanValue $Plan 'WorkingFolder' $Plan.Folder) $account -Installed
@@ -133,7 +133,7 @@ function Test-ServiceAccount($Plan) {
             Where-Object { $_.Type -eq 'program' -and $_.Account -eq $account } | ForEach-Object { $_.Name })
     if ($others) {
         Write-Look "These services run as $account too, so each can read the files and secrets of the others: $($others -join ', ')" `
-            'When they must not: a managed account for each, ACCOUNT=DOMAIN\name$, see docs/windows.md#accounts'
+            "Remove ACCOUNT from service.conf: each service then gets an account of its own. Then run: $ToolkitCommand install $($Plan.Name)"
     }
 }
 

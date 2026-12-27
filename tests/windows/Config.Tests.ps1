@@ -27,8 +27,19 @@ Describe 'service.conf' {
         $plan = Get-ProgramPlan 'ARGUMENT=--port', 'ARGUMENT=5000'
         $plan.Program | Should -Be "$work\app.exe"
         $plan.Arguments | Should -Be '--port', '5000'
-        $plan.Account | Should -Be 'LOCAL SERVICE'
-        (Get-ProgramPlan 'NATIVE_SERVICE=yes').Account | Should -Be 'NT SERVICE\app'
+        $plan.Account, $plan.OwnAccount | Should -Be 'app', $true
+        (Get-ProgramPlan 'NATIVE_SERVICE=yes') | ForEach-Object { $_.Account, $_.OwnAccount } | Should -Be 'NT SERVICE\app', $false
+        (Get-ProgramPlan 'ACCOUNT=LOCAL SERVICE') | ForEach-Object { $_.Account, $_.OwnAccount } | Should -Be 'LOCAL SERVICE', $false
+    }
+
+    It 'gives two services with long names two accounts, with names that Windows takes' {
+        Get-OwnAccountName 'a-name-of-twenty-cha' | Should -Be 'a-name-of-twenty-cha'
+        $names = 'customer-portal-backup-files', 'customer-portal-backup-database' | ForEach-Object { Get-OwnAccountName $_ }
+        $names[0] | Should -Be (Get-OwnAccountName 'customer-portal-backup-files')
+        $names[0] | Should -Not -Be $names[1]
+        foreach ($name in $names) { $name | Should -Match '\Acustomer-po-[0-9a-f]{8}\z' }
+        # The longest name that is allowed. Windows takes 48 characters.
+        (Get-OwnMarker ('a' * 31)).Length | Should -BeLessOrEqual 48
     }
 
     It 'does not print what is in a Compose file' {
@@ -329,10 +340,10 @@ Describe 'new.ps1' {
             $plan.WorkingFolder | Should -Be "$folder\releases\1.0.0"
             $plan.Environment | Should -Be 'PORT=8081', "DATA_FOLDER=$folder\data"
         }
-        # Nobody but administrators, Windows, and the service when it reads the file itself
+        # Nobody but administrators and Windows. The installer adds the account of a program.
         $readers = (Get-Rule "$folder\my-app.env").IdentityReference.Value | Sort-Object
         # Without administrator rights, also the user, who could not fill in the file otherwise.
-        $expected = @('S-1-5-18', 'S-1-5-32-544') + @(if ($Type -eq 'program') { 'S-1-5-19' }) + @(if (-not (Test-Administrator)) { Get-MySid })
+        $expected = @('S-1-5-18', 'S-1-5-32-544') + @(if (-not (Test-Administrator)) { Get-MySid })
         $readers | Should -Be ($expected | Sort-Object)
         Read-File "$folder\service.conf" | Should -Not -Match '[^\x20-\x7e\n]'
     }
@@ -464,6 +475,112 @@ Describe 'What the installed service is compared with' {
             foreach ($key in $change.Keys) { $other[$key] = $change[$key] }
             Test-SamePlan $installed $other | Should -BeFalse -Because ($change | ConvertTo-Json)
         }
+    }
+}
+
+Describe 'Waiting for the new version' {
+    BeforeAll {
+        . (Get-ScriptFunction "$repo\windows\install.ps1" '\AWait-Ready\z')
+        $script:logs = Join-Path $TestDrive 'logs'
+        $null = New-Item -ItemType Directory $logs
+        Mock Get-LogFolder { return $logs }
+        Mock Get-RequestFile { return "$logs\request.txt" }
+        Mock Start-Sleep { }
+        $script:plan = [pscustomobject]@{ Name = 'app'; Type = 'program'; Native = $false; HealthUrl = ''; HealthTimeout = 20 }
+    }
+    BeforeEach {
+        Set-Content "$logs\state.json" '{"State":"stopped","Starts":1}'
+        Set-Content "$logs\request.txt" 'start'
+        [System.IO.File]::SetLastWriteTimeUtc("$logs\state.json", [DateTime]::UtcNow.AddMinutes(-2))
+        [System.IO.File]::SetLastWriteTimeUtc("$logs\request.txt", [DateTime]::UtcNow.AddMinutes(-1))
+    }
+
+    # Without this, an update that works was taken back now and then.
+    It 'does not take the end of the old one for its own, when it writes its state at this moment' {
+        Mock Get-RunState {
+            $state = Get-Content "$logs\state.json" | ConvertFrom-Json
+            Set-Content "$logs\state.json" '{"State":"running","Starts":1}'
+            return $state
+        }
+        Wait-Ready $plan | Should -BeNullOrEmpty
+    }
+
+    It 'counts the time from the start of the program, and not while Windows prepares a new account' {
+        $slow = [pscustomobject]@{ Name = 'app'; Type = 'program'; Native = $false; HealthUrl = 'http://127.0.0.1:1/health'; HealthTimeout = 2 }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        Mock Get-RunState {
+            if ($watch.Elapsed.TotalSeconds -gt 1.5) { Set-Content "$logs\state.json" '{"State":"running","Starts":1}' }
+            return Get-Content "$logs\state.json" | ConvertFrom-Json
+        }
+        Mock Test-Answer { if ($watch.Elapsed.TotalSeconds -lt 2.5) { return 'no answer' } }
+        Wait-Ready $slow | Should -BeNullOrEmpty
+    }
+
+    It 'notices that it ended' {
+        Set-Content "$logs\state.json" '{"State":"stopped","Starts":1}'
+        Wait-Ready $plan | Should -Be 'it stopped right after the start'
+    }
+}
+
+Describe 'The account that a service gets by itself' {
+    BeforeAll {
+        $script:plan = [pscustomobject]@{ Name = 'app'; Type = 'program'; Account = 'app'; OwnAccount = $true }
+        Mock Get-CimInstance { return [pscustomobject]@{ DomainRole = 2 } }
+        Mock Get-LocalUser { }
+        Mock Get-AccountSid { throw 'Windows does not know this name' }
+    }
+
+    It 'is new, or has the mark of the installer' {
+        { Assert-Account $plan $null $null } | Should -Not -Throw
+        Get-PlanSid $plan | Should -Be ''
+        Mock Get-LocalUser { return [pscustomobject]@{ Name = 'app'; SID = 'S-1-5-21-1'; Description = 'toolkit service: app'; Enabled = $true } }
+        { Assert-Account $plan $plan $null } | Should -Not -Throw
+        Get-PlanSid $plan | Should -Be 'S-1-5-21-1'
+    }
+
+    It 'is not one that somebody else has created: <Description>' -ForEach @{ Description = 'Anna' }, @{ Description = 'toolkit service: other' }, @{ Description = 'production-toolkit: runs one program' } {
+        Mock Get-LocalUser { return [pscustomobject]@{ Name = 'app'; SID = 'S-1-5-21-1'; Description = $Description; Enabled = $true } }
+        Mock Get-AccountSid { return 'S-1-5-21-1' }
+        { Assert-Account $plan $null $null } | Should -Throw '*account or a group app on this server*did not create it*ACCOUNT*'
+        Get-PlanSid $plan | Should -Be ''
+    }
+
+    It 'has no name that belongs to Windows, and may have the one of a user in the domain' {
+        Mock Get-LocalUser { }
+        Mock Get-AccountSid { if ($Account -match '\\') { throw 'not found' }; return 'S-1-5-18' }
+        { Assert-Account $plan $null $null } | Should -Throw '*account or a group app on this server*'
+        Mock Get-AccountSid { if ($Account -match '\\') { throw 'not found' }; return 'S-1-5-21-7-7-7-1104' }
+        { Assert-Account $plan $null $null } | Should -Not -Throw
+    }
+
+    It 'needs no password, and says when it cannot work' {
+        $login = New-Object pscredential 'app', (New-Object securestring)
+        { Assert-Account $plan $null $login } | Should -Throw '*needs no password*'
+        Mock Get-LocalUser { return [pscustomobject]@{ Name = 'app'; SID = 'S-1-5-21-1'; Description = 'toolkit service: app'; Enabled = $false } }
+        { Assert-Account $plan $plan $null } | Should -Throw '*switched off*Enable-LocalUser*'
+        Mock Get-CimInstance { return [pscustomobject]@{ DomainRole = 5 } }
+        { Assert-Account $plan $null $null } | Should -Throw '*domain controller*ACCOUNT=DOMAIN\app$*'
+        Mock Get-CimInstance { return [pscustomobject]@{ DomainRole = 2 } }
+        Mock Import-AccountCode { throw 'not in this language mode' }
+        { Assert-Account $plan $null $null } | Should -Throw '*does not allow compiled code*ACCOUNT*not in this language mode*'
+    }
+
+    It 'has a password that Windows takes, whatever its name is' {
+        . (Get-ScriptFunction "$repo\windows\accounts.ps1" '\ANew-RandomPassword\z')
+        $all = foreach ($i in 1..20) { [Net.NetworkCredential]::new('', (New-RandomPassword)).Password }
+        # A name starts with a letter and has no exclamation mark, so no name of three characters is in there.
+        foreach ($one in $all) { $one | Should -Match '\Aa!Z![0-9]{44}\z' }
+        @($all | Sort-Object -Unique).Count | Should -Be 20
+    }
+
+    It 'is compiled by this PowerShell' {
+        Import-AccountCode
+        # A number that no account has, and a password for nobody: Windows answers with an error, and nothing changes.
+        [PtkAccounts]::TryPassword('ptk-nobody', $env:COMPUTERNAME, 'x', 4) | Should -Not -Be 0
+    }
+
+    It 'is not in the plan of a service from before, which runs as LOCAL SERVICE' {
+        Test-OwnAccount ([pscustomobject]@{ Name = 'app'; Account = 'LOCAL SERVICE' }) | Should -BeFalse
     }
 }
 
@@ -690,7 +807,7 @@ Describe 'Command lines' {
 
 Describe 'Scripts' {
     It 'are ASCII, because Windows PowerShell 5.1 misreads anything else' {
-        foreach ($file in Get-ChildItem "$repo\windows\*.ps1", "$repo\by-hand\windows\*", "$repo\toolkit.ps1", "$repo\pipeline\*.ps1") {
+        foreach ($file in Get-ChildItem "$repo\windows\*", "$repo\by-hand\windows\*", "$repo\toolkit.ps1", "$repo\pipeline\*.ps1") {
             Read-File $file.FullName | Should -Not -Match '[^\x00-\x7F]' -Because $file.Name
         }
     }

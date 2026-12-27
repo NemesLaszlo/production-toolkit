@@ -23,14 +23,19 @@ What users notice, newest first. There are no releases: `main` is what counts, a
   whether another program, such as a web server or a backup, reads files in there.
 - The guides for [IIS](docs/by-hand/iis.md) and [Windows](docs/by-hand/windows-service.md) put the application on a second disk when there is one, in `D:\Apps`, and in IIS
   also the log of the site. A full disk then does not stop Windows. `C:\inetpub` stays where it is, because Microsoft does not support moving it.
-- Step by step on Windows, a program that runs as a scheduled task gets a local account of its own, with the new `new-account.ps1`. `LOCAL SERVICE`, which programs share, still works.
+- **On Windows, each program that runs as a scheduled task gets a local account of its own.** Until today it was `LOCAL SERVICE`, which all programs share, so each could read the
+  files and passwords of the others. With a `service.conf`, the installer creates the account and `uninstall` removes it: [Accounts](docs/windows.md#accounts). Step by step, the new
+  `new-account.ps1` does. **A service that is installed without `ACCOUNT` changes to its own account at the next `install` or `update`.** To keep the old one, write `ACCOUNT=LOCAL SERVICE`.
+  When the installer then prints a `NOTE` about `ENV_FILE`, run its command: it takes the right to read the passwords away from the old account.
+- Windows: an update that worked was taken back now and then with "it stopped right after the start", when the program wrote its state at the same moment at which the
+  installer looked. That does not happen any more.
 - **Do you back up a database with the line of the guide for Linux?** The dump is in `/var/lib/my-app-backup` now, which only root can open. In the data folder, an
   application that somebody has taken over could put a link in its place, and root would write to wherever it points. Copy `my-app-backup.service` again, add the new
   [line for the dump](docs/by-hand/linux.md#7-a-backup-every-night), and delete `/var/lib/my-app/database.dump`.
 - Linux: `toolkit.sh status my-app` ends with the exit code 2 when only root can read the settings of the service, so that its health address was not asked. It ended with 0 before.
 - `new` with a data folder also writes `ENV=DATA_FOLDER=...`, so the application knows where the folder is.
 - Windows: a program that runs is not shown as stopped any more, when somebody looked at its state at the moment it started.
-- [Deploy to IIS](docs/by-hand/iis.md) says what each feature of IIS is for, and has the way to sign in with a Windows account: the feature, the site, the code, the
+- [Deploy to IIS](docs/by-hand/iis.md) says what each feature of IIS is for, and has a section on [Windows Authentication](docs/by-hand/iis.md#windows-authentication), for users who sign in with their Windows account: the feature, the site, the code, the
   domain, the browsers, and what goes wrong.
 - `audit` and `production-check` look at every disk that the application uses, and not only at the one of the system.
 - The way step by step now ends in production, without `service.conf`: [Go live on Linux](docs/by-hand/go-live-linux.md), also for Docker,

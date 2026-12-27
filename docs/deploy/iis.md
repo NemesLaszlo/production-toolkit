@@ -23,7 +23,9 @@ Install-WindowsFeature Web-Server, Web-Default-Doc, Web-Static-Content, Web-Http
 ```
 
 In PowerShell 7, run this line in `powershell.exe`. When something is missing later, `check` prints the command for it.
-[What each feature is for, and when you need more](../by-hand/iis.md#in-detail-the-features)
+[What each feature is for, and when you need more](../by-hand/iis.md#in-detail-the-features).
+[The same with the mouse](../by-hand/iis.md#the-same-with-the-mouse), in the Server Manager. For users who sign in with their Windows account:
+[Windows Authentication](#windows-authentication)
 
 For ASP.NET Core, install the **.NET Hosting Bundle** of your version **after** IIS. It is on the
 [download page of .NET](https://dotnet.microsoft.com/download/dotnet), in the row "ASP.NET Core Runtime". Then restart IIS, so that it
@@ -221,7 +223,7 @@ $null = New-Item -ItemType Directory D:\Apps\my-app\logs -Force
 IIS never deletes these files, on either disk. [A task for that](../by-hand/iis.md#11-logs) works for this site too. `C:\inetpub` itself stays where it
 is: Microsoft does not support moving it.
 
-## Windows sign-in
+## Windows Authentication
 
 For users who sign in with their Windows account, add the feature and switch it on for this site only:
 
@@ -235,7 +237,7 @@ Leave anonymous access on, and let the application decide which pages need a sig
 an update keeps this setting. Your users need no right on the folder of the application: IIS reads it as the pool.
 
 The code, the name in the domain and the browsers need a line each as well:
-[Sign in with a Windows account](../by-hand/iis.md#sign-in-with-a-windows-account), steps 3 to 5.
+[Windows Authentication](../by-hand/iis.md#windows-authentication), steps 3 to 5.
 
 ## When it does not start
 

@@ -93,10 +93,12 @@ container running, and the next trigger starts it again. "Run" does not start a 
 
 ## Accounts
 
-A program runs as `LOCAL SERVICE`, which may do little on this computer and is nobody on the network. The installer gives
-it read access to the folder of the application and write access to each `WRITABLE_PATH`.
+**Each program gets a local account of its own**, with the name of the service. No application can then read the files and passwords of another one. The
+first installation creates the account, and gives it read access to the folder of the application and to `ENV_FILE`, and write access to each
+`WRITABLE_PATH`. `uninstall` removes the account and its rights again. The data stays.
 
-For access to file shares or to SQL Server with Windows authentication, take another account:
+You have nothing to do for it, and there is no password to keep. For files and shares on **other** computers, and for SQL Server with Windows Authentication,
+this account is a stranger. Then name another one:
 
 | `ACCOUNT=` | On the network | Password |
 |---|---|---|
@@ -108,12 +110,34 @@ A managed account or an ordinary user needs the right "Log on as a batch job", o
 service. The toolkit does not grant it, because in a domain it comes from a group policy. For an ordinary user, the
 installer checks the password and this right before it stops the old version.
 
-After a change of `ACCOUNT`, the new one also has to read `ENV_FILE`. `check` says so, with the command.
+An account that you name in `ACCOUNT` also has to read `ENV_FILE`. `check` says so, with the command.
 
 To change from an ordinary user to another account, run `uninstall.ps1` first: going back would need the old password.
 
-`LOCAL SERVICE` is shared: two services that run as it can read each other's files and passwords. With more than one application on a
-server, give each its own account. `ENV_FILE` is no secret between them otherwise.
+**Why not `LOCAL SERVICE`?** Windows has this account for services with few rights, and `ACCOUNT=LOCAL SERVICE` works. But all programs with it are one and the
+same account: each of them can read the files and passwords of all others. `audit` names the services that share an account.
+
+### In detail: the account of a service
+
+- **The password** has 48 characters and comes from the random numbers of Windows. The installer hands it to Task Scheduler, which keeps it, and shows it to nobody. It does not
+  end, and an update keeps it.
+- **When you change `SCHEDULE`, `DESCRIPTION` or `ACCOUNT`, there is a new password,** also when that installation fails and the old version comes back. Windows wants it for a
+  change of the task, and nobody knows the old one. The program then
+  cannot read any more what it has encrypted with Windows (DPAPI). By default, ASP.NET Core does that with the keys of its cookies: users sign in again. For anything that must not get lost,
+  [name a folder for the keys](https://learn.microsoft.com/aspnet/core/security/data-protection/configuration/overview) below your data folder.
+- **Its rights:** it is in no group, and has one right more than any ordinary user, "Log on as a batch job", without which no task starts. A group policy of your company can set
+  this right, and replaces what the installer has added when Windows reads it the next time. The task then does not start any more, perhaps only after the next restart. Ask whoever looks
+  after the policy to add the account.
+- **How the installer finds it again:** by its description, `toolkit service: <name>`. It never touches an account without this description. When there is another account
+  or group with the name, `check` says so, and nothing is changed. That is also the case when you came from the way
+  [step by step](by-hand/windows-service.md#remove-the-task): remove the task and its account there first. The data stays.
+- **A name with more than 20 characters** is too long for a Windows account. The account then has the first 11, a hyphen, and 8 characters that are computed from the whole name.
+- **A domain controller has no local accounts.** The installer stops there before it changes anything. Name a managed account.
+- **Windows creates a profile** for the account at the first start, such as `C:\Users\my-app`. This one start can take half a minute. `HEALTH_TIMEOUT` counts from the moment at
+  which the program runs.
+- **The profile stays after `uninstall`,** because a program can keep something there, for example the keys with which ASP.NET Core encrypts its cookies. The command that deletes it
+  is printed. Run it after the next restart of the server: Windows can keep the profile open until then. A new installation gets a new account with a new profile, so let the
+  program write what it needs into its data folder.
 
 ## Native services
 
