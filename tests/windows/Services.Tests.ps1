@@ -28,6 +28,8 @@ BeforeAll {
         $null = Invoke-Script "$windows\uninstall.ps1" '-Name', $Name
         Remove-Item "$root\$Name" -Recurse -Force -ErrorAction SilentlyContinue
     }
+    # What a test has installed with New-App is gone after it, also when it failed.
+    function Remove-TestApp { foreach ($folder in Get-ChildItem $root -Directory -Filter ptk-* -ErrorAction SilentlyContinue) { Remove-App $folder.Name } }
     function Wait-Until([scriptblock]$Condition, [int]$Seconds = 20) {
         $end = [DateTime]::Now.AddSeconds($Seconds)
         while (-not (& $Condition)) {
@@ -60,11 +62,11 @@ try {
 '@
 }
 
-# What a test has installed with New-App is gone after it, also when it failed.
-AfterEach { foreach ($folder in Get-ChildItem $root -Directory -Filter ptk-* -ErrorAction SilentlyContinue) { Remove-App $folder.Name } }
 AfterAll { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 
 Describe 'A program as a scheduled task' -Tag Task {
+    AfterEach { Remove-TestApp }
+
     It 'runs with few rights, stops cleanly and keeps its data' {
         $folder = New-App 'ptk-web' 'ENV=PORT=18080', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18080/' $script:web
         Install-App 'ptk-web' | Should -BeLike '*ptk-web is running*'
@@ -355,6 +357,8 @@ Start-Sleep 1000
 }
 
 Describe 'A scheduled job' -Tag Job {
+    AfterEach { Remove-TestApp }
+
     It 'runs on schedule and on demand' {
         $folder = New-App 'ptk-job' 'SCHEDULE=every 1m', 'WRITABLE_PATH=./data' 'Add-Content "$PSScriptRoot\data\runs" x'
         Install-App 'ptk-job' | Should -BeLike '*Next run*'
@@ -408,6 +412,8 @@ Describe 'A scheduled job' -Tag Job {
 }
 
 Describe 'A native Windows service' -Tag Native {
+    AfterEach { Remove-TestApp }
+
     BeforeAll {
         # A real service, compiled with what every Windows brings along. It logs what it sees.
         $source = "$env:TEMP\ptk-service.cs"
@@ -464,6 +470,8 @@ class App : ServiceBase {
 }
 
 Describe 'Docker as a scheduled task' -Tag Docker {
+    AfterEach { Remove-TestApp }
+
     BeforeAll {
         if (Get-Service docker -ErrorAction SilentlyContinue) { Start-Service docker } # not always running on a new build machine
         $build = [Environment]::OSVersion.Version.Build
