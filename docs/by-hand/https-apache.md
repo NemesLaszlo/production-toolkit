@@ -4,8 +4,15 @@ Apache in front of your application on Linux: a certificate, HTTPS, uploads and 
 already runs on the server, or when you know it better. Otherwise [nginx](https.md) is the simpler choice. It fits the guides for a
 [Linux service](linux.md) and for [Docker](docker.md). About 20 minutes.
 
+Apache is a web server. Here it works as a **reverse proxy**: it takes the requests from the internet, does the encryption, and passes each request to
+your application, which only this server can reach. So your application needs no certificate, and it is never open to the internet itself.
+
 **You need** an application that answers on `http://127.0.0.1:8080` of the server, and a name such as `app.example.com` that leads to this
-server. Ask whoever manages DNS. The toolkit is in `/opt/production-toolkit`, from the first step of those guides.
+server. In a company, ask whoever manages DNS, the directory that turns names into addresses. Otherwise, buy a domain, open its DNS settings at the
+company where you bought it, and create a record of the type `A` with your name and the IP address of the server. It can take some hours until everybody
+sees it. `getent hosts app.example.com` on the server then prints this address.
+
+The toolkit is in `/opt/production-toolkit`, from the first step of those guides. An application that you installed with a `service.conf` fits as well.
 
 The commands differ between the two families of Linux. Take the block for yours.
 
@@ -49,7 +56,16 @@ as soon as there is one virtual host for port 80, Apache gives it all requests. 
 </VirtualHost>
 ```
 
+**Does your cloud have a firewall of its own?** Many have one in front of the server, often called a security group. Open the ports 80 and 443 there
+too, for everybody.
+
+**It worked when** `http://app.example.com` shows the default page of Apache, or the site that was there before, in a browser on your own computer. Do
+not go on before you see it: Let's Encrypt takes the same way in step 2.
+
 ## 2 Get a certificate
+
+A certificate proves to a browser that this server may use the name. It has two parts: the certificate itself, which everybody may see, and a private
+key, which stays on the server.
 
 **From your company**, you get a certificate and a key. The file `fullchain.pem` has to hold the certificate first, and the ones of the
 issuer after it. Put them into a folder that only root can open:
@@ -59,9 +75,15 @@ sudo install -d -m 700 /etc/ssl/my-app
 sudo install -m 600 fullchain.pem privkey.pem /etc/ssl/my-app/
 ```
 
-**For a name on the internet**, Let's Encrypt gives you one without cost, and a timer renews it. The server has to be reachable on port 80.
-Install `certbot` and `python3-certbot-apache` with `apt-get`, or on Rocky and AlmaLinux with `dnf` after `sudo dnf install -y epel-release`.
-Then, before step 3:
+![certbot on your server asks Let's Encrypt for a certificate. Let's Encrypt looks in DNS where the name leads, asks a question at port 80 of this server, and sends the certificate. certbot writes fullchain.pem and privkey.pem into /etc/letsencrypt/live, and nginx or Apache shows the certificate to every browser. certbot looks twice a day, renews it in time, and lets the web server read the new one](../diagrams/certificate.png)
+
+**For a name on the internet**, Let's Encrypt gives you one without cost, and a timer renews it. The server has to be reachable on port 80. Install
+`certbot` and `python3-certbot-apache` with `apt-get`, or on Rocky and AlmaLinux with `dnf` after `sudo dnf install -y epel-release`. certbot asks for
+a mail address, which some versions let you leave out with Enter, and whether you accept the terms of Let's Encrypt: answer `Y`. When it asks whether it may give
+your address to somebody else, `N` is fine. **It worked when** it says `Successfully received certificate`, with the paths of the two files for step
+3.
+
+Do this before step 3.
 
 Ubuntu and Debian:
 
@@ -113,12 +135,32 @@ about the "fully qualified domain name" does no harm.
 ## 4 Tell your application
 
 It has to trust the headers with the real address of a visitor. This is the same as with nginx: [step 4 there](https.md#4-tell-your-application)
-has the setting for each framework.
+has the setting for each framework, and says where to write a variable.
 
 ## 5 Look from outside
 
-**It worked when** HTTP leads to HTTPS, the application answers, old TLS is refused, and port 8080 is closed. Run this on **another**
-computer with Linux:
+Do this on **your own computer**, and not on the server. On Windows, write `curl.exe` in the place of `curl`:
+
+```text
+curl -i http://app.example.com/health
+curl -i https://app.example.com/health
+curl --max-time 5 http://app.example.com:8080/health
+```
+
+**It worked when** the first one begins with `301` and has a line `Location: https://...`, the second one begins with `200`, and the third one fails,
+because nobody gets around Apache. `https://app.example.com` now opens in a browser, without a warning.
+
+With Let's Encrypt, try the renewal once on the server: `sudo certbot renew --dry-run`. `systemctl list-timers` has to show a timer for
+certbot. When there is none: `sudo systemctl enable --now certbot-renew.timer`. A certificate of your company does not renew
+itself: write its end into the calendar of the team. For the next one, repeat the two lines of step 2, and reload Apache.
+
+**The next page:** [Go live on Linux](go-live-linux.md). Did you install the application with a `service.conf`? Then go on with the backup instead:
+[for a program](../production/linux.md#8-backup-and-restore), or [for a container](../production/docker.md#6-backup).
+
+### In detail: the same with old TLS
+
+TLS is the encryption of HTTPS. Its versions 1.0 and 1.1 are not safe any more, and the configuration refuses them. The third line shows it.
+The commands are for another computer with Linux:
 
 ```bash
 curl -sI http://app.example.com | grep -i location                      # https://app.example.com/
@@ -126,12 +168,6 @@ curl -sI https://app.example.com | head -1                              # 200, o
 curl -s --ciphers DEFAULT@SECLEVEL=0 --tls-max 1.1 https://app.example.com || echo "refused, good"
 curl -s --max-time 5 http://app.example.com:8080 || echo "closed, good"
 ```
-
-With Let's Encrypt, try the renewal once on the server: `sudo certbot renew --dry-run`. `systemctl list-timers` has to show a timer for
-certbot. When there is none: `sudo systemctl enable --now certbot-renew.timer`. A certificate of your company does not renew
-itself: write its end into the calendar of the team. For the next one, repeat the two lines of step 2, and reload Apache.
-
-**The next page:** [Go live on Linux](go-live-linux.md).
 
 ## 6 Later: only HTTPS
 

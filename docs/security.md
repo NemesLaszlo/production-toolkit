@@ -12,6 +12,7 @@ together for that.
 | Account of a program | Its own system account, no login | `LOCAL SERVICE`, or `NT SERVICE\<name>` for a native service |
 | May write to | `/var/lib/<name>` and each `WRITABLE_PATH` | Each `WRITABLE_PATH` |
 | Cannot change its own program and settings | Yes | Yes |
+| Other users and other applications cannot read its program | Yes, for a program in a folder with the name of the service. The first installation closes it, and prints a `NOTE` when it cannot | The same for a program and for an ASP.NET Core application in IIS, without the `NOTE` |
 | Further limits | [The sandbox of systemd](hardening.md#programs-on-linux) | None |
 | Containers | `no-new-privileges`, a note when the image runs as root | The same |
 
@@ -19,6 +20,27 @@ The installer refuses to install when other users can change `service.conf`, the
 or the folder they are in. Such a user could otherwise become root, or SYSTEM, with one edit and a little patience.
 
 `service.conf` is read as text and never executed.
+
+### One user for each application
+
+Every application should run as a user that nothing else uses, and only this user should reach its files. When several applications run on one
+server, this decides how much somebody gets who breaks into one of them:
+
+![Two applications on one server, each with a user of its own. A user reads its program, writes its data, and cannot open the files of the other application. When somebody breaks into one, its data and passwords are in danger, and the other application stays safe](diagrams/own-user.png)
+
+- **The program belongs to root or the administrators, and its user can only read it.** The owner of a file can always change it, also when it is
+  read-only. If the program belonged to its own user, an intruder could replace it, and would still be there after a restart.
+- **The data belongs to the user of the application**, because it has to write there, and nowhere else.
+- **On Linux**, the installer does this for a program that has no `ACCOUNT` in its `service.conf`, in a folder with the name of the service, such as
+  `/opt/my-app`. It creates the user, and closes the folder for everybody else. In other cases the folder stays as it is, and a `NOTE` says why:
+  [Where to put the application](linux.md#where-to-put-the-application). Step by step, you do it yourself in [step
+  2](by-hand/linux.md#2-create-the-account-and-the-folders).
+- **In IIS** as well: every site has a pool with an identity of its own.
+- **For other programs on Windows, look at the account.** With `service.conf`, a program that is not written as a Windows service runs as `LOCAL
+  SERVICE`. All programs with this account can read the files of each other. With more than one application, give each one [an account of its
+  own](windows.md#accounts).
+- **An application that was installed before 2026-12-27 can still be open for reading.** `audit` and `production-check` tell you, and print the
+  command that closes it.
 
 ### Links
 
@@ -30,8 +52,8 @@ live with it.
 
 ## Secrets
 
-`ENV` and `ARGUMENT` are visible: in the unit file, in `docker inspect`, and on Linux in the process list of every user.
-A password does not belong there.
+`ENV` and `ARGUMENT` are visible: in the unit file, in `docker inspect`, and on Linux in the process list of every user. A password does not belong
+there. How your application reads it from outside: [Settings and passwords](prepare-app.md#2-settings-and-passwords-come-from-outside).
 
 | | |
 |---|---|
@@ -64,14 +86,20 @@ The [production guides](production/README.md) have the commands, and a proof for
 - Updates install themselves: `unattended-upgrades` on Debian and Ubuntu, `dnf-automatic` on the RHEL family
 - SSH with keys only, no login as root
 - A firewall that lets only 80, 443 and SSH in
-- Applications listen on `127.0.0.1`, behind a [reverse proxy](reverse-proxy.md) with HTTPS
+- Applications [listen on `127.0.0.1`](prepare-app.md#3-it-listens-where-you-tell-it-to), behind a [reverse proxy](reverse-proxy.md) with HTTPS
 - A [backup](operations.md#backups) on another computer, restored once as a test
 - Somebody is told when the application does not answer
 
 ## The toolkit itself
 
-Use a fixed commit on every server, as in step 3 of the production guides. The archive comes from GitHub over HTTPS. Do you want to check
-it as well? Then use `git clone` and `git checkout COMMIT` instead: the number is calculated from the files, and Git calculates it again.
-Read the changes before you take a newer one.
+The scripts run as root, so decide yourself when they change. `git clone` gives you the newest state of the day. A commit is one exact state, with a
+number of its own. Read the changes, and then use the same commit on every server:
+
+```bash
+sudo git -C /opt/production-toolkit checkout COMMIT          # the 40 characters from the page of the repository on GitHub
+```
+
+Git calculates this number from the files, so it also shows that nobody has changed them on the way. The
+[production guides](production/linux.md#3-the-toolkit) do the same without Git: they download the files of one commit as an archive, over HTTPS.
 
 Please report a vulnerability [privately](../SECURITY.md).

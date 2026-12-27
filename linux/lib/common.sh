@@ -51,6 +51,14 @@ unit_note() { sed -n "s/^# $2: //p" "$UNIT_DIR/$1.service" | head -n 1; }
 
 unit_property() { systemctl show -p "$2" --value "$1"; }
 
+# need_access <file>: fails when a folder on the way is closed for this person. The file would look like one that does not exist.
+need_access() {
+    local folder
+    folder=$(dirname "$1")
+    until [ -d "$folder" ]; do folder=$(dirname "$folder"); done
+    [ -x "$folder" ] || fail "Only root can open $folder. Run it with sudo."
+}
+
 # find_config <name or path>: prints the path of service.conf. A name is looked up in the installed services first, and then
 # below /opt.
 find_config() {
@@ -58,6 +66,7 @@ find_config() {
     case "$1" in
         */* | *.conf)
             if [ -d "$1" ]; then source="${1%/}/service.conf"; else source="$1"; fi
+            need_access "$source"
             [ -f "$source" ] || fail "$source does not exist."
             echo "$source"
             return ;;
@@ -65,10 +74,12 @@ find_config() {
     require_name "$1"
     if is_ours "$1"; then
         source=$(unit_note "$1" Source)
+        need_access "$source"
         [ -f "$source" ] || fail "$1 was installed from $source, which does not exist any more." \
             "Bring the file back, or name another one: a path in the place of $1."
     else
         source="/opt/$1/service.conf"
+        need_access "$source"
         [ -f "$source" ] || fail "$1 is not installed, and there is no $source." "Create it with: sudo $TOOLKIT_COMMAND new $1"
     fi
     echo "$source"

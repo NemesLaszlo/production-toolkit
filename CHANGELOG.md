@@ -4,6 +4,35 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 
 ## 2026-12-27
 
+- New: [Prepare your application](docs/prepare-app.md) explains what an application needs before it goes to a server: a health check, settings from outside, an address and a port,
+  logs, one folder for data, and a clean stop. With complete examples for Node.js, Python, .NET and Java, and the technical details of each step.
+- [Start a new project](docs/new-project.md) is written again, in seven steps. Each one says what you do, why, and what you have at the end.
+- On the website, a name such as `service.conf` stays in one piece in tables, and wide tables fit. "What's new" is in the list of pages only.
+- The Dockerfiles set `DATA_FOLDER=/data`, and for Node.js and Java `HOST=0.0.0.0`, for applications that read these variables. Copied ones stay as they are.
+- Step by step on Linux, the service does not start a program again that ends with the exit code 78, which means that a setting is wrong. To get this in a service that runs already, add
+  `RestartPreventExitStatus=78` to it.
+- The guide for Linux shows where the database comes from, how to install the runtime for the whole system, and what Node.js needs on the server. [First app](docs/first-app.md)
+  shows how to create your own account when a server only has `root`, and [Go live on Linux](docs/by-hand/go-live-linux.md) how to bring back the passwords and the database,
+  without the copy working with real data.
+- The guides for Windows have the lines that .NET needs before the build, say that the backup needs a share in the same domain, and let administrators own the folder for
+  applications on a second disk.
+- The guides for Linux, Docker, Kubernetes and HTTPS explain more: where a server and a name come from, how your files get onto the server, what each word means, and what happens inside. With new diagrams.
+- **Only the application's own user can read its program now.** Until today, every user of the server could read the files of a program, although nobody could
+  change them. The first installation with a `service.conf`, and the guides step by step, close the folder: `/opt/my-app` on Linux, and the folder of the application on
+  Windows. **An installed service is not changed.** `audit` and `production-check` say when a folder is open, and print the command that closes it. Look first
+  whether another program, such as a web server or a backup, reads files in there.
+- The guides for [IIS](docs/by-hand/iis.md) and [Windows](docs/by-hand/windows-service.md) put the application on a second disk when there is one, in `D:\Apps`, and in IIS
+  also the log of the site. A full disk then does not stop Windows. `C:\inetpub` stays where it is, because Microsoft does not support moving it.
+- Step by step on Windows, a program that runs as a scheduled task gets a local account of its own, with the new `new-account.ps1`. `LOCAL SERVICE`, which programs share, still works.
+- **Do you back up a database with the line of the guide for Linux?** The dump is in `/var/lib/my-app-backup` now, which only root can open. In the data folder, an
+  application that somebody has taken over could put a link in its place, and root would write to wherever it points. Copy `my-app-backup.service` again, add the new
+  [line for the dump](docs/by-hand/linux.md#7-a-backup-every-night), and delete `/var/lib/my-app/database.dump`.
+- Linux: `toolkit.sh status my-app` ends with the exit code 2 when only root can read the settings of the service, so that its health address was not asked. It ended with 0 before.
+- `new` with a data folder also writes `ENV=DATA_FOLDER=...`, so the application knows where the folder is.
+- Windows: a program that runs is not shown as stopped any more, when somebody looked at its state at the moment it started.
+- [Deploy to IIS](docs/by-hand/iis.md) says what each feature of IIS is for, and has the way to sign in with a Windows account: the feature, the site, the code, the
+  domain, the browsers, and what goes wrong.
+- `audit` and `production-check` look at every disk that the application uses, and not only at the one of the system.
 - The way step by step now ends in production, without `service.conf`: [Go live on Linux](docs/by-hand/go-live-linux.md), also for Docker,
   [Go live on Windows](docs/by-hand/go-live-windows.md), and new steps in [Deploy to Kubernetes](docs/by-hand/kubernetes.md). New are `production-check.sh` and
   `production-check.ps1`, which show what is still missing, a second backup job for Docker that takes the copies to another place, settings for a monitoring that

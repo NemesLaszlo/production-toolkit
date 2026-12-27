@@ -37,12 +37,10 @@ param(
 . (Join-Path $PSScriptRoot 'config.ps1')
 . (Join-Path $PSScriptRoot 'checks.ps1')
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Installation
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Installation
 
 function Invoke-AccessTool([string[]]$Arguments) {
-    $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\icacls.exe') $Arguments
+    $result = Invoke-Tool "$System32\icacls.exe" $Arguments
     if ($result.Code -ne 0) { throw "icacls $($Arguments -join ' ') failed: $($result.Error) $($result.Output)" }
 }
 
@@ -51,12 +49,23 @@ function Grant-Access([string]$Path, [string]$Right, [string]$Sid) {
     Invoke-AccessTool @($Path, '/grant:r', "*${Sid}:(OI)(CI)$Right", '/L')
 }
 
+# From then on, other users of the server and other applications cannot read the program, not even its settings. The service gets its own
+# right a moment later. Administrators stay the owner: whoever owns a file can always change it, and the program should not change itself.
+# Only at the first installation, and only for a folder with the name of the service: somebody can count on the folder of a service that is
+# installed already. audit.ps1 shows the command for that one. The files of a site without a program are public anyway.
+function Protect-Folder($Plan) {
+    if ('program', 'iis' -notcontains $Plan.Type -or ($Plan.Type -eq 'iis' -and -not $Plan.AspNetCore)) { return }
+    if ((Split-Path $Plan.Folder -Leaf) -ne $Plan.Name -or -not (Get-WideReader $Plan.Folder)) { return }
+    Write-Host "Closing $($Plan.Folder): from now on, only administrators and the service can read it"
+    Invoke-AccessTool (Get-CloseArgument $Plan.Folder)
+}
+
 # What the account has to read, besides the program itself.
 function Get-ReadFolder($Plan) {
     if ($Plan.Type -eq 'iis') { return $Plan.SiteFolder }
     $Plan.Folder
     $working = Get-PlanValue $Plan 'WorkingFolder' $Plan.Folder
-    if (-not "$working\".StartsWith("$($Plan.Folder)\", [StringComparison]::OrdinalIgnoreCase)) { $working }
+    if (-not (Test-Inside $working $Plan.Folder)) { $working }
 }
 
 # Takes the rights of an account away when the next version runs as another one.
@@ -68,88 +77,68 @@ function Revoke-Access($Plan, $Next) {
     # The folders of the application, unless another service with this account is in the same one and still has to read it.
     $others = @(Get-ChildItem -LiteralPath $PtkRoot -Directory | Where-Object { $_.Name -ne $Plan.Name } | ForEach-Object { Get-InstalledPlan $_.Name })
     foreach ($folder in Get-ReadFolder $Plan) {
-        if (-not @($others | Where-Object { $_.Account -eq $Plan.Account -and @(Get-ReadFolder $_) -contains $folder })) { $paths += $folder }
+        if (-not ($others | Where-Object { $_.Account -eq $Plan.Account -and @(Get-ReadFolder $_) -contains $folder })) { $paths += $folder }
     }
-    foreach ($path in $paths) {
-        if (Test-Path -LiteralPath $path) { Invoke-AccessTool @($path, '/remove:g', "*$sid", '/L') }
-    }
+    foreach ($path in $paths | Where-Object { Test-Path -LiteralPath $_ }) { Invoke-AccessTool @($path, '/remove:g', "*$sid", '/L') }
 }
 
 # The plan can hold variables with passwords, so only administrators and the service account may read the folder.
 function Initialize-Folder($Plan, [string]$Sid) {
     $folder = Get-InstallFolder $Plan.Name
+    $logs = Get-LogFolder $Plan.Name
     Assert-NoLink $Plan # again, because the old version ran until now
-    if ($Plan.Type -eq 'iis') {
-        # Nobody but administrators has to read in here. What the site may do with its folders, iis.ps1 looks after.
-        $null = New-Item -ItemType Directory -Path (@($folder) + $Plan.WritablePaths) -Force
-        Invoke-AccessTool @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
-        return
-    }
-    $null = New-Item -ItemType Directory -Path (Get-LogFolder $Plan.Name) -Force
-    Invoke-AccessTool @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
-    if ($Sid -ne 'S-1-5-18') {
-        Grant-Access $folder 'RX' $Sid
-        Grant-Access (Get-LogFolder $Plan.Name) 'M' $Sid
-        foreach ($path in Get-ReadFolder $Plan) { Grant-Access $path 'RX' $Sid }
-        foreach ($path in $Plan.WritablePaths) {
-            $null = New-Item -ItemType Directory -Path $path -Force
-            Grant-Access $path 'M' $Sid
-        }
-    }
+    $null = New-Item -ItemType Directory -Path (@($(if ($Plan.Type -eq 'iis') { $folder } else { $logs })) + $Plan.WritablePaths) -Force
+    Invoke-AccessTool (Get-CloseArgument $folder)
+    # Nobody but administrators has to read in the folder of a site. What it may do with its own folders, iis.ps1 looks after.
+    if ($Plan.Type -eq 'iis' -or $Sid -eq 'S-1-5-18') { return }
+    foreach ($path in @($folder) + @(Get-ReadFolder $Plan)) { Grant-Access $path 'RX' $Sid }
+    foreach ($path in @($logs) + $Plan.WritablePaths) { Grant-Access $path 'M' $Sid }
 }
 
 function Write-Plan($Plan) {
     $folder = Get-InstallFolder $Plan.Name
+    [IO.File]::WriteAllText((Join-Path $folder 'service.json'), ($Plan | Select-Object * -ExcludeProperty Variables | ConvertTo-Json -Depth 5))
     if ($Plan.Type -eq 'iis') {
         # The variables, with the secrets of ENV_FILE, are in a file of their own and never in service.json. Going back needs the
         # old ones, and ENV_FILE can have changed since then.
-        [System.IO.File]::WriteAllLines((Join-Path $folder 'variables.env'), [string[]]$Plan.Variables)
-        [System.IO.File]::WriteAllText((Join-Path $folder 'service.json'), ($Plan | Select-Object * -ExcludeProperty Variables | ConvertTo-Json -Depth 5))
+        [IO.File]::WriteAllLines((Join-Path $folder 'variables.env'), [string[]]$Plan.Variables)
         return
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run.ps1'), (Join-Path $PSScriptRoot 'lib.ps1') -Destination $folder -Force
-    # A file from a downloaded archive is marked, and some policies then refuse to run it.
-    Unblock-File -LiteralPath (Join-Path $folder 'run.ps1'), (Join-Path $folder 'lib.ps1')
-    [System.IO.File]::WriteAllText((Join-Path $folder 'service.json'), ($Plan | ConvertTo-Json -Depth 5))
-    if ($Plan.ComposeText) { [System.IO.File]::WriteAllText((Join-Path $folder 'compose.yaml'), $Plan.ComposeText) }
+    foreach ($file in 'run.ps1', 'lib.ps1') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $folder -Force
+        # A file from a downloaded archive is marked, and some policies then refuse to run it.
+        Unblock-File -LiteralPath (Join-Path $folder $file)
+    }
+    if ($Plan.ComposeText) { [IO.File]::WriteAllText((Join-Path $folder 'compose.yaml'), $Plan.ComposeText) }
 }
 
 function Get-Trigger($Plan) {
     $schedule = $Plan.Schedule
-    if (-not $schedule) {
-        # The second one is for the case that run.ps1 itself was ended. "If the task fails, restart" in the settings does
-        # not help here: it is about tasks that could not be started.
-        New-ScheduledTaskTrigger -AtStartup
-        New-ScheduledTaskTrigger -Once -At ([DateTime]::Now) -RepetitionInterval (New-TimeSpan -Minutes 1)
-        return
-    }
+    if (-not $schedule) { return New-ServiceTrigger }
     switch ($schedule.Kind) {
-        'daily' { return New-ScheduledTaskTrigger -Daily -At $schedule.Time }
-        'weekly' { return New-ScheduledTaskTrigger -Weekly -DaysOfWeek $schedule.Days -At $schedule.Time }
+        'daily' { New-ScheduledTaskTrigger -Daily -At $schedule.Time }
+        'weekly' { New-ScheduledTaskTrigger -Weekly -DaysOfWeek $schedule.Days -At $schedule.Time }
         'every' {
             $interval = New-TimeSpan -Minutes $schedule.Minutes
-            return New-ScheduledTaskTrigger -Once -At ([DateTime]::Now + $interval) -RepetitionInterval $interval
+            New-ScheduledTaskTrigger -Once -At ([DateTime]::Now + $interval) -RepetitionInterval $interval
         }
     }
 }
 
-function Register-Task($Plan, [string]$Sid) {
+function Register-Task($Plan, [string]$Sid, [pscredential]$Credential) {
     $script = Join-Path (Get-InstallFolder $Plan.Name) 'run.ps1'
-    # The defaults of a task are made for small chores: they stop it after three days and on battery power, and give it a
-    # low priority for processor and disk.
-    $settings = @{
-        ExecutionTimeLimit = [TimeSpan]::Zero; AllowStartIfOnBatteries = $true; DontStopIfGoingOnBatteries = $true
-        DontStopOnIdleEnd = $true; StartWhenAvailable = $true; MultipleInstances = 'IgnoreNew'; Priority = 5
-    }
     $task = @{
         TaskPath = $PtkTaskPath; TaskName = $Plan.Name; Description = $Plan.Description; Force = $true
         Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
         Trigger = Get-Trigger $Plan
-        Settings = New-ScheduledTaskSettingsSet @settings
+        Settings = New-TaskSetting
     }
     if (Test-PasswordAccount $Plan) {
-        $task += @{ User = $Credential.UserName; Password = $Credential.GetNetworkCredential().Password; RunLevel = 'Highest' }
-    } elseif ($Plan.Account.EndsWith('$')) {
+        $task.RunLevel = 1 # Highest
+        Register-PasswordTask $task $Credential.UserName $Credential.Password
+        return
+    }
+    if ($Plan.Account.EndsWith('$')) {
         $task.Principal = New-ScheduledTaskPrincipal -UserId $Plan.Account -LogonType Password -RunLevel Highest
     } else {
         $task.Principal = New-ScheduledTaskPrincipal -UserId $Sid -LogonType ServiceAccount -RunLevel Highest
@@ -157,7 +146,7 @@ function Register-Task($Plan, [string]$Sid) {
     $null = Register-ScheduledTask @task
 }
 
-function Set-NativeService($Plan) {
+function Set-NativeService($Plan, [pscredential]$Credential) {
     $command = ConvertTo-CommandLine (@($Plan.Program) + $Plan.Arguments)
     # Without quotes around a path with spaces, Windows would try C:\Program.exe first.
     if (-not $command.StartsWith('"')) { $command = '"' + $Plan.Program + '"' + $command.Substring($Plan.Program.Length) }
@@ -182,7 +171,7 @@ function Set-NativeService($Plan) {
     $milliseconds = $Plan.RestartDelay * 1000
     foreach ($arguments in @('failure', $Plan.Name, 'reset=', '86400', 'actions=', "restart/$milliseconds/restart/$milliseconds/restart/$milliseconds"),
         @('failureflag', $Plan.Name, '1')) { # 1: an exit code other than 0 is a failure too, not only a crash
-        $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\sc.exe') $arguments
+        $result = Invoke-Tool "$System32\sc.exe" $arguments
         if ($result.Code -ne 0) { throw "sc.exe $($arguments -join ' ') failed: $($result.Output)" }
     }
 }
@@ -191,7 +180,7 @@ function Set-NativeService($Plan) {
 # and answers every request with an error.
 function Wait-Site($Plan) {
     $end = [DateTime]::UtcNow.AddSeconds($Plan.HealthTimeout)
-    $url = "$(if ($Plan.Certificate) { 'https' } else { 'http' })://$($Plan.HostName)/"
+    $url = "$(Get-SiteAddress $Plan)/"
     $stable = 0
     $reason = "it did not become ready within $($Plan.HealthTimeout) seconds"
     while ([DateTime]::UtcNow -lt $end) {
@@ -220,7 +209,7 @@ function Wait-Site($Plan) {
 function Wait-Ready($Plan) {
     if ($Plan.Type -eq 'iis') { return Wait-Site $Plan }
     $end = [DateTime]::UtcNow.AddSeconds($Plan.HealthTimeout)
-    $started = [System.IO.File]::GetLastWriteTimeUtc((Get-RequestFile $Plan.Name))
+    $started = [IO.File]::GetLastWriteTimeUtc((Get-RequestFile $Plan.Name))
     $stable = 0
     $reason = "it did not become ready within $($Plan.HealthTimeout) seconds"
     while ([DateTime]::UtcNow -lt $end) {
@@ -232,16 +221,16 @@ function Wait-Ready($Plan) {
         } else {
             $state = Get-RunState $Plan.Name
             # An older one is from the version before.
-            if (-not $state -or [System.IO.File]::GetLastWriteTimeUtc((Join-Path (Get-LogFolder $Plan.Name) 'state.json')) -lt $started) { continue }
+            if (-not $state -or [IO.File]::GetLastWriteTimeUtc((Join-Path (Get-LogFolder $Plan.Name) 'state.json')) -lt $started) { continue }
             if ($state.Starts -gt 1 -or 'stopped', 'failed' -contains $state.State) { return 'it stopped right after the start' }
             $running = $state.State -eq 'running'
         }
         if ($running -and $Plan.Type -eq 'docker') {
             $id = @(Get-OwnContainer $Plan)
             if (-not $id) { $stable = 0; continue }
-            $health = Invoke-Tool $Plan.Program @('container', 'inspect', '--format', '{{if .State.Health}}{{.State.Health.Status}}{{end}}', $id[0]) (Get-DockerEnvironment $Plan)
+            $health = Invoke-Docker $Plan 'container', 'inspect', '--format', '{{if .State.Health}}{{.State.Health.Status}}{{end}}', $id[0]
             if ($health.Output -eq 'unhealthy') { return 'the health check of the image reports unhealthy' }
-            if ($health.Code -ne 0 -or 'starting' -eq $health.Output) { $running = $false }
+            $running = $health.Code -eq 0 -and $health.Output -ne 'starting'
         }
         if (-not $running) { $stable = 0; continue }
         if ($Plan.HealthUrl) {
@@ -256,7 +245,7 @@ function Wait-Ready($Plan) {
     return $reason
 }
 
-function Install-Plan($Plan) {
+function Install-Plan($Plan, [pscredential]$Credential) {
     if ($Plan.Type -eq 'iis') {
         Initialize-Folder $Plan ''
         Write-Plan $Plan
@@ -264,34 +253,18 @@ function Install-Plan($Plan) {
         Write-Plan $Plan
         return
     }
-    $sid = ''
-    if ($Plan.Native) {
-        Set-NativeService $Plan # Windows knows the name of its account only now
-        Initialize-Folder $Plan (Get-AccountSid $Plan.Account)
-    } else {
-        $sid = Get-AccountSid $Plan.Account
-        Initialize-Folder $Plan $sid
-    }
+    if ($Plan.Native) { Set-NativeService $Plan $Credential } # only after this, Windows knows the name of its account
+    $sid = Get-AccountSid $Plan.Account
+    Initialize-Folder $Plan $sid
     Write-Plan $Plan
+    if ($Plan.Native) { return }
     # It starts with Start-Installed, and not already with the trigger of the next minute.
-    if (-not $Plan.Native -and -not $Plan.Schedule) { [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'stop') }
-    if (-not $Plan.Native) { Register-Task $Plan $sid }
-}
-
-function Uninstall-Plan($Plan) {
-    if ($Plan.Type -eq 'iis') { Remove-Site $Plan.Name }
-    elseif ($Plan.Native) {
-        if (Get-Service -Name $Plan.Name -ErrorAction SilentlyContinue) {
-            $null = Invoke-Tool (Join-Path $env:SystemRoot 'System32\sc.exe') @('delete', $Plan.Name)
-        }
-    } elseif (Get-ServiceTask $Plan.Name) {
-        Unregister-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name -Confirm:$false
-    }
-    Remove-InstallFolder $Plan.Name
+    if (-not $Plan.Schedule) { [IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'stop') }
+    Register-Task $Plan $sid $Credential
 }
 
 # Every step is tried, whatever happened to the one before.
-function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [DateTime]$Since) {
+function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [DateTime]$Since, [pscredential]$Credential) {
     Write-Host "ERROR: $($Plan.Name) did not come up: $Reason."
     try {
         if ($Plan.Type -eq 'iis') {
@@ -312,7 +285,8 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     try { Stop-Installed $Plan } catch { Write-Host "  $($_.Exception.Message)" }
     if (-not $Old) {
         try {
-            Uninstall-Plan $Plan
+            Remove-Installed $Plan
+            Remove-InstallFolder $Plan.Name
             Write-Host 'It was removed again.'
             $result = 'failed, removed again'
         } catch {
@@ -327,23 +301,22 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     Write-Host 'Putting the previous version back'
     try {
         Revoke-Access $Plan $Old
-        Install-Plan $Old
+        Install-Plan $Old $Credential
     } catch {
         Write-Host "  This did not work completely: $($_.Exception.Message)"
         $result = 'failed, and the previous version did not come back completely'
     }
-    if (-not $Old.Schedule) {
-        if (-not $WasRunning) { Write-Host 'It was not running before, so it was not started.' } else {
-            try { Start-Installed $Old } catch {
-                Write-Host "  It could not be started: $($_.Exception.Message)"
-                $result = 'failed, and the previous version did not start'
-            }
+    if (-not $Old.Schedule -and -not $WasRunning) { Write-Host 'It was not running before, so it was not started.' }
+    elseif (-not $Old.Schedule) {
+        try { Start-Installed $Old } catch {
+            Write-Host "  It could not be started: $($_.Exception.Message)"
+            $result = 'failed, and the previous version did not start'
         }
     }
     Write-History $Plan $result
 }
 
-function Install-Service($Plan, $Old, [bool]$WasRunning) {
+function Install-Service($Plan, $Old, [bool]$WasRunning, [pscredential]$Credential) {
     $started = [DateTime]::Now
     $reason = 'the installation was interrupted'
     try {
@@ -355,51 +328,48 @@ function Install-Service($Plan, $Old, [bool]$WasRunning) {
             Revoke-Access $Old $Plan
         } else {
             $null = New-Item -ItemType Directory -Path (Get-InstallFolder $Plan.Name) -Force
-            [System.IO.File]::WriteAllText((Get-UnfinishedFile $Plan.Name), '')
+            [IO.File]::WriteAllText((Get-UnfinishedFile $Plan.Name), '')
+            Protect-Folder $Plan
         }
-        Install-Plan $Plan
+        Install-Plan $Plan $Credential
         if ($Plan.Schedule) { $reason = '' } else {
             Start-Installed $Plan
             $reason = Wait-Ready $Plan
         }
-        if (-not $reason) { [System.IO.File]::Delete((Get-UnfinishedFile $Plan.Name)) }
+        if (-not $reason) { [IO.File]::Delete((Get-UnfinishedFile $Plan.Name)) }
     } catch {
         $reason = $_.Exception.Message
     } finally {
         # Also runs after Ctrl+C.
-        if ($reason) { Restore-Previous $Plan $Old $WasRunning $reason $started }
+        if ($reason) { Restore-Previous $Plan $Old $WasRunning $reason $started $Credential }
     }
     return -not $reason
 }
 
 function Show-Result($Plan) {
+    $name = $Plan.Name
     $script = Join-Path $PSScriptRoot 'service.ps1'
     Write-Host ''
     if ($Plan.Schedule) {
-        $next = (Get-ScheduledTaskInfo -TaskPath $PtkTaskPath -TaskName $Plan.Name).NextRunTime
-        Write-Host "The job $($Plan.Name) is installed. Next run: $next"
-        Write-Host "  Run it now:  $script start $($Plan.Name)"
-    } elseif ($Plan.Type -eq 'iis') {
-        Write-Host "$($Plan.Name) is running at $(if ($Plan.Certificate) { 'https' } else { 'http' })://$($Plan.HostName) and starts with the computer."
-        Write-Host "  Restart:     $script restart $($Plan.Name)"
+        Write-Host "The job $name is installed. Next run: $(Get-NextRun $Plan)"
+        Write-Host "  Run it now:  $script start $name"
     } else {
-        Write-Host "$($Plan.Name) is running and starts with the computer."
-        Write-Host "  Restart:     $script restart $($Plan.Name)"
+        Write-Host "$name is running$(if ($Plan.Type -eq 'iis') { " at $(Get-SiteAddress $Plan)" }) and starts with the computer."
+        Write-Host "  Restart:     $script restart $name"
     }
-    Write-Host "  Status:      $script status $($Plan.Name)"
-    if ($Plan.Type -eq 'iis') { Write-Host "  Log:         $script log $($Plan.Name)" }
-    elseif (-not $Plan.Native) { Write-Host "  Log:         $(Get-LogFile $Plan.Name)" }
-    Write-Host "  Production:  $(Join-Path $PSScriptRoot 'audit.ps1') -Name $($Plan.Name)     what is still missing"
+    Write-Host "  Status:      $script status $name"
+    if (-not $Plan.Native) { Write-Host "  Log:         $(if ($Plan.Type -eq 'iis') { "$script log $name" } else { Get-LogFile $name })" }
+    Write-Host "  Production:  $(Join-Path $PSScriptRoot 'audit.ps1') -Name $name     what is still missing"
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The script starts here
 
 $lock = $null
 try {
     try {
         $settings = Read-ServiceConfig $Config
         if (-not $Print) {
-            if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
+            Assert-Administrator
             if (-not $Check) {
                 $name = $settings.NAME
                 Assert-Name $name
@@ -445,18 +415,18 @@ try {
             Stop-Check "The first installation of $($plan.Name) did not come to its end, and a part of it is still there. Remove that first: $ToolkitCommand uninstall $($plan.Name)"
         }
         Assert-Installed $plan $old
-        Assert-Account $plan $old
+        Assert-Account $plan $old $Credential
         Assert-NoLink $plan
-        Assert-FolderSafety $plan
+        Assert-FolderSafety (@($plan.Folder, $plan.WorkingFolder, $plan.SiteFolder, $plan.Program) + $plan.ReadFiles) $plan.Folder
         Assert-SecretAccess $plan
         Show-SecretNote $plan
         if ($docker) { Assert-Docker $plan }
-        if ($plan.Type -eq 'iis') { Assert-WebServer $plan $old }
         if ($plan.Type -eq 'iis') {
+            Assert-WebServer $plan $old
             # Also those of the installed version, because it takes them to go back.
             $variables = @($plan.Environment) + @(if ($plan.SecretFile) { Read-EnvFile $plan.SecretFile })
             $plan | Add-Member -NotePropertyMembers @{ SiteId = 0; Variables = $variables }
-            if ($old) { $old | Add-Member -NotePropertyMembers @{ Variables = @([System.IO.File]::ReadAllLines((Join-Path (Get-InstallFolder $old.Name) 'variables.env'))) } }
+            if ($old) { $old | Add-Member -NotePropertyMembers @{ Variables = @([IO.File]::ReadAllLines((Join-Path (Get-InstallFolder $old.Name) 'variables.env'))) } }
         }
         $wasRunning = $false
         if ($old) { $wasRunning = if ($old.Native -or $old.Type -eq 'iis') { (Get-State $old) -eq 'running' } else { Test-TaskRunning $old.Name } }
@@ -468,7 +438,7 @@ try {
         exit 2
     }
 
-    if (-not (Install-Service $plan $old $wasRunning)) { exit 1 }
+    if (-not (Install-Service $plan $old $wasRunning $Credential)) { exit 1 }
     Write-History $plan 'installed'
     Show-Result $plan
     exit 0

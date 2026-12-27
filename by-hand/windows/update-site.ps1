@@ -61,6 +61,7 @@ try {
         Name = $Name
         Old = $old
         Releases = $releases
+        Plan = $plan
         # Not only a recycle: the old version would go on answering until the new one is there, and hide that it does not come.
         Stop = {
             if ((& $getState) -eq 'Started') { $null = Invoke-AppCmd 'stop', 'apppool', "/apppool.name:$pool" }
@@ -75,9 +76,8 @@ try {
             $null = Invoke-AppCmd 'set', 'vdir', "/vdir.name:$Name/", "/physicalPath:$releases\$To"
         }
         Start = { if ((& $getState) -ne 'Started') { $null = Invoke-AppCmd 'start', 'apppool', "/apppool.name:$pool" } }
-        Ask = { Test-Answer $plan }
         Log = { param($Since) foreach ($entry in Get-SiteEvent $plan 5 $Since) { Format-SiteEvent $entry } }
     }
-    $code = Invoke-Update $app $Version $Address $Seconds (Get-CommandText 'update-site.ps1')
+    $code = Invoke-Update $app $Version $Seconds 'update-site.ps1'
 } catch { Write-Host "ERROR: $($_.Exception.Message)" }
 exit $code

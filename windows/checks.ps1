@@ -1,5 +1,5 @@
 # What install.ps1 checks before it changes anything, and audit.ps1 looks at again later. Changes nothing, except that a
-# missing Docker image is downloaded. Needs lib.ps1. install.ps1 sets $Credential.
+# missing Docker image is downloaded. Needs lib.ps1.
 
 # Names of these accounts differ between the languages of Windows, their SIDs do not.
 $BuiltinSids = @{
@@ -8,14 +8,17 @@ $BuiltinSids = @{
     'NETWORK SERVICE' = 'S-1-5-20'; 'NT AUTHORITY\NETWORK SERVICE' = 'S-1-5-20'
 }
 
+# The rules of a file or folder, with the accounts as SIDs. -Own leaves out what comes from the folder above.
+function Get-AccessRule([string]$Path, [switch]$Own) {
+    return (Get-Acl -LiteralPath $Path).GetAccessRules($true, -not $Own, [Security.Principal.SecurityIdentifier])
+}
+
 # The accounts, apart from administrators and Windows itself, that hold one of these rights on a path, as SIDs.
 function Get-ForeignSid([string]$Path, [int]$Rights, [string[]]$Allowed, [switch]$OnlyThisFolder) {
     $trustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
     $trusted = @('S-1-5-32-544', 'S-1-5-18', 'S-1-3-0', $trustedInstaller, [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) + $Allowed
-    $sidType = [System.Security.Principal.SecurityIdentifier]
-    $acl = Get-Acl -LiteralPath $Path
-    $sids = @($acl.GetOwner($sidType).Value) # the owner can always change the rights
-    foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
+    $sids = @(Get-OwnerSid $Path) # the owner can always change the rights
+    foreach ($rule in Get-AccessRule $Path) {
         if ("$($rule.AccessControlType)" -ne 'Allow' -or ([int]$rule.FileSystemRights -band $Rights) -eq 0) { continue }
         if ($OnlyThisFolder -and "$($rule.PropagationFlags)" -match 'InheritOnly') { continue }
         $sids += $rule.IdentityReference.Value
@@ -23,50 +26,73 @@ function Get-ForeignSid([string]$Path, [int]$Rights, [string[]]$Allowed, [switch
     return $sids | Where-Object { $trusted -notcontains $_ } | Sort-Object -Unique
 }
 
-# The same with their names
-function Get-ForeignRight([string]$Path, [int]$Rights, [string[]]$Allowed, [switch]$OnlyThisFolder) {
-    foreach ($sid in Get-ForeignSid $Path $Rights $Allowed -OnlyThisFolder:$OnlyThisFolder) { Get-AccountName $sid }
-}
+function Get-OwnerSid([string]$Path) { return (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value }
 
 function Get-AccountName([string]$Sid) {
-    try { return ([System.Security.Principal.SecurityIdentifier]$Sid).Translate([System.Security.Principal.NTAccount]).Value } catch { return $Sid }
+    try { return ([Security.Principal.SecurityIdentifier]$Sid).Translate([Security.Principal.NTAccount]).Value } catch { return $Sid }
 }
 
-# Whoever can change these files decides what the service runs, for Docker with the rights of SYSTEM.
-function Assert-FolderSafety($Plan) {
-    $rights = [System.Security.AccessControl.FileSystemRights]
-    $replace = [int]$rights::Delete -bor [int]$rights::DeleteSubdirectoriesAndFiles -bor [int]$rights::ChangePermissions -bor [int]$rights::TakeOwnership
-    $write = $replace -bor [int]$rights::WriteData -bor [int]$rights::AppendData -bor 0x40000000 -bor 0x10000000 # GENERIC_WRITE, GENERIC_ALL
-    $paths = @(@($Plan.Folder, $Plan.WorkingFolder, $Plan.SiteFolder) + $Plan.ReadFiles + $Plan.Program | Where-Object { $_ } | Sort-Object -Unique)
+# Whoever can change these files and folders decides what the server runs, for Docker with the rights of SYSTEM. $Folder is the one of the
+# application. Without it, there is no command that would also take away the rights of the application.
+function Assert-FolderSafety([string[]]$Paths, [string]$Folder) {
+    $replace = [int][Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+    $write = $replace -bor [int][Security.AccessControl.FileSystemRights]'WriteData, AppendData' -bor 0x40000000 -bor 0x10000000 # GENERIC_WRITE, GENERIC_ALL
+    $Paths = $Paths | Where-Object { $_ } | Sort-Object -Unique
     $problems = [ordered]@{}
-    foreach ($path in $paths) {
-        foreach ($name in Get-ForeignRight $path $write) { $problems["  $path  <-  $name"] = $path }
+    foreach ($path in $Paths) {
+        foreach ($sid in Get-ForeignSid $path $write) { $problems["  $path  <-  $(Get-AccountName $sid)"] = $path }
     }
     # With these rights on a folder above, somebody could put something else in the place of the file.
-    foreach ($path in $paths) {
+    foreach ($path in $Paths) {
         $parent = Split-Path $path -Parent
         while ($parent -and (Split-Path $parent -Parent)) {
-            if ($paths -notcontains $parent) {
-                foreach ($name in Get-ForeignRight $parent $replace -OnlyThisFolder) { $problems["  $parent  <-  $name"] = $parent }
+            if ($Paths -notcontains $parent) {
+                foreach ($sid in Get-ForeignSid $parent $replace -OnlyThisFolder) { $problems["  $parent  <-  $(Get-AccountName $sid)"] = $parent }
             }
             $parent = Split-Path $parent -Parent
         }
     }
     if ($problems.Count -eq 0) { return }
     $message = @('Other users can change what this service runs:') + @($problems.Keys)
-    if (@($problems.Values | Where-Object { "$_\".StartsWith("$($Plan.Folder)\", [StringComparison]::OrdinalIgnoreCase) })) {
+    if ($Folder -and ($problems.Values | Where-Object { Test-Inside $_ $Folder })) {
         $message += @(
             '  A folder directly below C:\ gives every user write access. Move the application below C:\Program Files,'
             '  or let only administrators change it:'
-            "    icacls `"$($Plan.Folder)`" /inheritance:r /grant:r `"*S-1-5-32-544:(OI)(CI)F`" `"*S-1-5-18:(OI)(CI)F`" /T"
-            "    icacls `"$($Plan.Folder)`" /setowner `"*S-1-5-32-544`" /T")
+            "    icacls `"$Folder`" /inheritance:r /grant:r `"*S-1-5-32-544:(OI)(CI)F`" `"*S-1-5-18:(OI)(CI)F`" /T"
+            "    icacls `"$Folder`" /setowner `"*S-1-5-32-544`" /T")
     } else {
         $message += '  Take these rights away, or use a program below C:\Program Files, where only administrators can write.'
+    }
+    # The commands for the folder of the application do not reach the ones above it.
+    foreach ($path in $problems.Values | Select-Object -Unique) {
+        if (($Folder -and (Test-Inside $path $Folder)) -or -not $problems.Contains("  $path  <-  $(Get-AccountName (Get-OwnerSid $path))")) { continue }
+        $message += "  The owner of $path can always change its rights. This makes the administrators the owner:", "    icacls `"$path`" /setowner `"*S-1-5-32-544`""
     }
     Stop-Check ($message -join "`n")
 }
 
-$ReadRights = [int][System.Security.AccessControl.FileSystemRights]::ReadData -bor 0x80000000 -bor 0x10000000 # GENERIC_READ, GENERIC_ALL
+$ReadRights = [int][Security.AccessControl.FileSystemRights]::ReadData -bor 0x80000000 -bor 0x10000000 # GENERIC_READ, GENERIC_ALL
+
+# Groups that many programs of a server are in: the sites of IIS, scheduled tasks, services
+$ProgramGroups = 'S-1-5-32-568', 'S-1-5-3', 'S-1-5-6'
+
+# Who can read a file or folder and is one of these groups, or one that every user of the server is in: everybody, whoever has signed in,
+# whoever sits in front of it, the users, the users of the domain. A single account does not count, because another service can need the
+# same folder.
+function Get-WideReader([string]$Path, [switch]$Own) {
+    $sids = foreach ($rule in Get-AccessRule $Path -Own:$Own) {
+        $sid = $rule.IdentityReference.Value
+        if ("$($rule.AccessControlType)" -eq 'Allow' -and ([int]$rule.FileSystemRights -band $ReadRights) -ne 0 -and
+            ($ProgramGroups + 'S-1-1-0' + 'S-1-5-11' + 'S-1-5-4' + 'S-1-5-32-545' -contains $sid -or $sid -match '\AS-1-5-21-.+-513\z')) { $sid }
+    }
+    return $sids | Sort-Object -Unique
+}
+
+# What icacls.exe needs so that only administrators, the system, and accounts with a right of their own can open a folder.
+function Get-CloseArgument([string]$Folder) {
+    $wide = @(Get-WideReader $Folder -Own)
+    return @($Folder, '/inheritance:r') + @(if ($wide) { '/remove:g'; $wide | ForEach-Object { "*$_" } }) + @('/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F')
+}
 
 # Who can read the file with the secrets, apart from administrators and the service, and the commands that change that.
 function Get-SecretReader($Plan) {
@@ -80,7 +106,7 @@ function Get-SecretReader($Plan) {
     $remove = @($readers | ForEach-Object { "`"*$_`"" }) -join ' '
     $commands = @("icacls `"$($Plan.SecretFile)`" /inheritance:r /remove:g $remove /grant:r `"*S-1-5-32-544:F`" `"*S-1-5-18:F`"$account")
     # The owner can always give the rights back.
-    if ($readers -contains (Get-Acl -LiteralPath $Plan.SecretFile).GetOwner([System.Security.Principal.SecurityIdentifier]).Value) {
+    if ($readers -contains (Get-OwnerSid $Plan.SecretFile)) {
         $commands += "icacls `"$($Plan.SecretFile)`" /setowner `"*S-1-5-32-544`""
     }
     return [pscustomobject]@{ Names = @($readers | ForEach-Object { Get-AccountName $_ }) -join ', '; Commands = $commands }
@@ -98,14 +124,14 @@ function Test-CanRead([string]$File, [string]$Sid) {
     # Everyone, local, batch, service, signed in, users
     $groups = 'S-1-1-0', 'S-1-2-0', 'S-1-5-3', 'S-1-5-6', 'S-1-5-11', 'S-1-5-32-545'
     $allowed = $false
-    foreach ($rule in (Get-Acl -LiteralPath $File).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+    foreach ($rule in Get-AccessRule $File) {
         if (([int]$rule.FileSystemRights -band $ReadRights) -eq 0) { continue }
         $who = $rule.IdentityReference.Value
         if ($who -eq $Sid -or $groups -contains $who) {
             if ("$($rule.AccessControlType)" -eq 'Deny') { return $false }
             $allowed = $true
         } elseif ($who -eq 'S-1-5-32-544') {
-            $members = @(try { Get-LocalGroupMember -SID $who -ErrorAction Stop | ForEach-Object { $_.SID.Value } } catch { Write-Verbose "$_" })
+            $members = @(try { Get-LocalGroupMember -SID $who -ErrorAction Stop | ForEach-Object { "$($_.SID)" } } catch { Write-Verbose "$_" })
             if ($members -contains $Sid) { $allowed = $true }
         } elseif ($who -match '^S-1-5-21-' -and $who -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { $allowed = $true }
     }
@@ -138,7 +164,7 @@ function Assert-NoLink($Plan) {
             }
             # A folder above is only of interest when the account can write there too.
             $folder = Split-Path $folder -Parent
-            if (-not @($Plan.WritablePaths | Where-Object { "$folder\".StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) })) { break }
+            if (-not ($Plan.WritablePaths | Where-Object { Test-Inside $folder $_ })) { break }
         }
     }
 }
@@ -168,14 +194,14 @@ public static int Try(string user, string domain, string password, int type) {
         $code = $logon::Try($user.UserName, $domain, $user.Password, $(if ($Native) { 5 } else { 4 })) # LOGON32_LOGON_SERVICE, _BATCH
     } catch { return } # compiled code is not allowed on this computer, so Windows decides later
     # Wrong, not at this time, expired, account disabled, must be changed, account locked. Other codes are not about it.
-    if (1326, 1328, 1330, 1331, 1907, 1909 -contains $code) { return "Windows does not accept the password: $((New-Object System.ComponentModel.Win32Exception $code).Message)" }
+    if (1326, 1328, 1330, 1331, 1907, 1909 -contains $code) { return "Windows does not accept the password: $((New-Object ComponentModel.Win32Exception $code).Message)" }
     if ($code -eq 1385) {
         $right = if ($Native) { 'Log on as a service' } else { 'Log on as a batch job' }
         return "The account lacks the right '$right'. Grant it in secpol.msc, Local Policies, User Rights Assignment, or in a group policy."
     }
 }
 
-function Assert-Account($Plan, $Old) {
+function Assert-Account($Plan, $Old, [pscredential]$Credential) {
     $sid = ''
     if ($Plan.Account -ne "NT SERVICE\$($Plan.Name)") {
         try { $sid = Get-AccountSid $Plan.Account } catch {
@@ -200,9 +226,8 @@ function Assert-Account($Plan, $Old) {
 }
 
 function Assert-Docker($Plan) {
-    $environment = Get-DockerEnvironment $Plan
     if ($Plan.Type -eq 'docker') {
-        $labels = Invoke-Tool $Plan.Program @('container', 'inspect', '--format', '{{json .Config.Labels}}', $Plan.Name) $environment
+        $labels = Invoke-Docker $Plan 'container', 'inspect', '--format', '{{json .Config.Labels}}', $Plan.Name
         if ($labels.Code -eq 0) {
             $label = ($labels.Output | ConvertFrom-Json).PSObject.Properties[$PtkLabel]
             if (-not $label -or $label.Value -ne $Plan.Name) {
@@ -210,27 +235,27 @@ function Assert-Docker($Plan) {
                     '  (data inside the container is lost, volumes are kept) or choose another NAME.')
             }
         }
-        if ((Invoke-Tool $Plan.Program @('image', 'inspect', $Plan.Image) $environment).Code -ne 0) {
+        if ((Invoke-Docker $Plan 'image', 'inspect', $Plan.Image).Code -ne 0) {
             Write-Host "Downloading $($Plan.Image)"
-            $pull = Invoke-Tool $Plan.Program @('pull', '--quiet', $Plan.Image) $environment
+            $pull = Invoke-Docker $Plan 'pull', '--quiet', $Plan.Image
             if ($pull.Code -ne 0) { Stop-Check "The image $($Plan.Image) is not on this computer and could not be downloaded: $($pull.Error)" }
         }
-        $user = (Invoke-Tool $Plan.Program @('image', 'inspect', '--format', '{{.Config.User}}', $Plan.Image) $environment).Output.Trim()
+        $user = (Invoke-Docker $Plan 'image', 'inspect', '--format', '{{.Config.User}}', $Plan.Image).Output
         if ($user -match '^(|0|root|ContainerAdministrator)(:.*)?$' -and -not ($Plan.Arguments -match '^(--user=|-u|--cap-drop=ALL$)')) {
             Write-Host "NOTE: the image $($Plan.Image) starts as root or ContainerAdministrator. Safer, when the application allows it: an image"
             Write-Host '  that does not, or DOCKER_OPTION=--user=ContainerUser. See docs/hardening.md'
         }
         return
     }
-    $compose = Invoke-Tool $Plan.Program (@($Plan.ComposeArguments) + @('config', '--quiet')) $environment
+    $compose = Invoke-Docker $Plan ($Plan.ComposeArguments + 'config' + '--quiet')
     if ($compose.Code -ne 0) { Stop-Check "Docker Compose does not accept the project: $($compose.Error)" }
     if (-not (Get-InstalledPlan $Plan.Name)) {
-        $others = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=com.docker.compose.project=$($Plan.Name)") $environment
+        $others = Invoke-Docker $Plan 'ps', '--all', '--quiet', '--filter', "label=com.docker.compose.project=$($Plan.Name)"
         if ($others.Output) {
             Stop-Check "A Compose project named $($Plan.Name) already exists, and this toolkit did not start it. Stop it with: docker compose -p $($Plan.Name) down"
         }
     }
-    $pull = Invoke-Tool $Plan.Program (@($Plan.ComposeArguments) + @('pull', '--quiet', '--policy', 'missing', '--ignore-buildable')) $environment
+    $pull = Invoke-Docker $Plan ($Plan.ComposeArguments + @('pull', '--quiet', '--policy', 'missing', '--ignore-buildable'))
     if ($pull.Code -ne 0) { Stop-Check "The images of the project could not be downloaded: $($pull.Error)" }
 }
 
@@ -262,7 +287,7 @@ function Assert-Certificate($Plan) {
 
 function Assert-WebServer($Plan, $Old) {
     if ([Environment]::OSVersion.Version.Build -lt 17763) { Stop-Check 'TYPE=iis needs Windows Server 2019 or later: older ones cannot redirect to HTTPS or switch old TLS versions off for one site.' }
-    if (-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\inetsrv\Microsoft.Web.Administration.dll'))) { Stop-WithoutFeature 'IIS is not installed.' }
+    if (-not (Test-Path -LiteralPath "$System32\inetsrv\Microsoft.Web.Administration.dll")) { Stop-WithoutFeature 'IIS is not installed.' }
     foreach ($service in 'WAS', 'W3SVC') {
         $found = Get-Service -Name $service -ErrorAction SilentlyContinue
         if (-not $found) { Stop-WithoutFeature "IIS is not installed completely: the service $service is missing." }
@@ -273,8 +298,7 @@ function Assert-WebServer($Plan, $Old) {
     if (-not $Plan.AspNetCore) {
         if ($iis.Modules -notcontains 'StaticFileModule') { Stop-WithoutFeature 'IIS lacks the feature Static Content.' }
         if ($iis.Modules -notcontains 'DefaultDocumentModule') { Stop-WithoutFeature 'IIS lacks the feature Default Document, which finds index.html.' }
-    }
-    if ($Plan.AspNetCore) {
+    } else {
         if ($iis.Modules -notcontains 'AspNetCoreModuleV2') {
             Stop-Check ("IIS lacks the ASP.NET Core Module. Install the .NET Hosting Bundle in the version of the application, and restart IIS:`n" +
                 "  https://dotnet.microsoft.com/download/dotnet, `"Hosting Bundle`". Then: net stop was /y; net start w3svc`n" +
@@ -307,17 +331,16 @@ function Assert-WebServer($Plan, $Old) {
     }
     foreach ($port in $ports) {
         # IIS listens in the kernel, which is process 4.
-        foreach ($listener in @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -ne 4 -and $_.LocalAddress -in '0.0.0.0', '::', '127.0.0.1' })) {
-            $process = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
-            if (-not $process) { continue } # it has ended since then
-            Stop-Check "Port $port is in use by $($process.ProcessName) (process $($process.Id)), so IIS cannot use it."
-        }
+        $process = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue |
+            Where-Object { $_.OwningProcess -ne 4 -and $_.LocalAddress -in '0.0.0.0', '::', '127.0.0.1' } |
+            ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue } | Select-Object -First 1
+        if ($process) { Stop-Check "Port $port is in use by $($process.ProcessName) (process $($process.Id)), so IIS cannot use it." }
     }
     # Without a certificate, the site leaves port 443 alone, and whoever has one there.
     $ours = $Old -and $Old.Certificate -and $Old.HostName -eq $Plan.HostName
     if ($Plan.Certificate -and -not $ours) {
         $address = "hostnameport=$($Plan.HostName):443"
-        if ((Invoke-Tool (Join-Path $env:SystemRoot 'System32\netsh.exe') @('http', 'show', 'sslcert', $address)).Code -eq 0) {
+        if ((Invoke-Tool "$System32\netsh.exe" @('http', 'show', 'sslcert', $address)).Code -eq 0) {
             Stop-Check "Windows has a certificate for $($Plan.HostName):443 already, and this toolkit did not set it. When nobody needs it: netsh http delete sslcert $address"
         }
     }
@@ -339,9 +362,9 @@ function Get-AccountSid([string]$Account) {
     if ($BuiltinSids.ContainsKey($Account)) { return $BuiltinSids[$Account] }
     # Windows knows the account of an application pool only after IIS has created the pool. Its number comes from the name.
     if ($Account -match '^IIS AppPool\\(.+)$') {
-        $sha = [System.Security.Cryptography.SHA1]::Create()
-        $hash = $sha.ComputeHash([System.Text.Encoding]::Unicode.GetBytes($Matches[1].ToLowerInvariant()))
+        $sha = [Security.Cryptography.SHA1]::Create()
+        $hash = $sha.ComputeHash([Text.Encoding]::Unicode.GetBytes($Matches[1].ToLowerInvariant()))
         return 'S-1-5-82-' + ((0..4 | ForEach-Object { [BitConverter]::ToUInt32($hash, 4 * $_) }) -join '-')
     }
-    return ([System.Security.Principal.NTAccount]$Account).Translate([System.Security.Principal.SecurityIdentifier]).Value
+    return ([Security.Principal.NTAccount]$Account).Translate([Security.Principal.SecurityIdentifier]).Value
 }

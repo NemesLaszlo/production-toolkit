@@ -66,7 +66,7 @@ $Commands = @{
 
 function Show-Help {
     # The text at the top of this file
-    $text = [System.IO.File]::ReadAllText($PSCommandPath)
+    $text = [IO.File]::ReadAllText($PSCommandPath)
     $text = $text.Substring(0, $text.IndexOf('#>')) -replace '(?s)^<#\s*\.SYNOPSIS\s*', '' -replace '\.DESCRIPTION\r?\n', ''
     Write-Host $text.TrimEnd()
 }
@@ -84,7 +84,7 @@ try {
     if (-not $Commands.ContainsKey($Command)) { Stop-Check "Unknown command '$Command'. See: $ToolkitCommand help" }
     $options = @{}
     foreach ($key in $PSBoundParameters.Keys) {
-        if ('Command', 'Name' -contains $key -or [System.Management.Automation.Cmdlet]::CommonParameters -contains $key) { continue }
+        if ('Command', 'Name' -contains $key -or [Management.Automation.Cmdlet]::CommonParameters -contains $key) { continue }
         if ($Commands[$Command] -notcontains $key) { Stop-Check "$(if ($key -eq 'Version') { "'$Version'" } else { "-$key" }) cannot be used with `"$Command`". See: $ToolkitCommand help" }
         $options[$key] = $PSBoundParameters[$key]
     }
@@ -108,7 +108,7 @@ try {
             if ($Command -eq 'show') { $options.Print = $true }
         }
     }
-} catch [System.InvalidOperationException] {
+} catch [InvalidOperationException] {
     Write-Host "ERROR: $($_.Exception.Message)"
     exit 2
 }

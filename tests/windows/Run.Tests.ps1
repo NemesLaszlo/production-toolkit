@@ -83,6 +83,24 @@ while ([DateTime]::Now -lt $end) {
 }
 
 Describe 'run.ps1' {
+    It 'writes its state also when somebody reads the old one at this moment' {
+        $state = Join-Path $TestDrive 'read\logs\state.json'
+        $null = New-Item -ItemType Directory (Split-Path $state -Parent) -Force
+        Set-Content $state '{"State":"stopped"}'
+        $reader = New-Object System.IO.FileStream($state, 'Open', 'Read', 'Read')
+        try {
+            $run = Start-Run 'read' 'Start-Sleep 60'
+            Wait-Log $run 'Started'
+        } finally { $reader.Dispose() }
+        $end = [DateTime]::Now.AddSeconds(5)
+        do {
+            Start-Sleep -Milliseconds 200
+            $now = try { ([System.IO.File]::ReadAllText($state) | ConvertFrom-Json).State } catch { "$_" }
+        } while ($now -ne 'running' -and [DateTime]::Now -lt $end)
+        Stop-Run $run
+        $now | Should -Be 'running'
+    }
+
     It 'logs the output, passes variables and stops a program with Ctrl+C' {
         $run = Start-Run 'polite' @'
 [Console]::Error.WriteLine("error output")

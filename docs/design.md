@@ -113,11 +113,13 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | `tests/linux/run-in-docker.sh` | Docker | Both of the above in throwaway machines with Ubuntu, Debian and Rocky Linux. Also `examples/production`: install, back up, lose the data, restore |
 | `tests/windows/Config.Tests.ps1`, `Run.Tests.ps1` | Windows | `service.conf`, the runner |
 | `tests/windows/Scripts.Tests.ps1` | Windows | The real scripts from `new` to `uninstall`, with stand-ins for Task Scheduler, IIS and Docker. Installs nothing |
+| `tests/windows/helpers.ps1`, `guide.ps1`, `stubs.ps1` | Windows | No tests: what several of these files share, the commands out of a guide, and the stand-ins |
 | `tests/windows/Services.Tests.ps1` | Windows, administrator | The same as for Linux, plus native services, accounts with a password, and an update over SSH |
 | `tests/windows/Iis.Tests.ps1` | Windows Server, administrator | [IIS](reverse-proxy.md#tests) as a reverse proxy |
 | `tests/windows/IisApp.Tests.ps1` | Windows Server, administrator | [Applications in IIS](deploy/iis.md): install, update, rollback, certificate, uninstall |
 | `tests/windows/ByHand.Tests.ps1` | Windows Server, administrator | The commands of the guides step by step for [IIS](by-hand/iis.md), [Windows](by-hand/windows-service.md) and [going live](by-hand/go-live-windows.md), taken from the page |
 | `tests/docker-images.sh` | Docker | [`docker/`](../docker/README.md): builds every Dockerfile with a small application, checks it, and publishes to a registry of its own |
+| `tests/prepare-app.sh` | Docker | The complete examples of [Prepare your application](prepare-app.md) for Node.js, Python and .NET, taken from the page: health check, settings, data folder, stop. The one for Java is not tested |
 | `tests/kubernetes-deploy.sh` | Bash | What `kubernetes/deploy.sh` refuses, asks and prints, without a cluster |
 | `tests/helm.sh`, `tests/helm-install.sh` | Helm, a kind cluster | [The chart](kubernetes.md#tests) |
 | `tests/by-hand-kubernetes.sh` | A kind cluster | The commands of [Deploy to Kubernetes](by-hand/kubernetes.md), taken from the page: Gateway, installation, an update without a gap, a version that does not start, alerts, the closed network |

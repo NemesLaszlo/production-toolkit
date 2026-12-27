@@ -5,9 +5,9 @@
 BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
+    . (Join-Path $PSScriptRoot 'helpers.ps1')
     if (-not (Test-Administrator)) { throw 'These tests need administrator rights.' }
-    # The scripts run in the edition of PowerShell that runs the tests. run.ps1 always runs in Windows PowerShell.
-    $exe = (Get-Process -Id $PID).Path
+    $windows = Join-Path $repo 'windows'
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
     # Below C:\Program Files only administrators can write, which the installer insists on.
     $root = Join-Path $env:ProgramFiles 'ptk tests'
@@ -16,31 +16,20 @@ BeforeAll {
         $folder = Join-Path $root $Name
         $null = New-Item -ItemType Directory $folder -Force
         if ($Code) {
-            [System.IO.File]::WriteAllText("$folder\app.ps1", $Code)
+            Write-File "$folder\app.ps1" $Code
             $Lines += 'TYPE=program', 'COMMAND=powershell.exe', 'ARGUMENT=-NoProfile', 'ARGUMENT=-ExecutionPolicy', 'ARGUMENT=Bypass', 'ARGUMENT=-File', "ARGUMENT=$folder\app.ps1"
         }
         [System.IO.File]::WriteAllLines("$folder\service.conf", [string[]](@("NAME=$Name") + $Lines))
         return $folder
     }
-    # Runs one of the scripts as a user would, and returns its exit code and output.
-    function Invoke-Script([string]$Script, [string[]]$Arguments) {
-        return Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\windows\$Script.ps1") + $Arguments)
-    }
-    # The same with toolkit.ps1, for which a name is enough.
-    function Invoke-Toolkit([string[]]$Arguments, [int]$Code = 0) {
-        $result = Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1") + $Arguments)
-        $result.Code | Should -Be $Code -Because "$Arguments`: $($result.Output) $($result.Error)"
-        return $result.Output
-    }
-    function Install-App([string]$Name, [int]$Code = 0) {
-        $result = Invoke-Script 'install' '-Config', "$root\$Name\service.conf"
-        $result.Code | Should -Be $Code -Because "$($result.Output) $($result.Error)"
-        return $result.Output
-    }
+    function Invoke-Toolkit([string[]]$Arguments, [int]$Code = 0) { return Invoke-Checked "$repo\toolkit.ps1" $Arguments $Code }
+    function Install-App([string]$Name, [int]$Code = 0) { return Invoke-Checked "$windows\install.ps1" @('-Config', "$root\$Name\service.conf") $Code }
     function Remove-App([string]$Name) {
-        $null = Invoke-Script 'uninstall' '-Name', $Name
+        $null = Invoke-Script "$windows\uninstall.ps1" '-Name', $Name
         Remove-Item "$root\$Name" -Recurse -Force -ErrorAction SilentlyContinue
     }
+    # What a test has installed with New-App is gone after it, also when it failed.
+    function Remove-TestApp { foreach ($folder in Get-ChildItem $root -Directory -Filter ptk-* -ErrorAction SilentlyContinue) { Remove-App $folder.Name } }
     function Wait-Until([scriptblock]$Condition, [int]$Seconds = 20) {
         $end = [DateTime]::Now.AddSeconds($Seconds)
         while (-not (& $Condition)) {
@@ -76,21 +65,21 @@ try {
 AfterAll { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 
 Describe 'A program as a scheduled task' -Tag Task {
+    AfterEach { Remove-TestApp }
+
     It 'runs with few rights, stops cleanly and keeps its data' {
-        try {
-            $folder = New-App 'ptk-web' 'ENV=PORT=18080', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18080/' $script:web
-            Install-App 'ptk-web' | Should -BeLike '*ptk-web is running*'
-            Get-Log 'ptk-web' | Should -BeLike '*user: S-1-5-19*'
-            (Invoke-Script 'service' 'status', 'ptk-web').Output | Should -BeLike '*running*'
-            (Invoke-Script 'service' 'restart', 'ptk-web').Code | Should -Be 0
-            Wait-Until { try { (Invoke-WebRequest http://127.0.0.1:18080/ -UseBasicParsing).Content -eq 'Hello!' } catch { $false } }
-            Get-Log 'ptk-web' | Should -BeLike '*stopped cleanly*'
-            [int](Get-Content "$folder\data\visits") | Should -BeGreaterOrEqual 2
-            (Invoke-Script 'uninstall' '-Config', "$folder\service.conf").Output | Should -BeLike '*was removed*'
-            Get-ServiceTask 'ptk-web' | Should -BeNullOrEmpty
-            Test-Path (Get-InstallFolder 'ptk-web') | Should -BeFalse
-            Test-Path "$folder\data\visits" | Should -BeTrue
-        } finally { Remove-App 'ptk-web' }
+        $folder = New-App 'ptk-web' 'ENV=PORT=18080', 'WRITABLE_PATH=./data', 'HEALTH_URL=http://127.0.0.1:18080/' $script:web
+        Install-App 'ptk-web' | Should -BeLike '*ptk-web is running*'
+        Get-Log 'ptk-web' | Should -BeLike '*user: S-1-5-19*'
+        (Invoke-Script "$windows\service.ps1" 'status', 'ptk-web').Output | Should -BeLike '*running*'
+        $null = Invoke-Checked "$windows\service.ps1" 'restart', 'ptk-web'
+        Wait-Until { try { (Invoke-WebRequest http://127.0.0.1:18080/ -UseBasicParsing).Content -eq 'Hello!' } catch { $false } }
+        Get-Log 'ptk-web' | Should -BeLike '*stopped cleanly*'
+        [int](Get-Content "$folder\data\visits") | Should -BeGreaterOrEqual 2
+        (Invoke-Script "$windows\uninstall.ps1" '-Config', "$folder\service.conf").Output | Should -BeLike '*was removed*'
+        Get-ServiceTask 'ptk-web' | Should -BeNullOrEmpty
+        Test-Path (Get-InstallFolder 'ptk-web') | Should -BeFalse
+        Test-Path "$folder\data\visits" | Should -BeTrue
     }
 
     It 'asks HEALTH_URL past the proxy of a company network' {
@@ -103,34 +92,29 @@ Describe 'A program as a scheduled task' -Tag Task {
             [int](Get-Content "$folder\data\visits") | Should -BeGreaterOrEqual 1
         } finally {
             $env:http_proxy, $env:no_proxy = $before
-            Remove-App 'ptk-proxy'
         }
     }
 
     It 'cannot change itself, and other users cannot read its settings' {
-        try {
-            $null = New-App 'ptk-write' 'WRITABLE_PATH=./data', 'ENV=SECRET=x' @'
+        $null = New-App 'ptk-write' 'WRITABLE_PATH=./data', 'ENV=SECRET=x' @'
 foreach ($file in "$PSScriptRoot\app.ps1", "$env:ProgramFiles\production-toolkit\ptk-write\service.json", "$env:ProgramFiles\production-toolkit\ptk-write\run.ps1", "$PSScriptRoot\data\file") {
     try { Add-Content $file '#' -ErrorAction Stop; "writable: $file" } catch { "protected: $file" }
 }
 Start-Sleep 1000
 '@
-            $null = Install-App 'ptk-write'
-            $log = Get-Log 'ptk-write'
-            $log | Should -BeLike '*protected: *app.ps1*protected: *service.json*protected: *run.ps1*writable: *data\file*'
-            (Get-Acl (Get-InstallFolder 'ptk-write')).Access.IdentityReference.Value | Should -Not -Contain 'BUILTIN\Users'
-        } finally { Remove-App 'ptk-write' }
+        $null = Install-App 'ptk-write'
+        $log = Get-Log 'ptk-write'
+        $log | Should -BeLike '*protected: *app.ps1*protected: *service.json*protected: *run.ps1*writable: *data\file*'
+        (Get-Acl (Get-InstallFolder 'ptk-write')).Access.IdentityReference.Value | Should -Not -Contain 'BUILTIN\Users'
     }
 
     It 'puts the old version back when the new one does not start' {
-        try {
-            $folder = New-App 'ptk-rollback' 'ENV=VERSION=1' '"version $env:VERSION"; if ($env:VERSION -ne 1) { exit 3 }; Start-Sleep 1000'
-            $null = Install-App 'ptk-rollback'
-            (Get-Content "$folder\service.conf") -replace 'VERSION=1', 'VERSION=2' | Set-Content "$folder\service.conf"
-            Install-App 'ptk-rollback' 1 | Should -BeLike '*version 2*Putting the previous version back*'
-            Wait-Until { Test-Running 'ptk-rollback' }
-            (Get-InstalledPlan 'ptk-rollback').Environment | Should -Be 'VERSION=1'
-        } finally { Remove-App 'ptk-rollback' }
+        $folder = New-App 'ptk-rollback' 'ENV=VERSION=1' '"version $env:VERSION"; if ($env:VERSION -ne 1) { exit 3 }; Start-Sleep 1000'
+        $null = Install-App 'ptk-rollback'
+        (Get-Content "$folder\service.conf") -replace 'VERSION=1', 'VERSION=2' | Set-Content "$folder\service.conf"
+        Install-App 'ptk-rollback' 1 | Should -BeLike '*version 2*Putting the previous version back*'
+        Wait-Until { Test-Running 'ptk-rollback' }
+        (Get-InstalledPlan 'ptk-rollback').Environment | Should -Be 'VERSION=1'
     }
 
     It 'is updated by a pipeline that can only choose the version' {
@@ -139,12 +123,13 @@ Start-Sleep 1000
             $folder = New-App 'ptk-deploy' 'WORKING_FOLDER=./releases/1.0.0' '"version $pwd"; if ("$pwd" -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
             $null = New-Item -ItemType Directory "$folder\releases\1.0.0", "$folder\releases\1.1.0", "$folder\releases\1.2.0"
             Copy-Item "$repo\pipeline\deploy.ps1" $folder
-            $deploy = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$folder\deploy.ps1", '-Toolkit', $repo)
-            foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 2, '1.1.0')) {
-                $result = Invoke-Tool $exe ($deploy + $step[0])
-                $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
-                Get-Content "$folder\service.conf" | Should -Contain "WORKING_FOLDER=./releases/$($step[2])"
+            # Asks for a version, and looks at the one that service.conf names afterwards.
+            function Assert-Deploy([string]$Version, [int]$Code, [string]$Expected) {
+                $output = Invoke-Checked "$folder\deploy.ps1" @('-Toolkit', $repo, $Version) $Code
+                Get-Content "$folder\service.conf" | Should -Contain "WORKING_FOLDER=./releases/$Expected"
+                return $output
             }
+            foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 2, '1.1.0')) { $null = Assert-Deploy @step }
             Wait-Until { Test-Running 'ptk-deploy' }
             (Get-InstalledPlan 'ptk-deploy').WorkingFolder | Should -Be "$folder\releases\1.1.0"
 
@@ -173,9 +158,7 @@ Start-Sleep 1000
             $client = Start-Process (Get-Command ssh.exe).Source -ArgumentList $quoted -PassThru -WindowStyle Hidden
             Wait-Until { (Get-Content "$folder\service.conf") -contains 'WORKING_FOLDER=./releases/1.1.0' } 60
             $client.Kill()
-            $result = Invoke-Tool $exe ($deploy + '1.0.0')
-            $result.Output | Should -BeLike '*another deployment runs*'
-            $result.Code | Should -Be 2
+            Invoke-Checked "$folder\deploy.ps1" @('-Toolkit', $repo, '1.0.0') 2 | Should -BeLike '*another deployment runs*'
             Wait-Until { (Get-Content "$folder\deploy.log" -Raw) -like '*ended with exit code 0*' } 90
             Get-Content "$folder\service.conf" | Should -Contain 'WORKING_FOLDER=./releases/1.1.0'
             (Get-InstalledPlan 'ptk-deploy').WorkingFolder | Should -Be "$folder\releases\1.1.0"
@@ -184,17 +167,14 @@ Start-Sleep 1000
             # Every kind of version is replaced. With a digest, the old version would be reported as the new one.
             foreach ($step in @('v1.0.0-rc.1', 0, '1.1.0'), @('1.0', 0, '1.1.0'), @('1.0.0@sha256:0', 2, '1.0.0@sha256:0')) {
                 (Get-Content "$folder\service.conf") -replace '^WORKING_FOLDER=.*', "WORKING_FOLDER=./releases/$($step[0])" | Set-Content "$folder\service.conf"
-                $result = Invoke-Tool $exe ($deploy + '1.1.0')
-                $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
-                Get-Content "$folder\service.conf" | Should -Contain "WORKING_FOLDER=./releases/$($step[2])"
+                $output = Assert-Deploy '1.1.0' $step[1] $step[2]
             }
-            $result.Output | Should -BeLike '*has to be a version*'
+            $output | Should -BeLike '*has to be a version*'
         } finally {
             # Only what this test has created.
             if ($command) { Remove-Item $keys -Force -ErrorAction SilentlyContinue }
             if ($sshd -and $sshd.Status -ne 'Running') { Stop-Service sshd }
             if ($sshd) { Set-Service sshd -StartupType $sshd.StartType }
-            Remove-App 'ptk-deploy'
         }
     }
 
@@ -205,26 +185,24 @@ Start-Sleep 1000
             Invoke-Toolkit 'new', 'ptk-kit', '-Program', 'releases\1.0.0\app.exe', '-Port', '18085', '-Data', '/data' | Should -BeLike "*Copy the program to*$folder\releases\1.0.0*toolkit.ps1 install ptk-kit*"
             Invoke-Toolkit @('check', 'ptk-kit') 2 | Should -BeLike '*does not exist*'
 
-            foreach ($version in '1.0.0', '1.1.0', '1.2.0') {
-                $release = "$folder\releases\$version"
-                $null = New-Item -ItemType Directory $release -Force
-                Set-Content "$release\version.txt" $version
-                $null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$release\app.exe" "$repo\tests\windows\app.cs"
-            }
+            New-ProgramRelease $folder
             $ask = { (Invoke-WebRequest http://127.0.0.1:18085/ -UseBasicParsing).Content }
 
             Invoke-Toolkit 'check', 'ptk-kit' | Should -BeLike '*All checks passed*'
             Get-ServiceTask 'ptk-kit' | Should -BeNullOrEmpty
-            Invoke-Toolkit 'install', 'ptk-kit' | Should -BeLike '*ptk-kit is running*'
+            # Below C:\Program Files, every user can read. The first installation ends that.
+            Get-Reader "$folder\releases\1.0.0" | Should -Contain 'S-1-5-32-545'
+            Invoke-Toolkit 'install', 'ptk-kit' | Should -BeLike "*Closing $folder`:*ptk-kit is running*"
+            foreach ($path in $folder, "$folder\releases\1.0.0\version.txt") { Get-Reader $path | Should -Be 'S-1-5-18', 'S-1-5-19', 'S-1-5-32-544' }
             & $ask | Should -Be '1.0.0'
             $null = Invoke-Toolkit 'update', 'ptk-kit', '1.1.0'
             & $ask | Should -Be '1.1.0'
 
             # Neither a broken version nor one that is not there leaves a trace in service.conf.
-            $before = [System.IO.File]::ReadAllText("$folder\service.conf")
+            $before = Read-File "$folder\service.conf"
             Invoke-Toolkit @('update', 'ptk-kit', '1.2.0') 1 | Should -BeLike '*Putting the previous version back*the version from before is there again*'
             Invoke-Toolkit @('update', 'ptk-kit', '9.9.9') 2 | Should -BeLike '*releases\9.9.9* does not exist*'
-            [System.IO.File]::ReadAllText("$folder\service.conf") | Should -BeExactly $before
+            Read-File "$folder\service.conf" | Should -BeExactly $before
             Wait-Until { try { (& $ask) -eq '1.1.0' } catch { $false } }
 
             # Two at the same time
@@ -245,10 +223,10 @@ Start-Sleep 1000
             $null = Invoke-Toolkit 'logs', 'ptk-kit', '-Lines', '5'
 
             # Whether the server passes depends on the machine, so only the lines about the service count.
-            $audit = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1", 'audit', 'ptk-kit')
+            $audit = Invoke-Script "$repo\toolkit.ps1" 'audit', 'ptk-kit'
             0, 1 | Should -Contain $audit.Code -Because "$($audit.Output) $($audit.Error)"
             foreach ($line in 'What is installed is what service.conf says', 'It runs and starts*', '*18085/ answers', 'Each version has a folder*', 'No secret in ENV*', 'Only administrators and the service can read*',
-                'It runs as LOCAL SERVICE', 'It listens only on this server') { $audit.Output | Should -BeLike "*  ok    $line*" }
+                'It runs as LOCAL SERVICE', 'Ordinary users of this server cannot read the program', 'It listens only on this server') { $audit.Output | Should -BeLike "*  ok    $line*" }
             $audit.Output | Should -BeLike '*LOOK  There is no job named ptk-kit-backup*This server*Only a person can tell*'
             Add-Content "$folder\service.conf" 'ENV=API_TOKEN=hidden-value'
             Invoke-Toolkit @('audit', 'ptk-kit') 1 | Should -BeLike '*FIX   service.conf, its secrets, or the toolkit have changed*'
@@ -258,12 +236,21 @@ Start-Sleep 1000
             $audit | Should -BeLike '*FIX   These look like secrets*API_TOKEN*FIX   Other accounts can read*icacls*'
             $audit | Should -Not -BeLike '*hidden-value*'
 
+            # A folder that is open after the first installation stays open. The audit says so, and its command closes it.
+            $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
+            Invoke-Toolkit 'install', 'ptk-kit' | Should -Not -BeLike '*Closing *'
+            Get-Reader $folder | Should -Contain 'S-1-5-32-545'
+            Assert-ClosedByAudit 'ptk-kit'
+            Get-Reader "$folder\releases\1.1.0\version.txt" | Should -Be 'S-1-5-18', 'S-1-5-19', 'S-1-5-32-544'
+            $null = Invoke-Toolkit 'restart', 'ptk-kit'
+            & $ask | Should -Be '1.1.0'
+
             Invoke-Toolkit 'uninstall', 'ptk-kit' | Should -BeLike '*was removed*'
             Test-Path "$folder\data" | Should -BeTrue
             $history = Invoke-Toolkit 'history', 'ptk-kit'
             $history | Should -BeLike '*  installed  ./releases/1.0.0  by *  installed  ./releases/1.1.0*  failed, the previous version is back  ./releases/1.2.0*  removed  *'
             $history | Should -BeLike "*by $([Security.Principal.WindowsIdentity]::GetCurrent().Name)*"
-            (Get-Acl (Get-HistoryFile)).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object | Should -Be 'S-1-5-18', 'S-1-5-32-544'
+            (Get-Rule (Get-HistoryFile)).IdentityReference.Value | Sort-Object | Should -Be 'S-1-5-18', 'S-1-5-32-544'
         } finally {
             if ($lock) { $lock.Dispose() }
             Remove-App 'ptk-kit'
@@ -272,60 +259,52 @@ Start-Sleep 1000
     }
 
     It 'leaves nothing behind when the first installation fails' {
-        try {
-            $null = New-App 'ptk-first' @() '"I am broken"; exit 5'
-            Install-App 'ptk-first' 1 | Should -BeLike '*I am broken*It was removed again*'
-            Get-ServiceTask 'ptk-first' | Should -BeNullOrEmpty
-            Test-Path (Get-InstallFolder 'ptk-first') | Should -BeFalse
-        } finally { Remove-App 'ptk-first' }
+        $null = New-App 'ptk-first' @() '"I am broken"; exit 5'
+        Install-App 'ptk-first' 1 | Should -BeLike '*I am broken*It was removed again*'
+        Get-ServiceTask 'ptk-first' | Should -BeNullOrEmpty
+        Test-Path (Get-InstallFolder 'ptk-first') | Should -BeFalse
     }
 
     It 'refuses a folder that other users can change, and lets the old version run' {
-        try {
-            $folder = New-App 'ptk-check' @() 'Start-Sleep 1000'
-            $null = Install-App 'ptk-check'
-            $id = (Get-RunState 'ptk-check').ProcessId
-            $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)M'
-            Install-App 'ptk-check' 2 | Should -BeLike '*Other users can change what this service runs*'
-            (Get-RunState 'ptk-check').ProcessId | Should -Be $id
-            Get-Process -Id $id | Should -Not -BeNullOrEmpty
-        } finally { Remove-App 'ptk-check' }
+        $folder = New-App 'ptk-check' @() 'Start-Sleep 1000'
+        $null = Install-App 'ptk-check'
+        $id = (Get-RunState 'ptk-check').ProcessId
+        $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)M'
+        Install-App 'ptk-check' 2 | Should -BeLike '*Other users can change what this service runs*'
+        (Get-RunState 'ptk-check').ProcessId | Should -Be $id
+        Get-Process -Id $id | Should -Not -BeNullOrEmpty
     }
 
     It 'stays stopped until it is started again' {
-        try {
-            $null = New-App 'ptk-stop' @() 'Start-Sleep 1000'
-            $null = Install-App 'ptk-stop'
-            (Invoke-Script 'service' 'stop', 'ptk-stop').Code | Should -Be 0
-            # Longer than the interval in which the task looks after run.ps1
-            Start-Sleep 70
-            (Get-RunState 'ptk-stop').State | Should -Be 'stopped'
-            (Invoke-Script 'service' 'start', 'ptk-stop').Code | Should -Be 0
-            Wait-Until { Test-Running 'ptk-stop' }
-        } finally { Remove-App 'ptk-stop' }
+        $null = New-App 'ptk-stop' @() 'Start-Sleep 1000'
+        $null = Install-App 'ptk-stop'
+        $null = Invoke-Checked "$windows\service.ps1" 'stop', 'ptk-stop'
+        # Longer than the interval in which the task looks after run.ps1
+        Start-Sleep 70
+        (Get-RunState 'ptk-stop').State | Should -Be 'stopped'
+        $null = Invoke-Checked "$windows\service.ps1" 'start', 'ptk-stop'
+        Wait-Until { Test-Running 'ptk-stop' }
     }
 
     It 'does not follow a link that the service put in the place of its folders' {
         $victim = "$root\victim"
-        try {
-            $null = New-Item -ItemType Directory $victim -Force
-            Set-Content "$victim\keep.txt" 'x'
-            $before = (Get-Acl $victim).Sddl
-            $folder = New-App 'ptk-link' 'WRITABLE_PATH=./data' 'Start-Sleep 1000'
-            $null = Install-App 'ptk-link'
-            $null = Invoke-Script 'service' 'stop', 'ptk-link'
-            $logs = Get-LogFolder 'ptk-link'
-            foreach ($path in "$folder\data", $logs) {
-                Remove-Item $path -Recurse -Force
-                $null = cmd.exe /c mklink /J $path $victim
-                Install-App 'ptk-link' 2 | Should -BeLike '*is a link to another folder*'
-                if ($path -ne $logs) { cmd.exe /c rd $path; $null = New-Item -ItemType Directory $path }
-            }
-            (Invoke-Script 'uninstall' '-Name', 'ptk-link').Code | Should -Be 0
-            Test-Path (Get-InstallFolder 'ptk-link') | Should -BeFalse
-            Get-ChildItem $victim | ForEach-Object Name | Should -Be 'keep.txt'
-            (Get-Acl $victim).Sddl | Should -Be $before
-        } finally { Remove-App 'ptk-link' }
+        $null = New-Item -ItemType Directory $victim -Force
+        Set-Content "$victim\keep.txt" 'x'
+        $before = (Get-Acl $victim).Sddl
+        $folder = New-App 'ptk-link' 'WRITABLE_PATH=./data' 'Start-Sleep 1000'
+        $null = Install-App 'ptk-link'
+        $null = Invoke-Script "$windows\service.ps1" 'stop', 'ptk-link'
+        $logs = Get-LogFolder 'ptk-link'
+        foreach ($path in "$folder\data", $logs) {
+            Remove-Item $path -Recurse -Force
+            $null = cmd.exe /c mklink /J $path $victim
+            Install-App 'ptk-link' 2 | Should -BeLike '*is a link to another folder*'
+            if ($path -ne $logs) { cmd.exe /c rd $path; $null = New-Item -ItemType Directory $path }
+        }
+        $null = Invoke-Checked "$windows\uninstall.ps1" '-Name', 'ptk-link'
+        Test-Path (Get-InstallFolder 'ptk-link') | Should -BeFalse
+        Get-ChildItem $victim | ForEach-Object Name | Should -Be 'keep.txt'
+        (Get-Acl $victim).Sddl | Should -Be $before
     }
 
     It 'runs as a user with a password, and checks the password before it stops anything' {
@@ -336,7 +315,7 @@ Start-Sleep 1000
             function Install-WithLogin([string]$Text) {
                 $code = "`$p = ConvertTo-SecureString '$Text' -AsPlainText -Force; " +
                     "& '$repo\windows\install.ps1' -Config '$root\ptk-user\service.conf' -Credential (New-Object pscredential 'ptk-user', `$p); exit `$LASTEXITCODE"
-                return Invoke-Tool $exe '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $code
+                return Invoke-Code $code
             }
             $folder = New-App 'ptk-user' 'WRITABLE_PATH=./data' '"user: $env:USERNAME"; Start-Sleep 1000'
             $null = Install-App 'ptk-user'
@@ -357,7 +336,7 @@ Start-Sleep 1000
             Get-Log 'ptk-user' | Should -BeLike '*user: ptk-user*'
             # LOCAL SERVICE, the account before, has lost its rights.
             foreach ($path in (Get-InstallFolder 'ptk-user'), "$folder\data") {
-                (Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Should -Not -Contain 'S-1-5-19'
+                Get-Reader $path | Should -Not -Contain 'S-1-5-19'
             }
         } finally {
             Remove-App 'ptk-user'
@@ -366,34 +345,32 @@ Start-Sleep 1000
     }
 
     It 'comes back when run.ps1 itself is killed' {
-        try {
-            $null = New-App 'ptk-kill' @() 'Start-Sleep 1000'
-            $null = Install-App 'ptk-kill'
-            $id = (Get-RunState 'ptk-kill').ProcessId
-            $runner = (Get-CimInstance Win32_Process -Filter "ProcessId=$id").ParentProcessId
-            Stop-Process -Id $runner -Force
-            Start-Sleep 2
-            Get-Process -Id $id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-            Wait-Until { (Test-Running 'ptk-kill') -and (Get-RunState 'ptk-kill').ProcessId -ne $id } 100
-        } finally { Remove-App 'ptk-kill' }
+        $null = New-App 'ptk-kill' @() 'Start-Sleep 1000'
+        $null = Install-App 'ptk-kill'
+        $id = (Get-RunState 'ptk-kill').ProcessId
+        $runner = (Get-CimInstance Win32_Process -Filter "ProcessId=$id").ParentProcessId
+        Stop-Process -Id $runner -Force
+        Start-Sleep 2
+        Get-Process -Id $id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Wait-Until { (Test-Running 'ptk-kill') -and (Get-RunState 'ptk-kill').ProcessId -ne $id } 100
     }
 }
 
 Describe 'A scheduled job' -Tag Job {
+    AfterEach { Remove-TestApp }
+
     It 'runs on schedule and on demand' {
-        try {
-            $folder = New-App 'ptk-job' 'SCHEDULE=every 1m', 'WRITABLE_PATH=./data' 'Add-Content "$PSScriptRoot\data\runs" x'
-            Install-App 'ptk-job' | Should -BeLike '*Next run*'
-            Test-Path "$folder\data\runs" | Should -BeFalse
-            (Invoke-Script 'service' 'start', 'ptk-job').Code | Should -Be 0
-            Wait-Until { Test-Path "$folder\data\runs" }
-            Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
-            Invoke-Toolkit 'stop', 'ptk-job' | Should -BeLike '*Its next run: *'
-            Invoke-Toolkit 'status', 'ptk-job' | Should -BeLike '*NextRun*'
-            $audit = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1", 'audit', 'ptk-job')
-            $audit.Output | Should -BeLike '*ok    What is installed is what service.conf says*ok    The job ran without an error the last time*This server*' -Because $audit.Error
-            $audit.Output | Should -Not -BeLike '*Only a person can tell*'
-        } finally { Remove-App 'ptk-job' }
+        $folder = New-App 'ptk-job' 'SCHEDULE=every 1m', 'WRITABLE_PATH=./data' 'Add-Content "$PSScriptRoot\data\runs" x'
+        Install-App 'ptk-job' | Should -BeLike '*Next run*'
+        Test-Path "$folder\data\runs" | Should -BeFalse
+        $null = Invoke-Checked "$windows\service.ps1" 'start', 'ptk-job'
+        Wait-Until { Test-Path "$folder\data\runs" }
+        Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
+        Invoke-Toolkit 'stop', 'ptk-job' | Should -BeLike '*Its next run: *'
+        Invoke-Toolkit 'status', 'ptk-job' | Should -BeLike '*NextRun*'
+        $audit = Invoke-Script "$repo\toolkit.ps1" 'audit', 'ptk-job'
+        $audit.Output | Should -BeLike '*ok    What is installed is what service.conf says*ok    The job ran without an error the last time*This server*' -Because $audit.Error
+        $audit.Output | Should -Not -BeLike '*Only a person can tell*'
     }
 
     It 'backs up files in the example, and gets them back' {
@@ -408,37 +385,35 @@ Describe 'A scheduled job' -Tag Job {
             $null = New-Item -ItemType Directory "$root\program\data" -Force
             Set-Content "$root\program\data\visits.txt" '42'
             Set-Content "$root\files-backup\restic.env" 'RESTIC_PASSWORD=test', "RESTIC_REPOSITORY=$root\repo"
-            $result = Invoke-Script 'install' '-Config', "$root\files-backup\service.conf"
-            $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-            $result.Output | Should -BeLike '*can read *restic.env*'
+            Install-App 'files-backup' | Should -BeLike '*can read *restic.env*'
             # The command that the note prints
             $null = icacls.exe "$root\files-backup\restic.env" /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F'
-            (Invoke-Script 'install' '-Config', "$root\files-backup\service.conf", '-Check').Output | Should -Not -BeLike '*NOTE*'
-            $null = Invoke-Script 'service' 'start', 'example-files-backup'
+            (Invoke-Script "$windows\install.ps1" '-Config', "$root\files-backup\service.conf", '-Check').Output | Should -Not -BeLike '*NOTE*'
+            $null = Invoke-Script "$windows\service.ps1" 'start', 'example-files-backup'
             Wait-Until { (Get-Log 'example-files-backup') -like '*Ended with exit code*' } 90
             Get-Log 'example-files-backup' | Should -BeLike '*no errors were found*Ended with exit code 0*'
             $variables = @{ RESTIC_PASSWORD = 'test'; RESTIC_REPOSITORY = "$root\repo" }
             $result = Invoke-Tool "$restic\restic.exe" @('restore', 'latest', '--target', "$root\restored") $variables
             $result.Code | Should -Be 0 -Because $result.Error
             Get-ChildItem "$root\restored" -Recurse -Filter visits.txt | Get-Content | Should -Be '42'
-        } finally { $null = Invoke-Script 'uninstall' '-Name', 'example-files-backup' }
+        } finally { $null = Invoke-Script "$windows\uninstall.ps1" '-Name', 'example-files-backup' }
     }
 
     It 'has the triggers of its schedule' {
-        try {
-            $folder = New-App 'ptk-plan' 'SCHEDULE=weekly Mon,Thu 03:00' 'exit 0'
-            $null = Install-App 'ptk-plan'
-            $trigger = (Get-ServiceTask 'ptk-plan').Triggers[0]
-            $trigger.DaysOfWeek | Should -Be 18 # Monday 2, Thursday 16
-            $trigger.StartBoundary | Should -BeLike '*T03:00:00*'
-            (Get-Content "$folder\service.conf") -replace 'weekly.*', 'daily 04:30' | Set-Content "$folder\service.conf"
-            $null = Install-App 'ptk-plan'
-            (Get-ServiceTask 'ptk-plan').Triggers[0].StartBoundary | Should -BeLike '*T04:30:00*'
-        } finally { Remove-App 'ptk-plan' }
+        $folder = New-App 'ptk-plan' 'SCHEDULE=weekly Mon,Thu 03:00' 'exit 0'
+        $null = Install-App 'ptk-plan'
+        $trigger = (Get-ServiceTask 'ptk-plan').Triggers[0]
+        $trigger.DaysOfWeek | Should -Be 18 # Monday 2, Thursday 16
+        $trigger.StartBoundary | Should -BeLike '*T03:00:00*'
+        (Get-Content "$folder\service.conf") -replace 'weekly.*', 'daily 04:30' | Set-Content "$folder\service.conf"
+        $null = Install-App 'ptk-plan'
+        (Get-ServiceTask 'ptk-plan').Triggers[0].StartBoundary | Should -BeLike '*T04:30:00*'
     }
 }
 
 Describe 'A native Windows service' -Tag Native {
+    AfterEach { Remove-TestApp }
+
     BeforeAll {
         # A real service, compiled with what every Windows brings along. It logs what it sees.
         $source = "$env:TEMP\ptk-service.cs"
@@ -456,35 +431,31 @@ class App : ServiceBase {
 '@
         function New-NativeApp([string]$Name, [string[]]$Lines) {
             $folder = New-App $Name (@('TYPE=program', 'COMMAND=./app.exe', 'NATIVE_SERVICE=yes', 'WRITABLE_PATH=./data') + $Lines) ''
-            $null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$folder\app.exe" /r:System.ServiceProcess.dll $source
+            New-Program $source "$folder\app.exe"
             return $folder
         }
     }
 
     It 'runs under its own account, with a quoted path, arguments and variables' {
-        try {
-            $folder = New-NativeApp 'ptk-native' 'ARGUMENT=a b', 'ARGUMENT=say "hi"', 'ENV=TEXT=50% x'
-            Install-App 'ptk-native' | Should -BeLike '*ptk-native is running*'
-            Get-Content "$folder\data\seen" | Should -Be 'NT SERVICE\ptk-native|a b|say "hi"|50% x'
-            $service = Get-CimInstance Win32_Service -Filter "Name='ptk-native'"
-            $service.PathName | Should -BeLike "`"$folder\app.exe`" *"
-            $service.StartMode | Should -Be 'Auto'
-            Stop-Process -Id $service.ProcessId -Force
-            Wait-Until { $new = Get-CimInstance Win32_Service -Filter "Name='ptk-native'"; $new.State -eq 'Running' -and $new.ProcessId -ne $service.ProcessId } 30
-            (Invoke-Script 'uninstall' '-Name', 'ptk-native').Output | Should -BeLike '*was removed*'
-            Get-Service 'ptk-native' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-            Test-Path "$folder\data\seen" | Should -BeTrue
-        } finally { Remove-App 'ptk-native' }
+        $folder = New-NativeApp 'ptk-native' 'ARGUMENT=a b', 'ARGUMENT=say "hi"', 'ENV=TEXT=50% x'
+        Install-App 'ptk-native' | Should -BeLike '*ptk-native is running*'
+        Get-Content "$folder\data\seen" | Should -Be 'NT SERVICE\ptk-native|a b|say "hi"|50% x'
+        $service = Get-CimInstance Win32_Service -Filter "Name='ptk-native'"
+        $service.PathName | Should -BeLike "`"$folder\app.exe`" *"
+        $service.StartMode | Should -Be 'Auto'
+        Stop-Process -Id $service.ProcessId -Force
+        Wait-Until { $new = Get-CimInstance Win32_Service -Filter "Name='ptk-native'"; $new.State -eq 'Running' -and $new.ProcessId -ne $service.ProcessId } 30
+        (Invoke-Script "$windows\uninstall.ps1" '-Name', 'ptk-native').Output | Should -BeLike '*was removed*'
+        Get-Service 'ptk-native' -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Test-Path "$folder\data\seen" | Should -BeTrue
     }
 
     It 'puts the old version back when the new one does not start' {
-        try {
-            $folder = New-NativeApp 'ptk-nback' 'ENV=TEXT=1'
-            $null = Install-App 'ptk-nback'
-            Add-Content "$folder\service.conf" 'ENV=BROKEN=1'
-            Install-App 'ptk-nback' 1 | Should -BeLike '*Putting the previous version back*'
-            (Get-Service 'ptk-nback').Status | Should -Be 'Running'
-        } finally { Remove-App 'ptk-nback' }
+        $folder = New-NativeApp 'ptk-nback' 'ENV=TEXT=1'
+        $null = Install-App 'ptk-nback'
+        Add-Content "$folder\service.conf" 'ENV=BROKEN=1'
+        Install-App 'ptk-nback' 1 | Should -BeLike '*Putting the previous version back*'
+        (Get-Service 'ptk-nback').Status | Should -Be 'Running'
     }
 
     It 'leaves the service of somebody else alone' {
@@ -492,16 +463,15 @@ class App : ServiceBase {
             $null = New-Service 'ptk-foreign' "$env:SystemRoot\System32\svchost.exe"
             $null = New-NativeApp 'ptk-foreign' @()
             Install-App 'ptk-foreign' 2 | Should -BeLike '*did not create it*'
-            (Invoke-Script 'uninstall' '-Name', 'ptk-foreign').Code | Should -Be 2
+            $null = Invoke-Checked "$windows\uninstall.ps1" @('-Name', 'ptk-foreign') 2
             Get-Service 'ptk-foreign' | Should -Not -BeNullOrEmpty
-        } finally {
-            $null = sc.exe delete ptk-foreign
-            Remove-App 'ptk-foreign'
-        }
+        } finally { $null = sc.exe delete ptk-foreign }
     }
 }
 
 Describe 'Docker as a scheduled task' -Tag Docker {
+    AfterEach { Remove-TestApp }
+
     BeforeAll {
         if (Get-Service docker -ErrorAction SilentlyContinue) { Start-Service docker } # not always running on a new build machine
         $build = [Environment]::OSVersion.Version.Build
@@ -523,7 +493,7 @@ Describe 'Docker as a scheduled task' -Tag Docker {
             # The death of the docker command must not leave a container behind that blocks the restart.
             Stop-Process -Id (Get-RunState 'ptk-docker').ProcessId -Force
             Wait-Until { $id = docker ps -q --filter name=ptk-docker; $id -and $id -ne $first } 60
-            (Invoke-Script 'uninstall' '-Name', 'ptk-docker').Output | Should -BeLike '*docker volume rm ptk-docker-data*'
+            (Invoke-Script "$windows\uninstall.ps1" '-Name', 'ptk-docker').Output | Should -BeLike '*docker volume rm ptk-docker-data*'
             docker ps -aq --filter name=ptk-docker | Should -BeNullOrEmpty
             docker volume ls -q | Should -Contain 'ptk-docker-data'
         } finally {
@@ -538,29 +508,24 @@ Describe 'Docker as a scheduled task' -Tag Docker {
             $null = New-App 'ptk-other' 'TYPE=docker', "IMAGE=$image" ''
             Install-App 'ptk-other' 2 | Should -BeLike '*this toolkit did not create it*'
             docker inspect -f '{{.State.Running}}' ptk-other | Should -Be 'true'
-        } finally {
-            $null = docker rm -f ptk-other
-            Remove-App 'ptk-other'
-        }
+        } finally { $null = docker rm -f ptk-other }
     }
 
     It 'runs a Compose project' {
-        try {
-            $folder = New-App 'ptk-compose' 'TYPE=compose', 'ENV_FILE=./project.env' ''
-            Set-Content "$folder\project.env" 'TEXT=from the file'
-            Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c `"echo text `${TEXT} & ping -t 127.0.0.1 >nul`""
-            Install-App 'ptk-compose' | Should -BeLike '*ptk-compose is running*'
-            Get-Log 'ptk-compose' | Should -BeLike '*text from the file*'
-            # An update that fails brings the old file back, although the one on the disk still holds the mistake.
-            Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c exit 3"
-            Install-App 'ptk-compose' 1 | Should -BeLike '*Putting the previous version back*'
-            Wait-Until { Test-Running 'ptk-compose' }
-            Wait-Until { docker ps -q --filter label=com.docker.compose.project=ptk-compose } 60
-            Get-Content "$(Get-InstallFolder 'ptk-compose')\compose.yaml" -Raw | Should -BeLike '*ping -t*'
-            # The files of the application are gone, also the one with the settings. The containers still have to stop.
-            Remove-Item "$folder\compose.yaml", "$folder\project.env"
-            (Invoke-Script 'uninstall' '-Name', 'ptk-compose').Code | Should -Be 0
-            docker ps -aq --filter label=com.docker.compose.project=ptk-compose | Should -BeNullOrEmpty
-        } finally { Remove-App 'ptk-compose' }
+        $folder = New-App 'ptk-compose' 'TYPE=compose', 'ENV_FILE=./project.env' ''
+        Set-Content "$folder\project.env" 'TEXT=from the file'
+        Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c `"echo text `${TEXT} & ping -t 127.0.0.1 >nul`""
+        Install-App 'ptk-compose' | Should -BeLike '*ptk-compose is running*'
+        Get-Log 'ptk-compose' | Should -BeLike '*text from the file*'
+        # An update that fails brings the old file back, although the one on the disk still holds the mistake.
+        Set-Content "$folder\compose.yaml" "services:`n  app:`n    image: $image`n    command: cmd /c exit 3"
+        Install-App 'ptk-compose' 1 | Should -BeLike '*Putting the previous version back*'
+        Wait-Until { Test-Running 'ptk-compose' }
+        Wait-Until { docker ps -q --filter label=com.docker.compose.project=ptk-compose } 60
+        Get-Content "$(Get-InstallFolder 'ptk-compose')\compose.yaml" -Raw | Should -BeLike '*ping -t*'
+        # The files of the application are gone, also the one with the settings. The containers still have to stop.
+        Remove-Item "$folder\compose.yaml", "$folder\project.env"
+        $null = Invoke-Checked "$windows\uninstall.ps1" '-Name', 'ptk-compose'
+        docker ps -aq --filter label=com.docker.compose.project=ptk-compose | Should -BeNullOrEmpty
     }
 }

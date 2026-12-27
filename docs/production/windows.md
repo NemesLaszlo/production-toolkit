@@ -107,6 +107,9 @@ If Windows refuses to run scripts: `Set-ExecutionPolicy RemoteSigned -Scope Loca
 Each version gets a folder of its own, and `service.conf` names the current one. Windows cannot overwrite a program that
 runs, and the way back is then a change of one line:
 
+With a second disk, take `D:\Apps\my-app` in the place of `C:\Program Files\my-app` on this page, and the option `-Folder D:\Apps\my-app` for `new`.
+Data grows, and a full disk of Windows stops the whole server. [Close `D:\Apps` first](../deploy/windows-service.md#on-a-second-disk).
+
 ```powershell
 $null = New-Item -ItemType Directory 'C:\Program Files\my-app\releases\1.0.0' -Force
 Expand-Archive my-app-1.0.0.zip 'C:\Program Files\my-app\releases\1.0.0'
@@ -162,8 +165,9 @@ With an account of its own, put that one in the place of LOCAL SERVICE. The numb
 ```powershell
 icacls $file /inheritance:r /remove '*S-1-5-19' /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' 'EXAMPLE\my-app$:R'
 ```
- By default, every user of the server can read the files below
-`C:\Program Files`. The installer tells you when this is the case for the file, and prints the command.
+
+By default, every user of the server can read the files below `C:\Program Files`. The first installation closes the folder of your application for
+them. The file with the passwords is closed on its own as well, and the installer tells you when it is not, with the command.
 
 Keep the original in the password manager of your team, and never in Git. More: [Secrets](../security.md#secrets).
 
@@ -235,6 +239,16 @@ curl.exe -sI https://app.example.com
 curl.exe -s --tls-max 1.1 https://app.example.com            # nothing, the connection is refused
 Test-NetConnection app.example.com -Port 8080                # TcpTestSucceeded: False
 ```
+
+**The log of the requests** is in `C:\inetpub\logs\LogFiles`, on the disk of Windows, and IIS never deletes it. With a second disk, put it there:
+
+```powershell
+$null = New-Item -ItemType Directory D:\Apps\my-app\iis-logs -Force
+& "$env:SystemRoot\System32\inetsrv\appcmd.exe" set site proxy-app.example.com /logFile.directory:D:\Apps\my-app\iis-logs
+```
+
+On either disk, [a task](../by-hand/windows-service.md#the-log-of-the-requests) has to delete old files. `C:\inetpub` itself stays where it is:
+Microsoft does not support moving it.
 
 What the configuration does: [Reverse proxy](../reverse-proxy.md). When all of this has worked for some days, switch on
 `Strict-Transport-Security`: run `setup.ps1` again with `-Hsts`. With win-acme, run the command above again with `-Hsts` in
@@ -388,7 +402,7 @@ to repair what it finds:
 | The firewall is on | `Get-NetFirewallProfile` says `True` three times |
 | Only 80 and 443 are open to everybody | `nmap -Pn app.example.com` from another network |
 | The application is no administrator | `GetOwner` from step 6 |
-| Other users cannot change it | `icacls 'C:\Program Files\my-app'` shows no `(M)`, `(W)` or `(F)` for users |
+| Other users can neither change nor read it | `icacls 'C:\Program Files\my-app'` shows only administrators, SYSTEM and the account of the application |
 | Nobody else can read the secrets | `icacls 'C:\Program Files\my-app\my-app.env'` |
 | It listens only on this server | `Get-NetTCPConnection -LocalPort 8080 -State Listen` |
 | HTTPS works, and HTTP leads to it | `curl.exe -sI` in step 7 |

@@ -77,8 +77,8 @@ foreach ($name in 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_FOR
 
 # ---- The site
 $null = New-Item -ItemType Directory $Folder -Force
-$text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'web.config'))
-$config = New-Object System.Xml.XmlDocument
+$text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'web.config'))
+$config = New-Object Xml.XmlDocument
 $config.PreserveWhitespace = $true
 $config.LoadXml($text.Replace('__SERVER_NAME__', $ServerName).Replace('__UPSTREAM__', $Upstream))
 if ($AllowFrames) {

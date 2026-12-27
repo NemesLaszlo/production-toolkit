@@ -53,17 +53,17 @@ public static uint GetTag(string path) {
 # Windows also marks files like this that it deduplicates (80000013) or keeps in a cloud (9000.01A). They lead nowhere else. Every
 # other kind counts as a link, also one that nobody here knows.
 function Test-Link($Entry) {
-    if (-not ($Entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $false }
+    if (-not ($Entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
     return (Get-ReparseTag $Entry.FullName) -notmatch '\A(80000013|9000[0-9A-F]01A)\z'
 }
 
 # The first link in a folder, or nothing. It never looks behind one.
 function Get-Link([string]$Path) {
-    $folder = [System.IO.DirectoryInfo]$Path
+    $folder = [IO.DirectoryInfo]$Path
     if (Test-Link $folder) { return $folder.FullName }
     foreach ($entry in $folder.GetFileSystemInfos()) {
         if (Test-Link $entry) { return $entry.FullName }
-        if ($entry -is [System.IO.DirectoryInfo]) {
+        if ($entry -is [IO.DirectoryInfo]) {
             $link = Get-Link $entry.FullName
             if ($link) { return $link }
         }

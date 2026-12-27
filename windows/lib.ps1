@@ -10,23 +10,31 @@ $PtkLabel = 'production-toolkit.service'
 $PtkTaskPath = '\production-toolkit\'
 $PtkRoot = Join-Path $env:ProgramFiles 'production-toolkit'
 
-$PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$System32 = Join-Path $env:SystemRoot 'System32'
+$PowerShellExe = "$System32\WindowsPowerShell\v1.0\powershell.exe"
 
 # How a person calls the toolkit, for the messages. A path with spaces needs the quotes and the &.
 $ToolkitCommand = Join-Path (Split-Path $PSScriptRoot -Parent) 'toolkit.ps1'
 if ($ToolkitCommand -match '\s') { $ToolkitCommand = "& '$ToolkitCommand'" }
 
 # Stops with a message. The scripts turn it into exit code 2: a check failed and nothing was changed.
-function Stop-Check([string]$Message) { throw [System.InvalidOperationException]$Message }
+function Stop-Check([string]$Message) { throw [InvalidOperationException]$Message }
 
 function Test-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Programs
-# ----------------------------------------------------------------------------------------------------------------------
+function Assert-Administrator {
+    if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
+}
+
+function Test-Name([string]$Name) { return $Name -cmatch '^[a-z][a-z0-9-]{0,30}$' }
+
+# Whether a path is this folder or something in it.
+function Test-Inside([string]$Path, [string]$Folder) { return "$Path\".StartsWith("$Folder\", [StringComparison]::OrdinalIgnoreCase) }
+
+# ---- Programs
 
 # Joins arguments the way Windows programs take them apart again. PowerShell 5.1 loses quotes inside arguments.
 function ConvertTo-CommandLine([string[]]$Arguments) {
@@ -39,7 +47,7 @@ function ConvertTo-CommandLine([string[]]$Arguments) {
 }
 
 function New-ProcessStartInfo([string]$File, [string[]]$Arguments) {
-    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $File
     $info.Arguments = ConvertTo-CommandLine $Arguments
     $info.UseShellExecute = $false
@@ -53,16 +61,14 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
     $info = New-ProcessStartInfo $File $Arguments
     $info.CreateNoWindow = $true
     foreach ($name in $Environment.Keys) { $info.EnvironmentVariables[$name] = $Environment[$name] }
-    $process = [System.Diagnostics.Process]::Start($info)
+    $process = [Diagnostics.Process]::Start($info)
     $errorText = $process.StandardError.ReadToEndAsync()
     $output = $process.StandardOutput.ReadToEnd()
     $process.WaitForExit()
     return [pscustomobject]@{ Code = $process.ExitCode; Output = $output.Trim(); Error = $errorText.Result.Trim() }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Installed services
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Installed services
 
 # Only administrators can write here: service.json is the plan, run.ps1 runs it, and request.txt holds "start" or "stop",
 # the last thing that an administrator asked for. The service account can write to logs\ and nowhere else. These scripts
@@ -74,10 +80,10 @@ function Get-LogFile([string]$Name) { return Join-Path (Get-LogFolder $Name) 'se
 function Get-RequestFile([string]$Name) { return Join-Path (Get-InstallFolder $Name) 'request.txt' }
 
 function Test-Link([string]$Path) {
-    try { return ([int][System.IO.File]::GetAttributes($Path) -band [int][System.IO.FileAttributes]::ReparsePoint) -ne 0 } catch { return $false }
+    try { return [IO.File]::GetAttributes($Path).HasFlag([IO.FileAttributes]::ReparsePoint) } catch { return $false }
 }
 
-function Read-Plan([string]$File) { return [System.IO.File]::ReadAllText($File) | ConvertFrom-Json }
+function Read-Plan([string]$File) { return [IO.File]::ReadAllText($File) | ConvertFrom-Json }
 
 # A value that a plan from an older version of the toolkit does not have.
 function Get-PlanValue($Plan, [string]$Key, $Default) {
@@ -88,9 +94,7 @@ function Get-PlanValue($Plan, [string]$Key, $Default) {
 
 # KEY=value lines, as Docker reads them: no quotes, no variables.
 function Read-EnvFile([string]$File) {
-    foreach ($line in [System.IO.File]::ReadAllLines($File)) {
-        if ($line.Trim() -and -not $line.TrimStart().StartsWith('#') -and $line.Contains('=')) { $line.TrimStart() }
-    }
+    [IO.File]::ReadAllLines($File) | ForEach-Object { $_.TrimStart() } | Where-Object { $_ -notlike '#*' -and $_.Contains('=') }
 }
 
 function Get-InstalledPlan([string]$Name) {
@@ -100,11 +104,40 @@ function Get-InstalledPlan([string]$Name) {
 
 # What run.ps1 last wrote about itself, or nothing.
 function Get-RunState([string]$Name) {
-    try { return [System.IO.File]::ReadAllText((Join-Path (Get-LogFolder $Name) 'state.json')) | ConvertFrom-Json } catch { return $null }
+    try { return [IO.File]::ReadAllText((Join-Path (Get-LogFolder $Name) 'state.json')) | ConvertFrom-Json } catch { return $null }
 }
 
 function Get-ServiceTask([string]$Name) {
     return Get-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Name -ErrorAction SilentlyContinue
+}
+
+function Get-NextRun($Plan) { return (Get-ScheduledTaskInfo -TaskPath $PtkTaskPath -TaskName $Plan.Name).NextRunTime }
+
+# The defaults of a task are made for small chores: they stop it after three days and on battery power, and give it a low priority
+# for processor and disk.
+function New-TaskSetting {
+    return New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -DontStopOnIdleEnd `
+        -StartWhenAvailable -MultipleInstances IgnoreNew -Priority 5
+}
+
+# For a program that always runs. Windows ignores the trigger of every minute as long as the task runs, and after a crash it brings
+# the task back. "If the task fails, restart" in the settings does not: it is about tasks that could not be started.
+function New-ServiceTrigger {
+    New-ScheduledTaskTrigger -AtStartup
+    New-ScheduledTaskTrigger -Once -At ([DateTime]::Now) -RepetitionInterval (New-TimeSpan -Minutes 1)
+}
+
+# For an account with a password. Register-ScheduledTask -Password would write it into the event log of a server that logs what modules do,
+# and other accounts can read that log. This is the call that the command makes itself. Of a table, the log shows no value.
+function Register-PasswordTask([hashtable]$Task, [string]$User, [securestring]$Password) {
+    $arguments = $Task.Clone()
+    $arguments.Action = [ciminstance[]]@($Task.Action)
+    $arguments.Trigger = [ciminstance[]]@($Task.Trigger)
+    $arguments.User = $User
+    $arguments.Password = [Net.NetworkCredential]::new('', $Password).Password
+    $arguments.Force = $true
+    $result = Invoke-CimMethod -Namespace Root/Microsoft/Windows/TaskScheduler -ClassName PS_ScheduledTask -MethodName RegisterByUser -Arguments $arguments
+    if ($result.ReturnValue -ne 0) { throw "Windows did not accept the task, RegisterByUser returned $($result.ReturnValue)." }
 }
 
 function Test-TaskRunning([string]$Name) {
@@ -119,33 +152,26 @@ function Get-DockerEnvironment($Plan) {
     return $variables
 }
 
-# Our own containers, found by the label and not by the name, so that a container of somebody else is never touched.
+function Invoke-Docker($Plan, [string[]]$Arguments) { return Invoke-Tool $Plan.Program $Arguments (Get-DockerEnvironment $Plan) }
+
+# Our own containers, found by the label and not by the name, so that a container of somebody else is never touched. Compose
+# writes on each one from which file it was started: with the installed copy, it is ours.
 function Get-OwnContainer($Plan) {
-    $result = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=$PtkLabel=$($Plan.Name)") (Get-DockerEnvironment $Plan)
-    if ($result.Code -eq 0 -and $result.Output) { return $result.Output -split '\r?\n' }
+    $labels = if ($Plan.Type -eq 'compose') {
+        "com.docker.compose.project=$($Plan.Name)"
+        "com.docker.compose.project.config_files=$(Join-Path (Get-InstallFolder $Plan.Name) 'compose.yaml')"
+    } else { "$PtkLabel=$($Plan.Name)" }
+    $result = Invoke-Docker $Plan (@('ps', '--all', '--quiet') + @($labels | ForEach-Object { '--filter', "label=$_" }))
+    if ($result.Code -eq 0 -and $result.Output) { return $result.Output -split '\s+' }
 }
 
 function Remove-OwnContainer($Plan) {
-    if ($Plan.Type -eq 'docker') {
-        $ids = @(Get-OwnContainer $Plan)
-        if ($ids) {
-            $null = Invoke-Tool $Plan.Program (@('stop', '-t', "$($Plan.StopTimeout)") + $ids) (Get-DockerEnvironment $Plan)
-            $null = Invoke-Tool $Plan.Program (@('rm', '--force', '--volumes') + $ids) (Get-DockerEnvironment $Plan)
-        }
-    } elseif ($Plan.Type -eq 'compose') {
-        $down = Invoke-Tool $Plan.Program @($Plan.ComposeDown) (Get-DockerEnvironment $Plan)
-        if ($down.Code -eq 0) { return }
-        # For example because ENV_FILE is gone. The containers must not go on without anybody who looks after them. Compose
-        # writes on each one from which file it was started: with the installed copy, it is ours.
-        $copy = Join-Path (Get-InstallFolder $Plan.Name) 'compose.yaml'
-        $found = Invoke-Tool $Plan.Program @('ps', '--all', '--quiet', '--filter', "label=com.docker.compose.project=$($Plan.Name)",
-            '--filter', "label=com.docker.compose.project.config_files=$copy") (Get-DockerEnvironment $Plan)
-        $ids = @($found.Output -split '\s+' | Where-Object { $_ })
-        if ($ids) {
-            $null = Invoke-Tool $Plan.Program (@('stop', '-t', "$($Plan.StopTimeout)") + $ids) (Get-DockerEnvironment $Plan)
-            $null = Invoke-Tool $Plan.Program (@('rm', '--force') + $ids) (Get-DockerEnvironment $Plan)
-        }
-    }
+    # This can fail, for example because ENV_FILE is gone. The containers must not go on without anybody who looks after them.
+    if ($Plan.Type -eq 'compose' -and (Invoke-Docker $Plan $Plan.ComposeDown).Code -eq 0) { return }
+    $ids = @(Get-OwnContainer $Plan)
+    if (-not $ids) { return }
+    $null = Invoke-Docker $Plan (@('stop', '-t', "$($Plan.StopTimeout)") + $ids)
+    $null = Invoke-Docker $Plan (@('rm', '--force') + @(if ($Plan.Type -eq 'docker') { '--volumes' }) + $ids)
 }
 
 # Everything about IIS happens in iis.ps1, in Windows PowerShell: PowerShell 7 does not load the library of IIS reliably.
@@ -159,14 +185,12 @@ function Invoke-IisTool([string]$Action, [string]$Name) {
     if ($result.Output) { return $result.Output | ConvertFrom-Json }
 }
 
-function Remove-Site([string]$Name) {
-    foreach ($note in (Invoke-IisTool 'remove' $Name).Notes) { Write-Host "  $note" }
-}
+function Get-SiteAddress($Plan) { return "$(if ($Plan.Certificate) { 'https' } else { 'http' })://$($Plan.HostName)" }
 
 function Start-Installed($Plan) {
     if ($Plan.Type -eq 'iis') { $null = Invoke-IisTool 'start' $Plan.Name; return }
     if ($Plan.Native) { Start-Service -Name $Plan.Name; return }
-    [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'start')
+    [IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'start')
     Start-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name
 }
 
@@ -177,23 +201,37 @@ function Stop-Installed($Plan) {
         if (Get-Service -Name $Plan.Name -ErrorAction SilentlyContinue) { Stop-Service -Name $Plan.Name -Force }
         return
     }
-    if (Test-Path -LiteralPath (Get-InstallFolder $Plan.Name)) { [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'stop') }
-    if (Test-TaskRunning $Plan.Name) {
-        $end = [DateTime]::UtcNow.AddSeconds($Plan.StopTimeout + 20)
-        while ((Test-TaskRunning $Plan.Name) -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 500 }
-        if (Test-TaskRunning $Plan.Name) {
+    if (Test-Path -LiteralPath (Get-InstallFolder $Plan.Name)) { [IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'stop') }
+    $end = [DateTime]::UtcNow.AddSeconds($Plan.StopTimeout + 20)
+    while (Test-TaskRunning $Plan.Name) {
+        if ([DateTime]::UtcNow -ge $end) {
             Write-Warning "$($Plan.Name) did not stop in time and is ended now."
             Stop-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name
+            break
         }
+        Start-Sleep -Milliseconds 500
     }
     if ($Plan.Type -ne 'program') { Remove-OwnContainer $Plan }
+}
+
+# Windows does not know it any more after this. Its folder is still there.
+function Remove-Installed($Plan) {
+    if ($Plan.Type -eq 'iis') {
+        foreach ($note in (Invoke-IisTool 'remove' $Plan.Name).Notes) { Write-Host "  $note" }
+    } elseif ($Plan.Native) {
+        if (-not (Get-Service -Name $Plan.Name -ErrorAction SilentlyContinue)) { return }
+        $result = Invoke-Tool "$System32\sc.exe" @('delete', $Plan.Name)
+        if ($result.Code -ne 0) { throw "sc.exe: $($result.Output)" }
+    } elseif (Get-ServiceTask $Plan.Name) {
+        Unregister-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name -Confirm:$false
+    }
 }
 
 # Deletes the folder of an installed service. rd removes a link itself, and never what is behind it.
 function Remove-InstallFolder([string]$Name) {
     $folder = Get-InstallFolder $Name
     if (-not (Test-Path -LiteralPath $folder)) { return }
-    $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\cmd.exe') @('/d', '/c', 'rd', '/s', '/q', $folder)
+    $result = Invoke-Tool "$System32\cmd.exe" @('/d', '/c', 'rd', '/s', '/q', $folder)
     if (Test-Path -LiteralPath $folder) { Write-Warning "The folder $folder could not be deleted: $($result.Error)" }
 }
 
@@ -203,12 +241,12 @@ function Get-UnfinishedFile([string]$Name) { return Join-Path (Get-InstallFolder
 
 # Not with Get-Content -Tail, which can fail with a NullReferenceException while the service writes into the file.
 function Get-LogTail([string]$Name, [int]$Lines = 20) {
-    $last = New-Object 'System.Collections.Generic.Queue[string]'
+    $last = New-Object 'Collections.Generic.Queue[string]'
     try {
-        $stream = New-Object System.IO.FileStream((Get-LogFile $Name), 'Open', 'Read', ([System.IO.FileShare]'ReadWrite, Delete'))
-    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { return }
+        $stream = New-Object IO.FileStream((Get-LogFile $Name), 'Open', 'Read', ([IO.FileShare]'ReadWrite, Delete'))
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return }
     try {
-        $reader = New-Object System.IO.StreamReader($stream) # UTF-8
+        $reader = New-Object IO.StreamReader($stream) # UTF-8
         while ($null -ne ($line = $reader.ReadLine())) {
             $last.Enqueue($line)
             if ($last.Count -gt $Lines) { $null = $last.Dequeue() }
@@ -225,10 +263,17 @@ function Get-SiteEvent($Plan, [int]$Lines = 20, [DateTime]$After = [DateTime]::M
     $events += @(Get-WinEvent -LogName System -MaxEvents 200 -ErrorAction SilentlyContinue -FilterXPath "*[System[Provider[@Name='Microsoft-Windows-WAS']]]")
     $site = "/LM/W3SVC/$(Get-PlanValue $Plan 'SiteId' 'x')/"
     $events | Where-Object {
+        $text = "$($_.Message)"
         # .NET does not say which application it was, so its events can come from another one on this server.
-        $_.TimeCreated -gt $After -and ($_.ProviderName -eq '.NET Runtime' -or "$($_.Message)".Contains("'$($Plan.Name)'") -or
-            "$($_.Message)".Contains($site) -or "$($_.Message)".IndexOf($Plan.Folder, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+        $_.TimeCreated -gt $After -and ($_.ProviderName -eq '.NET Runtime' -or $text.Contains("'$($Plan.Name)'") -or $text.Contains($site) -or
+            $text.IndexOf($Plan.Folder, [StringComparison]::OrdinalIgnoreCase) -ge 0)
     } | Sort-Object TimeCreated | Select-Object -Last $Lines
+}
+
+# Where IIS writes down the requests to a site. Its default is on the disk of Windows, and somebody can have moved it.
+function Get-SiteLogFolder([string]$Name) {
+    $folder = (Invoke-Tool "$System32\inetsrv\appcmd.exe" @('list', 'site', "/name:$Name", '/text:logFile.directory')).Output
+    return [Environment]::ExpandEnvironmentVariables($(if ($folder) { $folder.Trim() } else { '%SystemDrive%\inetpub\logs\LogFiles' }))
 }
 
 function Format-SiteEvent($Entry) {
@@ -239,10 +284,10 @@ function Format-SiteEvent($Entry) {
 # says about the name. The certificate is not checked, because this is not about who answers.
 function Get-SiteAnswer($Plan, [string]$Url) {
     $resolve = foreach ($port in @(80, 443, ([uri]$Url).Port) | Select-Object -Unique) { '--resolve', "$($Plan.HostName):${port}:127.0.0.1" }
-    $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\curl.exe') (@('--silent', '--insecure', '--proto', '=http,https', '--noproxy', '*', '--max-time', '5', '--output', 'NUL',
+    $result = Invoke-Tool "$System32\curl.exe" (@('--silent', '--insecure', '--proto', '=http,https', '--noproxy', '*', '--max-time', '5', '--output', 'NUL',
         '--write-out', '%{http_code} %{redirect_url}') + $resolve + $Url)
-    if ($result.Output -match '^(\d{3})(?: (\S+))?') { return [pscustomobject]@{ Code = [int]$Matches[1]; Next = "$(if ($Matches.Count -gt 2) { $Matches[2] })" } }
-    return [pscustomobject]@{ Code = 0; Next = '' }
+    $code, $next = $result.Output -split ' '
+    return [pscustomobject]@{ Code = [int]$code; Next = $next }
 }
 
 # Asks HEALTH_URL of a site, and follows where it leads. The page of another server, such as one for signing in, says nothing
@@ -293,26 +338,24 @@ function Get-State($Plan) {
     return $(if ($state) { $state.State } else { 'starting' })
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Who does what
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Who does what
 
-# Two at the same time would stop and start the same service. Windows lets go of the file when this process ends, however it
-# ends. Returns nothing when somebody else holds it.
+# Fails when somebody else holds the file. Windows lets go of it when this process ends, however it ends.
+function Open-Lock([string]$File) {
+    # With the types spelled out: Windows PowerShell cannot choose between the constructors when it gets text.
+    return New-Object IO.FileStream($File, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1,
+        [IO.FileOptions]::DeleteOnClose)
+}
+
+# Two at the same time would stop and start the same service. Returns nothing when somebody else is at it.
 function Lock-Service([string]$Name, [string]$What = 'install') {
     $null = New-Item -ItemType Directory -Path $PtkRoot -Force
-    $file = Join-Path $PtkRoot "$Name.$What.lock"
-    # With the types spelled out: Windows PowerShell cannot choose between the constructors when it gets text.
-    try {
-        return New-Object System.IO.FileStream($file, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1,
-            [System.IO.FileOptions]::DeleteOnClose)
-    }
-    catch [System.IO.IOException], [System.UnauthorizedAccessException] { return }
+    try { return Open-Lock (Join-Path $PtkRoot "$Name.$What.lock") } catch [IO.IOException], [UnauthorizedAccessException] { return }
 }
 
 # Whether this is the open lock of an installation, which only Lock-Service can have returned.
 function Test-HeldLock($Stream, [string]$Name) {
-    return $Stream -is [System.IO.FileStream] -and $Stream.CanWrite -and $Stream.Name -eq [System.IO.Path]::GetFullPath((Join-Path $PtkRoot "$Name.install.lock"))
+    return $Stream -is [IO.FileStream] -and $Stream.CanWrite -and $Stream.Name -eq [IO.Path]::GetFullPath((Join-Path $PtkRoot "$Name.install.lock"))
 }
 
 function Get-HistoryFile { return Join-Path $PtkRoot 'history.log' }
@@ -325,8 +368,8 @@ function Write-History($Plan, [string]$Result) {
         if (-not $runs) { $runs = if ($Plan.Image) { $Plan.Image } else { $Plan.Program } }
         $line = "$([DateTime]::Now.ToString('yyyy-MM-ddTHH:mm:sszzz'))  $($Plan.Name)  $Result  $runs  by $([Security.Principal.WindowsIdentity]::GetCurrent().Name)`r`n"
         $new = -not (Test-Path -LiteralPath $file)
-        [System.IO.File]::AppendAllText($file, $line)
+        [IO.File]::AppendAllText($file, $line)
         # Whoever may write here could change what happened.
-        if ($new) { $null = Invoke-Tool (Join-Path $env:SystemRoot 'System32\icacls.exe') @($file, '/inheritance:r', '/grant:r', '*S-1-5-32-544:F', '*S-1-5-18:F') }
+        if ($new) { $null = Invoke-Tool "$System32\icacls.exe" @($file, '/inheritance:r', '/grant:r', '*S-1-5-32-544:F', '*S-1-5-18:F') }
     } catch { Write-Warning "The history could not be written: $($_.Exception.Message)" }
 }

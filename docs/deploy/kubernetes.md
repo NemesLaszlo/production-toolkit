@@ -5,9 +5,13 @@ brings the old one back when it does not. About 30 minutes, with a cluster that 
 
 To do and see each step yourself, with `helm` and ready files: [step by step](../by-hand/kubernetes.md).
 
-**You need** a cluster with Kubernetes 1.35 or later, `kubectl` that is signed in to it, `helm` 3 or 4, and an image in a
-registry: [Docker image](docker-image.md), steps 1 to 4. On Windows, run the script in Git Bash. For one server,
-[Docker without Kubernetes](docker-image.md#5-run-it-on-a-server) is less work.
+A **cluster** is a group of servers, its nodes, which run your application together. A **pod** is one running copy of it. **Helm** makes the objects
+that Kubernetes needs out of one file with your settings, `values.yaml`, and a set of templates, the **chart**. [More words, and each
+object](../by-hand/kubernetes.md).
+
+**You need** an application that is [prepared for a server](../prepare-app.md), a cluster with Kubernetes 1.35 or later, `kubectl` that is signed in
+to it, `helm` 3 or 4, and an image in a registry: [Docker image](docker-image.md), steps 1 to 4. On Windows, run the script in Git Bash. For one
+server, [Docker without Kubernetes](docker-image.md#5-run-it-on-a-server) is less work.
 
 The example is called `my-app` and listens on port 8080. All commands are run from the folder of the toolkit, on your computer.
 
@@ -37,7 +41,8 @@ It is called `my-app`. For another name, change the line `namespace:` in `kubern
 
 ## 3 Create the passwords
 
-Write them into a file that is not in Git, one `NAME=value` in each line:
+Write them into a file that is not in Git, one `NAME=value` in each line. Your application has no passwords? Leave the file empty: the pods do not start
+without the Secret, the object that this command creates.
 
 ```bash
 kubectl create secret generic my-app -n my-app --from-env-file=my-app.env
@@ -61,7 +66,7 @@ image:
 replicas: 2
 containerPort: 8080
 probes:
-  readinessPath: /health              # may ask the database
+  readinessPath: /health              # may ask the database: /health/ready, when you have two addresses
   livenessPath: /health               # must not: it restarts the application when it fails
 env:
   - name: LOG_LEVEL
@@ -79,7 +84,8 @@ networkPolicy:
   #   ports: [{ protocol: TCP, port: 5432 }]
 ```
 
-The version is not in it: it comes with the command. All settings, with what they do:
+The version is not in it: it comes with the command. [Why two addresses](../prepare-app.md#start-with-one-address-then-add-a-second), and
+[how often Kubernetes asks them](../by-hand/kubernetes.md#in-detail-how-a-copy-is-watched-and-stopped). All settings, with what they do:
 [`values.yaml` of the chart](../../helm/service/values.yaml). Complete ones, also with storage, for a worker and for a job:
 [examples](../../helm/examples).
 
@@ -117,8 +123,8 @@ kubectl port-forward -n my-app service/my-app 8080:80
 ## 6 Make it public
 
 The usual way is the Gateway API: one entrance with the certificate for the whole cluster, and each application adds its name.
-Setting up the entrance is [step 4 of the production guide](../production/kubernetes.md#4-gateway-and-certificate). Then add to
-`values.yaml`, and install again:
+Setting up the entrance is [step 4 of the production guide](../production/kubernetes.md#4-gateway-and-certificate). Then add this to
+`values.yaml`:
 
 ```yaml
 httpRoute:
@@ -127,8 +133,18 @@ httpRoute:
   hostnames: [app.example.com]
 ```
 
-`networkPolicy.allowFrom` has to name the namespace of the proxies. The
-[example for production](../../helm/examples/production/common.yaml) has it.
+Also let only the Gateway connect to your application. Without `allowFrom`, everything in the cluster may connect to its port. Envoy Gateway runs its
+proxies in the namespace `envoy-gateway-system`. With another Gateway, ask which namespace it uses: a wrong name gives the error 503 or 504 in the
+browser. Add `allowFrom` to the block `networkPolicy` that is already in the file:
+
+```yaml
+networkPolicy:
+  allowFrom:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+```
+
+Then run the `install` command of step 5 again. A complete file: [the example for production](../../helm/examples/production/common.yaml).
 
 ## 7 Update, and go back
 
@@ -210,7 +226,7 @@ kubectl rollout status -n my-app deployment/my-app --timeout 5m || kubectl rollo
 | `There is no namespace my-app` | Step 2, or the wrong cluster |
 | "image will run as root", "non-numeric user" | The image needs `USER 1000`, a number. `./docker/check.sh IMAGE:VERSION` finds this before |
 | "Read-only file system" in the log | Name the folder, next to `/tmp`: `writablePaths: [/tmp, /run]`. For files that must stay, `persistence` |
-| `The application runs, but does not get ready` | `containerPort` and `readinessPath` have to be those of the application, and it has to listen on `0.0.0.0` |
+| `The application runs, but does not get ready` | `containerPort` and `readinessPath` have to be those of the application, and it has to [listen on `0.0.0.0`](../prepare-app.md#3-it-listens-where-you-tell-it-to) |
 | The application cannot reach its database | The network is closed. Add the database to `networkPolicy.egress` |
 | `There is no my-app in the namespace ..., so there is nothing to update` | The first time, use `install` with `-f values.yaml` |
 | `This would delete the volume claim my-app, with its data` | Run the command that it prints first. It tells the cluster to keep the volume |

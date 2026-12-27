@@ -22,7 +22,7 @@ The value, when it is no secret.
 Takes the value from the variable PTK_VALUE of this session, for a script that knows a secret.
 
 .EXAMPLE
-.\by-hand\windows\set-pool-variable.ps1 my-app Data__Folder 'C:\Program Files\my-app\data'
+.\by-hand\windows\set-pool-variable.ps1 my-app DATA_FOLDER 'C:\Program Files\my-app\data'
 
 .EXAMPLE
 .\by-hand\windows\set-pool-variable.ps1 my-app ConnectionStrings__Default
@@ -37,7 +37,7 @@ try {
     Assert-AppName $Pool
     if ($Name -cnotmatch '\A[A-Za-z_][A-Za-z0-9_.:-]{0,254}\z') { Stop-Check "'$Name' is not the name of a variable, such as ConnectionStrings__Default" }
     Assert-Administrator
-    $library = Join-Path $env:SystemRoot 'System32\inetsrv\Microsoft.Web.Administration.dll'
+    $library = "$System32\inetsrv\Microsoft.Web.Administration.dll"
     if (-not (Test-Path -LiteralPath $library)) { Stop-Check 'IIS is not installed.' }
     if (-not (Invoke-Tool $AppCmd @('list', 'apppool', "/name:$Pool")).Output) { Stop-Check "There is no application pool $Pool." }
     Assert-ByHand $Pool

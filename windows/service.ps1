@@ -31,23 +31,19 @@ param(
 
 . (Join-Path $PSScriptRoot 'lib.ps1')
 
-function Get-NextRun($Plan) { return (Get-ScheduledTaskInfo -TaskPath $PtkTaskPath -TaskName $Plan.Name).NextRunTime }
-
 function Get-Status($Plan) {
     $status = [ordered]@{ Name = $Plan.Name; Type = $Plan.Type; State = Get-State $Plan; Runs = Get-PlanValue $Plan 'Runs' $Plan.Image; Account = $Plan.Account; Config = $Plan.ConfigFile }
-    if ($Plan.Type -eq 'iis') {
-        $status.Address = "$(if ($Plan.Certificate) { 'https' } else { 'http' })://$($Plan.HostName)"
-        return [pscustomobject]$status
+    if ($Plan.Type -eq 'iis') { $status.Address = Get-SiteAddress $Plan }
+    elseif (-not $Plan.Native) {
+        $state = Get-RunState $Plan.Name
+        if ($state) {
+            if (-not $Plan.Schedule) { $status.Restarts = [Math]::Max(0, $state.Starts - 1) }
+            $status.LastExitCode = $state.ExitCode
+            $status.Since = $state.Time
+        }
+        if ($Plan.Schedule) { $status.NextRun = Get-NextRun $Plan }
+        $status.Log = Get-LogFile $Plan.Name
     }
-    if ($Plan.Native) { return [pscustomobject]$status }
-    $state = Get-RunState $Plan.Name
-    if ($state) {
-        if (-not $Plan.Schedule) { $status.Restarts = [Math]::Max(0, $state.Starts - 1) }
-        $status.LastExitCode = $state.ExitCode
-        $status.Since = $state.Time
-    }
-    if ($Plan.Schedule) { $status.NextRun = Get-NextRun $Plan }
-    $status.Log = Get-LogFile $Plan.Name
     return [pscustomobject]$status
 }
 
@@ -58,7 +54,7 @@ function Test-Healthy($Plan, $Status) {
 }
 
 # The task needs a moment until the program runs.
-function Show-State($Plan) {
+function Show-State($Plan, [string]$Action) {
     if ($Plan.Schedule) {
         if ($Action -eq 'stop') { Write-Host "$($Plan.Name) was stopped. Its next run: $(Get-NextRun $Plan)" }
         else { Write-Host "$($Plan.Name) runs now. Look at it with: $ToolkitCommand logs $($Plan.Name)" }
@@ -71,9 +67,9 @@ function Show-State($Plan) {
 }
 
 # IIS has no console output, so this shows the event log.
-function Show-SiteEvent($Plan) {
+function Show-SiteEvent($Plan, [int]$Lines, [switch]$Follow) {
     $events = @(Get-SiteEvent $Plan $Lines)
-    if (-not $events) { Write-Host "Windows has no events about $($Plan.Name). Requests are in the log of IIS: $env:SystemDrive\inetpub\logs\LogFiles\W3SVC$($Plan.SiteId)" }
+    if (-not $events) { Write-Host "Windows has no events about $($Plan.Name). Requests are in the log of IIS: $(Get-SiteLogFolder $Plan.Name)\W3SVC$($Plan.SiteId)" }
     $events | ForEach-Object { Format-SiteEvent $_ }
     $last = if ($events) { $events[-1].TimeCreated } else { [DateTime]::Now }
     while ($Follow) {
@@ -86,7 +82,7 @@ function Show-SiteEvent($Plan) {
 }
 
 try {
-    if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
+    Assert-Administrator
     if ($Action -eq 'list') {
         $all = @(Get-ChildItem -LiteralPath $PtkRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
                 $plan = Get-InstalledPlan $_.Name
@@ -96,18 +92,17 @@ try {
         else { Write-Host "Nothing is installed yet. Start with: $ToolkitCommand new my-app" }
         exit 0
     }
+    if (($Name -or $Action -ne 'history') -and -not (Test-Name $Name)) { Stop-Check "Name a service, for example: service.ps1 $Action my-app" }
     if ($Action -eq 'history') {
-        if ($Name -and $Name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') { Stop-Check "Name a service, for example: service.ps1 $Action my-app" }
-        $entries = @(if (Test-Path -LiteralPath (Get-HistoryFile)) { [System.IO.File]::ReadAllLines((Get-HistoryFile)) })
+        $entries = @(if (Test-Path -LiteralPath (Get-HistoryFile)) { [IO.File]::ReadAllLines((Get-HistoryFile)) })
         if ($Name) { $entries = @($entries | Where-Object { ($_ -split '  ')[1] -ceq $Name }) }
         if ($entries) { $entries } else { Write-Host "There is no installation$(if ($Name) { " of $Name" }) in $(Get-HistoryFile) yet." }
         exit 0
     }
-    if ($Name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') { Stop-Check "Name a service, for example: service.ps1 $Action my-app" }
     $plan = Get-InstalledPlan $Name
     if (-not $plan) { Stop-Check "$Name is not installed. See: service.ps1 list" }
     if ($Action -eq 'log' -and $plan.Native) { Stop-Check 'A native Windows service writes its own log, often the event log.' }
-} catch [System.InvalidOperationException] {
+} catch [InvalidOperationException] {
     Write-Host "ERROR: $($_.Exception.Message)"
     exit 2
 }
@@ -122,11 +117,11 @@ switch ($Action) {
         $status | Format-List
         if ($Strict -and -not (Test-Healthy $plan $status)) { exit 1 }
     }
-    'start' { Start-Installed $plan; Show-State $plan }
-    'stop' { Stop-Installed $plan; Show-State $plan }
-    'restart' { Stop-Installed $plan; Start-Installed $plan; Show-State $plan }
+    'start' { Start-Installed $plan; Show-State $plan $Action }
+    'stop' { Stop-Installed $plan; Show-State $plan $Action }
+    'restart' { Stop-Installed $plan; Start-Installed $plan; Show-State $plan $Action }
     'log' {
-        if ($plan.Type -eq 'iis') { Show-SiteEvent $plan }
+        if ($plan.Type -eq 'iis') { Show-SiteEvent $plan $Lines -Follow:$Follow }
         elseif ($Follow) { Get-Content -LiteralPath (Get-LogFile $Name) -Tail $Lines -Encoding UTF8 -Wait }
         else { Get-LogTail $Name $Lines }
     }

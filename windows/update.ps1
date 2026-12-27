@@ -46,7 +46,7 @@ $code = 2
 $lock = $busy = $null
 try {
     if (-not (Test-Version $Version)) { Stop-Check "'$Version' is not a version such as 1.4.0" }
-    if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
+    Assert-Administrator
     $settings = Read-ServiceConfig $Config
     Assert-Name $settings.NAME
     $lock = Lock-Service $settings.NAME 'update'
@@ -58,22 +58,21 @@ try {
     $files = @($settings.File)
     $compose = ''
     if ($settings.TYPE -ceq 'compose') {
-        $compose = Resolve-ConfigPath $settings $(if ($settings.COMPOSE_FILE) { $settings.COMPOSE_FILE } else { 'compose.yaml' })
-        if (-not (Test-Path -LiteralPath $compose -PathType Leaf)) { Stop-Check "COMPOSE_FILE $compose does not exist." }
+        $compose = Get-ComposeFile $settings
         $files += $compose
     }
     $given = $Before -and -not $Image
     if ($Image) { $Before = "$(Get-ImageName $Image):" } elseif (-not $given) { $Before = Get-VersionPrefix $settings $compose }
     $texts = @{}
     foreach ($file in $files) {
-        $bytes[$file] = [System.IO.File]::ReadAllBytes($file)
+        $bytes[$file] = [IO.File]::ReadAllBytes($file)
         $texts[$file] = (Get-FileEncoding $bytes[$file]).GetString($bytes[$file])
     }
     $texts = Get-VersionedText $texts $Before $Version -AnyLine:$given
 
     foreach ($file in $files) {
         $changed += $file # before the change, which can stop in the middle
-        [System.IO.File]::WriteAllBytes($file, (Get-FileEncoding $bytes[$file]).GetBytes($texts[$file]))
+        [IO.File]::WriteAllBytes($file, (Get-FileEncoding $bytes[$file]).GetBytes($texts[$file]))
     }
     $login = @{}
     if ($Credential) { $login.Credential = $Credential }
@@ -89,9 +88,9 @@ try {
         if ($code -ne 0) {
             foreach ($file in $changed) {
                 try {
-                    $same = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($file)) -ceq [Convert]::ToBase64String($bytes[$file])
+                    $same = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) -ceq [Convert]::ToBase64String($bytes[$file])
                     if ($same) { continue } # it could not be written at all
-                    [System.IO.File]::WriteAllBytes($file, $bytes[$file])
+                    [IO.File]::WriteAllBytes($file, $bytes[$file])
                     Write-Host "${file}: the version from before is there again."
                 } catch { Write-Host "ERROR: $file could not be changed back, so it names $Version now: $($_.Exception.Message)" }
             }

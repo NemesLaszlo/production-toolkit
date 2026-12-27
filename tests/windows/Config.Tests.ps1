@@ -5,6 +5,7 @@ BeforeAll {
     . (Join-Path $repo 'windows\lib.ps1')
     . (Join-Path $repo 'windows\config.ps1')
     . (Join-Path $repo 'windows\checks.ps1')
+    . (Join-Path $PSScriptRoot 'helpers.ps1')
     $work = Join-Path $TestDrive 'my app'
     $null = New-Item -ItemType Directory $work
     Copy-Item "$env:SystemRoot\System32\where.exe" "$work\app.exe"
@@ -17,10 +18,8 @@ BeforeAll {
     function Get-ProgramPlan([string[]]$Lines) { return Get-Plan (@('NAME=app', 'TYPE=program', 'COMMAND=./app.exe') + $Lines) }
     function Get-DockerPlan([string[]]$Lines) { return Get-Plan (@('NAME=app', 'TYPE=docker', 'IMAGE=nginx:1') + $Lines) }
     function Get-SitePlan([string[]]$Lines) { return Get-Plan (@('NAME=app', 'TYPE=iis', 'SITE_FOLDER=./releases/1.0.0', 'HOST_NAME=App.example.com') + $Lines) }
-    # Runs one of the scripts as a user would. toolkit.ps1 is in the folder above.
-    function Invoke-Script([string]$Script, [string[]]$Arguments) {
-        return Invoke-Tool (Get-Process -Id $PID).Path (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\$Script.ps1") + $Arguments)
-    }
+    function Invoke-Toolkit([string[]]$Arguments, [int]$Code = 0) { return Invoke-Checked "$repo\toolkit.ps1" $Arguments $Code }
+    function Invoke-New([string[]]$Arguments, [int]$Code = 0) { return Invoke-Checked "$repo\windows\new.ps1" $Arguments $Code }
 }
 
 Describe 'service.conf' {
@@ -36,9 +35,9 @@ Describe 'service.conf' {
         $null = New-Item -ItemType Directory "$work\print" -Force
         Set-Content "$work\print\compose.yaml" 'services: {} # secret-in-compose'
         Set-Content "$work\print\service.conf" 'NAME=app', 'TYPE=compose'
-        $output = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\..\..\windows\install.ps1" -Config "$work\print\service.conf" -Print
-        "$output" | Should -BeLike '*not shown*'
-        "$output" | Should -Not -BeLike '*secret-in-compose*'
+        $output = Invoke-Checked "$repo\windows\install.ps1" '-Config', "$work\print\service.conf", '-Print'
+        $output | Should -BeLike '*not shown*'
+        $output | Should -Not -BeLike '*secret-in-compose*'
     }
 
     It 'prefers WINDOWS_ keys and ignores LINUX_ keys' {
@@ -61,6 +60,8 @@ Describe 'service.conf' {
         @{ Line = 'just text'; Message = '*line 4: expected KEY=value*' }
         @{ Line = 'HARDENING=maybe'; Message = '*must be yes or no*' }
         @{ Line = 'STOP_TIMEOUT=30s'; Message = '*must be a whole number*' }
+        @{ Line = 'NO_RESTART_EXIT_CODE=0'; Message = '*between 1 and 255*' }
+        @{ Line = 'NO_RESTART_EXIT_CODE=256'; Message = '*between 1 and 255*' }
         @{ Line = 'IMAGE=nginx'; Message = '*IMAGE cannot be used with TYPE=program*' }
         @{ Line = 'JOB_TIMEOUT=5'; Message = '*needs SCHEDULE*' }
         @{ Line = 'WRITABLE_PATH=.'; Message = '*contains the program or service.conf*' }
@@ -182,9 +183,7 @@ Describe 'IIS' {
     It 'keeps secrets out of what -Print shows' {
         Set-Content "$work\site.env" 'PASSWORD=secret-in-file'
         $null = Get-SitePlan 'ENV_FILE=./site.env'
-        $result = Invoke-Script 'windows\install' '-Config', "$work\service.conf", '-Print'
-        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-        $result.Output | Should -Not -BeLike '*secret-in-file*'
+        Invoke-Checked "$repo\windows\install.ps1" '-Config', "$work\service.conf", '-Print' | Should -Not -BeLike '*secret-in-file*'
     }
 
     It 'refuses <Line>' -ForEach @(
@@ -313,9 +312,7 @@ Describe 'new.ps1' {
         @{ Type = 'compose'; Options = @('-Compose'); Health = 'http://127.0.0.1:8080/' }
         @{ Type = 'iis'; Options = '-Site', 'releases\1.0.0\', '-HostName', 'app.example.com', '-Certificate', ('0a' * 20), '-Data', 'data'; Health = 'https://app.example.com/' }
     ) {
-        $result = Invoke-Script 'toolkit' (@('new', 'my-app', '-Folder', $folder) + $Options)
-        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-        $result.Output | Should -BeLike "*Created $folder\service.conf*install*"
+        Invoke-Toolkit (@('new', 'my-app', '-Folder', $folder) + $Options) | Should -BeLike "*Created $folder\service.conf*install*"
         $null = New-Item -ItemType Directory "$folder\releases\1.0.0" -Force
         Copy-Item "$work\app.exe" "$folder\releases\1.0.0\my-app.exe"
         Set-Content "$folder\compose.yaml" 'services: {}'
@@ -323,27 +320,29 @@ Describe 'new.ps1' {
         $plan.Type | Should -Be $Type
         $plan.HealthUrl | Should -Be $Health
         $plan.SecretFile | Should -Be "$folder\my-app.env"
-        if ($Type -eq 'docker') { $plan.Arguments -join ' ' | Should -BeLike '*8081:80 --volume my-app-data:/data*--memory=1g*' }
-        if ('program', 'iis' -contains $Type) { $plan.WritablePaths | Should -Be "$folder\data" }
+        if ($Type -eq 'docker') { $plan.Arguments -join ' ' | Should -BeLike '*8081:80 --volume my-app-data:/data*--env DATA_FOLDER=/data*--memory=1g*' }
+        if ('program', 'iis' -contains $Type) {
+            $plan.WritablePaths | Should -Be "$folder\data"
+            $plan.Environment | Should -Contain "DATA_FOLDER=$folder\data"
+        }
         if ($Type -eq 'program') {
             $plan.WorkingFolder | Should -Be "$folder\releases\1.0.0"
-            $plan.Environment | Should -Be 'PORT=8081'
+            $plan.Environment | Should -Be 'PORT=8081', "DATA_FOLDER=$folder\data"
         }
         # Nobody but administrators, Windows, and the service when it reads the file itself
-        $readers = (Get-Acl "$folder\my-app.env").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object
+        $readers = (Get-Rule "$folder\my-app.env").IdentityReference.Value | Sort-Object
         # Without administrator rights, also the user, who could not fill in the file otherwise.
-        $expected = @('S-1-5-18', 'S-1-5-32-544') + @(if ($Type -eq 'program') { 'S-1-5-19' }) + @(if (-not (Test-Administrator)) { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value })
+        $expected = @('S-1-5-18', 'S-1-5-32-544') + @(if ($Type -eq 'program') { 'S-1-5-19' }) + @(if (-not (Test-Administrator)) { Get-MySid })
         $readers | Should -Be ($expected | Sort-Object)
-        [System.IO.File]::ReadAllText("$folder\service.conf") | Should -Not -Match '[^\x20-\x7e\n]'
+        Read-File "$folder\service.conf" | Should -Not -Match '[^\x20-\x7e\n]'
     }
 
     It 'closes the file with the passwords also in a folder that does not pass on its rights' {
-        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $me = Get-MySid
         $null = New-Item -ItemType Directory $folder
         (Invoke-Tool "$env:SystemRoot\System32\icacls.exe" @($folder, '/inheritance:r', '/grant:r', "*${me}:F")).Code | Should -Be 0
-        $result = Invoke-Script 'toolkit' 'new', 'my-app', '-Folder', $folder, '-Image', 'r:5000/me/my-app:1.2.3'
-        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-        $readers = (Get-Acl "$folder\my-app.env").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object
+        $null = Invoke-Toolkit 'new', 'my-app', '-Folder', $folder, '-Image', 'r:5000/me/my-app:1.2.3'
+        $readers = (Get-Rule "$folder\my-app.env").IdentityReference.Value | Sort-Object
         $readers | Should -Be (@('S-1-5-18', 'S-1-5-32-544') + @(if (-not (Test-Administrator)) { $me }) | Sort-Object)
     }
 
@@ -353,34 +352,30 @@ Describe 'new.ps1' {
         @{ File = 'server.js'; Lines = 'COMMAND=node.exe', 'ARGUMENT=server.js', 'ENV=PORT=8080' }
         @{ File = 'app.py'; Lines = 'COMMAND=python.exe', 'ARGUMENT=app.py', 'ENV=PORT=8080' }
     ) {
-        (Invoke-Script 'windows\new' 'my-app', '-Program', "releases\1.0.0\$File", '-Folder', $folder).Code | Should -Be 0
+        $null = Invoke-New 'my-app', '-Program', "releases\1.0.0\$File", '-Folder', $folder
         $content = Get-Content "$folder\service.conf"
         foreach ($line in @('WORKING_FOLDER=./releases/1.0.0') + $Lines) { $content | Should -Contain $line }
+        $content -match 'DATA_FOLDER' | Should -BeNullOrEmpty -Because 'there is no -Data'
     }
 
     It 'reads 08080 as 8080' {
-        (Invoke-Script 'windows\new' 'my-app', '-Program', 'app.exe', '-Port', '08080', '-Folder', $folder).Code | Should -Be 0
+        $null = Invoke-New 'my-app', '-Program', 'app.exe', '-Port', '08080', '-Folder', $folder
         Get-Content "$folder\service.conf" | Should -Contain 'ENV=PORT=8080'
     }
 
     It 'says at once that it needs administrator rights' -Skip:([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) {
-        $result = Invoke-Script 'windows\new' @('ptk-missing')
-        $result.Code | Should -Be 2
-        $result.Output | Should -BeLike '*ptk-missing needs administrator rights*Run as administrator*'
-        (Invoke-Script 'windows\new' 'my-app', '-Compose', '-Folder', "$env:SystemRoot\System32\ptk-missing").Output | Should -BeLike '*cannot be written*'
+        Invoke-New 'ptk-missing' 2 | Should -BeLike '*ptk-missing needs administrator rights*Run as administrator*'
+        Invoke-New @('my-app', '-Compose', '-Folder', "$env:SystemRoot\System32\ptk-missing") 2 | Should -BeLike '*cannot be written*'
     }
 
     It 'never overwrites a file' {
         $null = New-Item -ItemType Directory $folder
         Set-Content "$folder\my-app.env" 'A=b'
-        $result = Invoke-Script 'windows\new' 'my-app', '-Compose', '-Folder', $folder
-        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+        $null = Invoke-New 'my-app', '-Compose', '-Folder', $folder
         Get-Content "$folder\my-app.env" | Should -Be 'A=b'
-        $before = [System.IO.File]::ReadAllText("$folder\service.conf")
-        $result = Invoke-Script 'windows\new' 'my-app', '-Image', 'a:1', '-Folder', $folder
-        $result.Code | Should -Be 2
-        $result.Output | Should -BeLike '*exists already*'
-        [System.IO.File]::ReadAllText("$folder\service.conf") | Should -Be $before
+        $before = Read-File "$folder\service.conf"
+        Invoke-New @('my-app', '-Image', 'a:1', '-Folder', $folder) 2 | Should -BeLike '*exists already*'
+        Read-File "$folder\service.conf" | Should -Be $before
     }
 
     It 'refuses <Options>' -ForEach @(
@@ -396,27 +391,21 @@ Describe 'new.ps1' {
         @{ Options = '-Site', '.', '-HostName', 'a.example.com'; Message = '*secrets to everybody*' }
         @{ Options = '-Compose', '-Health', 'health'; Message = '*is not an address*' }
     ) {
-        $result = Invoke-Script 'windows\new' (@('my-app', '-Folder', $folder) + $Options)
-        $result.Code | Should -Be 2 -Because "$($result.Output) $($result.Error)"
-        $result.Output | Should -BeLike $Message
+        Invoke-New (@('my-app', '-Folder', $folder) + $Options) 2 | Should -BeLike $Message
         Test-Path $folder | Should -BeFalse
     }
 }
 
 Describe 'toolkit.ps1' {
     It 'shows what it can do' {
-        $result = Invoke-Script 'toolkit' @()
-        $result.Code | Should -Be 0
-        $result.Output | Should -BeLike 'Runs applications*new NAME*check NAME*install NAME*audit NAME*docs/first-app.md'
+        Invoke-Toolkit @() | Should -BeLike 'Runs applications*new NAME*check NAME*install NAME*audit NAME*docs/first-app.md'
     }
 
-    It 'knows <_>' -ForEach '-h', '--help', 'help' { (Invoke-Script 'toolkit' @($_)).Output | Should -BeLike 'Runs applications*' }
+    It 'knows <_>' -ForEach '-h', '--help', 'help' { Invoke-Toolkit $_ | Should -BeLike 'Runs applications*' }
 
     It 'finds service.conf in a folder' {
         $null = Get-ProgramPlan @()
-        $result = Invoke-Script 'toolkit' 'show', $work
-        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-        ($result.Output | ConvertFrom-Json).Program | Should -Be "$work\app.exe"
+        (Invoke-Toolkit 'show', $work | ConvertFrom-Json).Program | Should -Be "$work\app.exe"
     }
 
     It 'refuses <Arguments>' -ForEach @(
@@ -428,9 +417,7 @@ Describe 'toolkit.ps1' {
         @{ Arguments = 'install', 'Not a name'; Message = '*is not a name*' }
         @{ Arguments = 'check', '.\missing.conf'; Message = '*missing.conf does not exist*' }
     ) {
-        $result = Invoke-Script 'toolkit' $Arguments
-        $result.Code | Should -Be 2 -Because "$($result.Output) $($result.Error)"
-        $result.Output | Should -BeLike $Message
+        Invoke-Toolkit $Arguments 2 | Should -BeLike $Message
     }
 }
 
@@ -485,7 +472,7 @@ Describe 'The file with the secrets' {
         $secret = Join-Path $TestDrive "$([guid]::NewGuid()).env"
         Set-Content $secret 'A=b'
         # Nothing from the folder above, and one right on the file itself
-        $null = icacls.exe $secret /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):F"
+        $null = icacls.exe $secret /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' "*$(Get-MySid):F"
         $script:service = [pscustomobject]@{ Name = 'app'; Type = 'program'; Account = 'LOCAL SERVICE'; Folder = "$TestDrive"; WorkingFolder = "$TestDrive"; SecretFile = $secret }
     }
 
@@ -494,7 +481,7 @@ Describe 'The file with the secrets' {
         $readers = Get-SecretReader $service
         ($readers.Names -split ', ').Count | Should -Be 2
         foreach ($command in $readers.Commands) { $null = cmd.exe /c $command }
-        $null = icacls.exe $service.SecretFile /grant "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):F"
+        $null = icacls.exe $service.SecretFile /grant "*$(Get-MySid):F"
         Get-SecretReader $service | Should -BeNullOrEmpty
         { Assert-SecretAccess $service } | Should -Not -Throw
     }
@@ -510,6 +497,40 @@ Describe 'The file with the secrets' {
         $service.Type = 'docker'
         $null = icacls.exe $service.SecretFile /inheritance:r
         { Assert-SecretAccess $service } | Should -Not -Throw
+    }
+}
+
+Describe 'The folder of the application' {
+    BeforeAll {
+        . (Join-Path $repo 'windows\audit-checks.ps1')
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $script:above = Join-Path $TestDrive 'above'
+        $script:app = Join-Path $above 'app'
+        $null = New-Item -ItemType Directory $app
+        $null = icacls.exe $above /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${me}:(OI)(CI)F"
+    }
+
+    It 'is not closed when a group of programs can read it: <Sid>' -ForEach @{ Sid = 'S-1-5-32-568' }, @{ Sid = 'S-1-5-3' }, @{ Sid = 'S-1-5-6' } {
+        (Test-ProgramReader $app $app 'LOCAL SERVICE').Kind | Should -Be 'ok'
+        $null = icacls.exe $app /grant "*${Sid}:(OI)(CI)RX"
+        try {
+            $check = Test-ProgramReader $app $app 'LOCAL SERVICE'
+            $check.Text | Should -BeLike 'Other programs of this server can read the program: *'
+            "$($check.Todo)" | Should -BeLike "*/remove:g `"``*$Sid`"*"
+            $null = icacls.exe $app /grant '*S-1-5-32-545:(OI)(CI)RX'
+            (Test-ProgramReader $app $app 'LOCAL SERVICE').Text | Should -BeLike 'Every user of this server can read the program: *, *'
+        } finally { $null = icacls.exe $app /remove:g "*$Sid" '*S-1-5-32-545' }
+    }
+
+    It 'gets a command when somebody else owns the folder above' {
+        { Assert-FolderSafety $app $app } | Should -Not -Throw
+        Mock Get-OwnerSid { if ($Path -eq $above) { 'S-1-5-32-545' } else { 'S-1-5-32-544' } }
+        foreach ($folder in $app, '') {
+            { Assert-FolderSafety $app $folder } | Should -Throw "*Other users can change*$above  <-  *icacls `"$above`" /setowner `"``*S-1-5-32-544`"*"
+        }
+        # The folder of the application itself is fine, so there is no command for it.
+        $message = try { Assert-FolderSafety $app $app } catch { $_.Exception.Message }
+        $message | Should -Not -BeLike "*icacls `"$app`"*"
     }
 }
 
@@ -547,29 +568,15 @@ Describe 'HEALTH_URL of a site' {
 
 Describe 'HEALTH_URL of a program' {
     It 'tells an answer with an error from no answer' {
-        $free = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
-        $free.Start()
-        $url = "http://127.0.0.1:$($free.LocalEndpoint.Port)/"
-        $free.Stop()
+        $url = "http://127.0.0.1:$(Get-FreePort)/"
         $plan = [pscustomobject]@{ Type = 'program'; HealthUrl = "${url}health" }
         Test-Answer $plan | Should -Be "${url}health does not answer"
-        $listener = New-Object System.Net.HttpListener
-        $listener.Prefixes.Add($url)
-        $listener.Start()
-        $shell = [powershell]::Create().AddScript({
-                param($Listener)
-                while ($Listener.IsListening) {
-                    $context = $Listener.GetContext()
-                    if ($context.Request.RawUrl -eq '/health') { $context.Response.StatusCode = 404 }
-                    $context.Response.Close()
-                }
-            }).AddArgument($listener)
-        $null = $shell.BeginInvoke()
+        $server = Start-WebServer $url { param($Calls) if ($Calls[-1] -eq '/health') { 404 } else { 200 } }
         try {
             Test-Answer $plan | Should -Be "${url}health answers with the error 404"
             $plan.HealthUrl = $url
             Test-Answer $plan | Should -BeNullOrEmpty
-        } finally { $listener.Close() }
+        } finally { $server.Listener.Close() }
     }
 }
 
@@ -577,20 +584,13 @@ Describe 'The rights of a site' {
     # iis.ps1 always runs in Windows PowerShell.
     It 'are given for its folders, and are gone after its removal' -Skip:($PSVersionTable.PSVersion.Major -ne 5) {
         # Only the functions, because the script itself loads the library of IIS.
-        $script = [System.Management.Automation.Language.Parser]::ParseFile("$repo\windows\iis.ps1", [ref]$null, [ref]$null)
-        foreach ($function in $script.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -like '*-SiteAccess' }, $false)) {
-            . ([scriptblock]::Create($function.Extent.Text))
-        }
+        . (Get-ScriptFunction "$repo\windows\iis.ps1" '-SiteAccess$')
         $root = Join-Path $TestDrive 'rights'
         $null = New-Item -ItemType Directory "$root\releases\1", "$root\releases\2", "$root\data"
         $plan = [pscustomobject]@{ Account = 'IIS AppPool\ptk-missing'; SiteFolder = "$root\releases\1"; WritablePaths = @("$root\data") }
         $sid = Get-AccountSid $plan.Account
-        $find = {
-            foreach ($path in "$root\releases\1", "$root\releases\2", "$root\data") {
-                foreach ($rule in (Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($rule.IdentityReference.Value -eq $sid) { "$($rule.FileSystemRights)" } }
-            }
-        }
-        $count = { param($Path) @((Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $sid }).Count }
+        $find = { foreach ($path in "$root\releases\1", "$root\releases\2", "$root\data") { Get-Rule $path $sid | ForEach-Object { "$($_.FileSystemRights)" } } }
+        $count = { param($Path) @(Get-Rule $Path $sid).Count }
         Grant-SiteAccess $plan
         $plan.SiteFolder = "$root\releases\2"
         Grant-SiteAccess $plan
@@ -644,10 +644,11 @@ Describe 'What IIS needs' {
         Mock Write-Host { $script:note = "$Object" }
         $site = "$work\releases\1.0.0"
         $null = New-Item -ItemType Directory $site -Force
+        $page = '<httpErrors><error statusCode="404" path="/index.html" responseMode="ExecuteURL" /></httpErrors>'
         foreach ($case in @(
                 @{ Xml = '<httpErrors existingResponse="PassThrough" />'; Extra = @(); Note = '' }
-                @{ Xml = '<httpErrors><error statusCode="404" path="/index.html" responseMode="ExecuteURL" /></httpErrors>'; Extra = @(); Note = 'NOTE: *httpErrors*Install-WindowsFeature Web-Http-Errors' }
-                @{ Xml = '<httpErrors><error statusCode="404" path="/index.html" responseMode="ExecuteURL" /></httpErrors>'; Extra = @('CustomErrorModule'); Note = '' }
+                @{ Xml = $page; Extra = @(); Note = 'NOTE: *httpErrors*Install-WindowsFeature Web-Http-Errors' }
+                @{ Xml = $page; Extra = @('CustomErrorModule'); Note = '' }
             )) {
             $script:note = ''
             $modules = @('ApplicationInitializationModule', 'StaticFileModule', 'DefaultDocumentModule') + $case.Extra
@@ -690,14 +691,34 @@ Describe 'Command lines' {
 Describe 'Scripts' {
     It 'are ASCII, because Windows PowerShell 5.1 misreads anything else' {
         foreach ($file in Get-ChildItem "$repo\windows\*.ps1", "$repo\by-hand\windows\*", "$repo\toolkit.ps1", "$repo\pipeline\*.ps1") {
-            [System.IO.File]::ReadAllText($file.FullName) | Should -Not -Match '[^\x00-\x7F]' -Because $file.Name
+            Read-File $file.FullName | Should -Not -Match '[^\x00-\x7F]' -Because $file.Name
+        }
+    }
+
+    # A function gets what it needs as a parameter and returns what it found. What it changes outside of itself is hard to follow, and a
+    # variable with $global: stays in the window of whoever ran the script.
+    It 'have no variable that is shared with $global: or $script:' {
+        $find = {
+            param($Ast)
+            $Ast.FindAll({ $args[0] -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) | Where-Object {
+                # The exit code for whoever started a script can only be set this way.
+                ($_.VariablePath.IsGlobal -or $_.VariablePath.IsScript) -and $_.VariablePath.UserPath -ne 'global:LASTEXITCODE'
+            } | ForEach-Object { $_.Extent.Text }
+        }
+        $sample = 'function A { $script:B = "$global:C"; $global:LASTEXITCODE = 1; ${script:D}++; ''$script:E'' } # $script:F'
+        & $find ([System.Management.Automation.Language.Parser]::ParseInput($sample, [ref]$null, [ref]$null)) | Should -Be '$script:B', '$global:C', '${script:D}'
+
+        $files = @(Get-ChildItem "$repo\windows", "$repo\by-hand\windows", "$repo\pipeline", "$repo\reverse-proxy" -Recurse -Filter *.ps1) + @(Get-Item "$repo\toolkit.ps1")
+        $files.Count | Should -BeGreaterThan 20
+        foreach ($file in $files) {
+            & $find ([System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)) | Should -BeNullOrEmpty -Because $file.Name
         }
     }
 
     # ByHand.Tests.ps1 runs them, but only on the build machine.
     It 'are written without a mistake in docs/by-hand/<_>, and a test runs them' -ForEach 'iis.md', 'windows-service.md', 'go-live-windows.md' {
         . "$PSScriptRoot\guide.ps1"
-        $test = [System.IO.File]::ReadAllText("$PSScriptRoot\ByHand.Tests.ps1")
+        $test = Read-File "$PSScriptRoot\ByHand.Tests.ps1"
         $blocks = @(Get-GuideBlock "$repo\docs\by-hand\$_")
         $blocks.Count | Should -BeGreaterThan 10
         foreach ($block in $blocks) {
@@ -722,10 +743,12 @@ Describe 'Scripts' {
         $test = & $parse $file
         # What it loads with a dot in front, and what it defines itself
         $loaded = @([regex]::Matches($test.Extent.Text, '(?m)^\s*\. \(Join-Path \$(\w+) ''([^'']+)''\)') | ForEach-Object { Join-Path $(if ($_.Groups[1].Value -eq 'repo') { $repo } else { $PSScriptRoot }) $_.Groups[2].Value })
+        # The helpers of the tests are looked at too, because most of them also run only there.
+        $names = @($file) + ($loaded -like "$PSScriptRoot\*") | ForEach-Object { & $find (& $parse $_) ([System.Management.Automation.Language.CommandAst]) } | ForEach-Object { $_.GetCommandName() } |
+            Where-Object { $_ -match '^[A-Za-z]+-[A-Za-z]+$' } | Sort-Object -Unique
         # Scripts.Tests.ps1 takes some functions out of these.
-        if ($_ -eq 'Scripts') { $loaded += "$PSScriptRoot\stubs.ps1", "$repo\by-hand\windows\backup.ps1" }
-        $defined = foreach ($ast in @($test) + @($loaded | ForEach-Object { & $parse $_ })) { & $find $ast ([System.Management.Automation.Language.FunctionDefinitionAst]) | ForEach-Object { $_.Name } }
-        $names = & $find $test ([System.Management.Automation.Language.CommandAst]) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-[A-Za-z]+$' } | Sort-Object -Unique
+        if ($_ -eq 'Scripts') { $loaded += "$PSScriptRoot\stubs.ps1", "$repo\by-hand\windows\backup.ps1", "$repo\by-hand\windows\shared.ps1" }
+        $defined = @($file) + $loaded | ForEach-Object { & $find (& $parse $_) ([System.Management.Automation.Language.FunctionDefinitionAst]) } | ForEach-Object { $_.Name }
         $names.Count | Should -BeGreaterThan 5
         # Functions without a module come from this file here, and the other one does not have them.
         $names | Where-Object { $defined -notcontains $_ -and -not (Get-Command $_ -ErrorAction SilentlyContinue | Where-Object Source) } | Should -BeNullOrEmpty

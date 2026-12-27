@@ -11,10 +11,9 @@ function Read-ServiceConfig([string]$Path) {
         Stop-Check "The configuration file $Path does not exist. Create one with: $ToolkitCommand new NAME, or name another file with -Config."
     }
     $file = (Resolve-Path -LiteralPath $Path).ProviderPath
-    $seen = @{}
-    $entries = @()
+    $values = @{}
     $number = 0
-    foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
         $number++
         $line = $line.Trim()
         if ($line -eq '' -or $line.StartsWith('#')) { continue }
@@ -23,36 +22,46 @@ function Read-ServiceConfig([string]$Path) {
         $key = $key.Trim()
         $value = $value.Trim()
         if ($value -match '[\x00-\x1f\x7f]') { Stop-Check "$file, line ${number}: control characters are not allowed." }
-        $platform = ''
-        $base = $key
-        if ($key -cmatch '^(LINUX|WINDOWS)_(.+)$') { $platform = $Matches[1]; $base = $Matches[2] }
-        if ($SingleKeys -ccontains $base) {
-            if ($seen.ContainsKey($key)) { Stop-Check "$file, line ${number}: $key is set twice." }
-        } elseif ($ListKeys -cnotcontains $base) {
-            Stop-Check "$file, line ${number}: unknown key $key. All keys are listed in docs/configuration.md."
-        }
-        $seen[$key] = $true
-        if ($platform -ne 'LINUX') { $entries += [pscustomobject]@{ Platform = $platform; Key = $base; Value = $value } }
+        $base = $key -creplace '^(LINUX|WINDOWS)_'
+        if ($SingleKeys + $ListKeys -cnotcontains $base) { Stop-Check "$file, line ${number}: unknown key $key. All keys are listed in docs/configuration.md." }
+        if (-not $values.ContainsKey($key)) { $values[$key] = @() }
+        elseif ($SingleKeys -ccontains $base) { Stop-Check "$file, line ${number}: $key is set twice." }
+        $values[$key] += $value
     }
 
     $config = @{ File = $file; Folder = Split-Path $file -Parent }
-    foreach ($key in $SingleKeys) { $config[$key] = '' }
-    foreach ($key in $ListKeys) { $config[$key] = @() }
-    foreach ($entry in $entries) {
+    foreach ($key in $SingleKeys + $ListKeys) {
         # WINDOWS_<key> wins, whatever the order of the lines.
-        if (-not $entry.Platform -and $seen.ContainsKey("WINDOWS_$($entry.Key)")) { continue }
-        if ($ListKeys -ccontains $entry.Key) {
-            if ($entry.Value) { $config[$entry.Key] += $entry.Value }
-        } else {
-            $config[$entry.Key] = $entry.Value
-        }
+        $from = if ($values.ContainsKey("WINDOWS_$key")) { "WINDOWS_$key" } else { $key }
+        $config[$key] = @($values[$from] | Where-Object { $_ })
+        if ($SingleKeys -ccontains $key) { $config[$key] = "$($config[$key])" }
     }
     return $config
 }
 
 # A path from service.conf. A relative one starts at the folder of service.conf.
 function Resolve-ConfigPath($Config, [string]$Path) {
-    return [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($Config.Folder, $Path)).TrimEnd('\')
+    return [IO.Path]::GetFullPath([IO.Path]::Combine($Config.Folder, $Path)).TrimEnd('\')
+}
+
+# The path that a key names. $Kind is Leaf for a file, and Container for a folder.
+function Get-ExistingPath($Config, [string]$Key, [string]$Kind, [string]$Default) {
+    $path = Resolve-ConfigPath $Config $(if ($Config[$Key]) { $Config[$Key] } else { $Default })
+    if (-not (Test-Path -LiteralPath $path -PathType $Kind)) { Stop-Check "$Key $path does not exist." }
+    return $path
+}
+
+function Get-ComposeFile($Config) { return Get-ExistingPath $Config 'COMPOSE_FILE' 'Leaf' 'compose.yaml' }
+
+# The folders that the service can write to. With write access to one of $Files, it could replace its own program or settings.
+function Get-WritablePath($Config, [string]$What, [string[]]$Files) {
+    foreach ($entry in $Config.WRITABLE_PATH) {
+        $path = Resolve-ConfigPath $Config $entry
+        if ($Files | Where-Object { Test-Inside $_ $path }) {
+            Stop-Check "WRITABLE_PATH $path contains the $What or service.conf. Name a folder that holds only data, such as WRITABLE_PATH=./data"
+        }
+        $path
+    }
 }
 
 function Get-Number($Config, [string]$Key, [int]$Default) {
@@ -69,11 +78,9 @@ function Get-YesNo($Config, [string]$Key, [bool]$Default) {
 
 # Finds a program in the PATH of the machine. The service account does not have the PATH of the user who installs it.
 function Find-Program([string]$Name) {
-    $names = if ([System.IO.Path]::GetExtension($Name)) { @($Name) } else { @("$Name.exe") }
+    if (-not [IO.Path]::GetExtension($Name)) { $Name += '.exe' }
     foreach ($folder in [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path', 'Machine')) -split ';') {
-        foreach ($name in $names) {
-            if ($folder.Trim() -and (Test-Path -LiteralPath (Join-Path $folder.Trim() $name) -PathType Leaf)) { return Join-Path $folder.Trim() $name }
-        }
+        if ($folder.Trim() -and (Test-Path -LiteralPath (Join-Path $folder.Trim() $Name) -PathType Leaf)) { return Join-Path $folder.Trim() $Name }
     }
 }
 
@@ -84,8 +91,7 @@ function ConvertFrom-Schedule([string]$Schedule) {
     $day = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)'
     if ($Schedule -cmatch "^daily $time$") { return [ordered]@{ Kind = 'daily'; Time = $Matches[1] } }
     if ($Schedule -cmatch "^weekly ($day(?:,$day)*) $time$") {
-        $names = @{ Mon = 'Monday'; Tue = 'Tuesday'; Wed = 'Wednesday'; Thu = 'Thursday'; Fri = 'Friday'; Sat = 'Saturday'; Sun = 'Sunday' }
-        return [ordered]@{ Kind = 'weekly'; Time = $Matches[2]; Days = @($Matches[1] -split ',' | ForEach-Object { $names[$_] }) }
+        return [ordered]@{ Kind = 'weekly'; Time = $Matches[2]; Days = @($Matches[1] -split ',' | ForEach-Object { [Enum]::GetNames([DayOfWeek]) -like "$_*" }) }
     }
     if ($Schedule -cmatch '^every ([1-9]\d{0,2}(?=m)|[1-9]\d?(?=h))(m|h)$') {
         return [ordered]@{ Kind = 'every'; Minutes = [int]$Matches[1] * $(if ($Matches[2] -ceq 'h') { 60 } else { 1 }) }
@@ -137,32 +143,16 @@ function Get-DockerArgument($Config, [string]$Name, [int]$StopTimeout, [string]$
 
 # The images that a Compose file names.
 function Get-ComposeImage([string]$File) {
-    foreach ($line in [System.IO.File]::ReadAllLines($File)) {
+    foreach ($line in [IO.File]::ReadAllLines($File)) {
         if ($line -match '^\s*(?:-\s+)?image:\s*["'']?([^"''#\s]+)') { $Matches[1] }
     }
 }
 
-# What "status" and "history" show: the image, or the folder of the version. No other argument, because it can be a password.
-function Get-RunText($Config) {
-    switch -CaseSensitive ($Config.TYPE) {
-        'docker' { return $Config.IMAGE }
-        'compose' {
-            $file = Resolve-ConfigPath $Config $(if ($Config.COMPOSE_FILE) { $Config.COMPOSE_FILE } else { 'compose.yaml' })
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return '' }
-            return @(Get-ComposeImage $file | Sort-Object -Unique) -join ', '
-        }
-        'iis' { return $Config.SITE_FOLDER }
-    }
-    foreach ($text in @($Config.WORKING_FOLDER, $Config.COMMAND) + $Config.ARGUMENT) { if ($text -match 'releases[\\/]') { return $text } }
-    return $Config.COMMAND
-}
-
 # The part of the plan for TYPE=iis.
 function Set-SitePlan($Plan, $Config) {
-    $name = $Config.NAME
     if (-not $Config.SITE_FOLDER) { Stop-Check 'TYPE=iis needs SITE_FOLDER, for example SITE_FOLDER=./releases/1.0.0' }
-    $Plan.SiteFolder = Resolve-ConfigPath $Config $Config.SITE_FOLDER
-    if (-not (Test-Path -LiteralPath $Plan.SiteFolder -PathType Container)) { Stop-Check "SITE_FOLDER $($Plan.SiteFolder) does not exist." }
+    $Plan.SiteFolder = Get-ExistingPath $Config 'SITE_FOLDER' 'Container'
+    $Plan.Runs = $Config.SITE_FOLDER
     if ($Config.HOST_NAME -notmatch '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$') {
         Stop-Check "TYPE=iis needs HOST_NAME, the name in the address of the site, such as app.example.com. It is '$($Config.HOST_NAME)'."
     }
@@ -172,36 +162,30 @@ function Set-SitePlan($Plan, $Config) {
     }
     $Plan.Certificate = $Config.CERTIFICATE.ToUpperInvariant()
     if ($Plan.StopTimeout -lt 1) { Stop-Check 'STOP_TIMEOUT must be at least 1 with TYPE=iis.' }
-    if (-not $Config.ACCOUNT) { $Plan.Account = "IIS AppPool\$name" }
-    elseif (-not $Config.ACCOUNT.EndsWith('$')) {
-        Stop-Check ("ACCOUNT can only be a managed service account with TYPE=iis, such as DOMAIN\$name`$. The password of another one would be in the`n" +
-            "  configuration of IIS. Without ACCOUNT, the site runs as IIS AppPool\$name, an account that nothing else uses.")
+    if (-not $Plan.Account) { $Plan.Account = "IIS AppPool\$($Plan.Name)" }
+    elseif (-not $Plan.Account.EndsWith('$')) {
+        Stop-Check ("ACCOUNT can only be a managed service account with TYPE=iis, such as DOMAIN\$($Plan.Name)`$. The password of another one would be in the`n" +
+            "  configuration of IIS. Without ACCOUNT, the site runs as IIS AppPool\$($Plan.Name), an account that nothing else uses.")
     }
 
     # IIS sends the files of this folder to everybody who asks for them.
     foreach ($file in $Plan.ReadFiles) {
-        if ("$file\".StartsWith("$($Plan.SiteFolder)\", [StringComparison]::OrdinalIgnoreCase)) {
+        if (Test-Inside $file $Plan.SiteFolder) {
             Stop-Check "$file is in SITE_FOLDER, where the whole world could read it. Put each version into a folder of its own, such as SITE_FOLDER=./releases/1.0.0"
         }
     }
-    foreach ($entry in $Config.WRITABLE_PATH) {
-        $path = Resolve-ConfigPath $Config $entry
-        foreach ($file in @($Config.File, $Plan.SiteFolder)) {
-            if ("$file\".StartsWith("$path\", [StringComparison]::OrdinalIgnoreCase)) {
-                Stop-Check "WRITABLE_PATH $path contains the site or service.conf. Name a folder that holds only data, such as WRITABLE_PATH=./data"
-            }
-        }
-        if ("$path\".StartsWith("$($Plan.SiteFolder)\", [StringComparison]::OrdinalIgnoreCase)) {
+    $Plan.WritablePaths = @(Get-WritablePath $Config 'site' $Config.File, $Plan.SiteFolder)
+    foreach ($path in $Plan.WritablePaths) {
+        if (Test-Inside $path $Plan.SiteFolder) {
             Stop-Check ("WRITABLE_PATH $path is in SITE_FOLDER. IIS would send what the application writes there to everybody, and the next version`n" +
                 '  would not find it. Name a folder next to it, such as WRITABLE_PATH=./data')
         }
-        $Plan.WritablePaths += $path
     }
 
     $webConfig = Join-Path $Plan.SiteFolder 'web.config'
     if (Test-Path -LiteralPath $webConfig -PathType Leaf) {
         $Plan.ReadFiles += $webConfig
-        $xml = New-Object System.Xml.XmlDocument
+        $xml = New-Object Xml.XmlDocument
         $xml.XmlResolver = $null
         try { $xml.Load($webConfig) } catch { Stop-Check "IIS cannot read ${webConfig}: $($_.Exception.InnerException.Message)" }
         $Plan.AspNetCore = $null -ne $xml.SelectSingleNode('//*[local-name()="aspNetCore"]')
@@ -212,11 +196,20 @@ function Set-SitePlan($Plan, $Config) {
     }
 
     if ($Plan.HealthUrl) {
-        $start = "$(if ($Plan.Certificate) { 'https' } else { 'http' })://$($Plan.HostName)"
+        $start = Get-SiteAddress $Plan
         if (-not "$($Plan.HealthUrl)/".StartsWith("$start/", [StringComparison]::OrdinalIgnoreCase)) {
             Stop-Check "HEALTH_URL has to start with $start/ here, the address of the site. The installer asks this server for it, whatever DNS says."
         }
     }
+}
+
+# The keys that not every type knows
+$KeysOfType = [ordered]@{
+    program = 'COMMAND', 'WORKING_FOLDER', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'ACCOUNT', 'WRITABLE_PATH', 'ARGUMENT', 'ENV', 'SCHEDULE', 'HARDENING',
+        'JOB_TIMEOUT', 'RESTART_DELAY', 'NO_RESTART_EXIT_CODE'
+    docker = 'IMAGE', 'PORT', 'VOLUME', 'DOCKER_OPTION', 'ARGUMENT', 'ENV', 'SCHEDULE', 'HARDENING', 'JOB_TIMEOUT', 'RESTART_DELAY', 'NO_RESTART_EXIT_CODE'
+    compose = 'COMPOSE_FILE', 'JOB_TIMEOUT', 'RESTART_DELAY', 'NO_RESTART_EXIT_CODE'
+    iis = 'SITE_FOLDER', 'HOST_NAME', 'CERTIFICATE', 'ACCOUNT', 'WRITABLE_PATH', 'ENV'
 }
 
 # Checks service.conf and returns the plan: everything that run.ps1 has to know, with full paths. DockerHardening is off
@@ -224,30 +217,18 @@ function Set-SitePlan($Plan, $Config) {
 function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
     $name = $Config.NAME
     $type = $Config.TYPE
-    if ($name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') {
+    if (-not (Test-Name $Name)) {
         Stop-Check "NAME must be 1 to 31 lower-case letters, digits or hyphens and start with a letter. It is '$name'."
     }
+    if ($KeysOfType.Keys -cnotcontains $type) { Stop-Check "TYPE must be program, docker, compose or iis, not '$type'." }
     # A key without effect is an error, because somebody expects it to do something.
-    $refused = switch -CaseSensitive ($type) {
-        'program' { 'IMAGE', 'COMPOSE_FILE', 'PORT', 'VOLUME', 'DOCKER_OPTION', 'SITE_FOLDER', 'HOST_NAME', 'CERTIFICATE' }
-        'docker' { 'COMMAND', 'WORKING_FOLDER', 'COMPOSE_FILE', 'ACCOUNT', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'SITE_FOLDER', 'HOST_NAME', 'CERTIFICATE' }
-        'compose' {
-            'COMMAND', 'WORKING_FOLDER', 'IMAGE', 'ACCOUNT', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'PORT', 'VOLUME', 'DOCKER_OPTION', 'ARGUMENT',
-            'ENV', 'SCHEDULE', 'HARDENING', 'SITE_FOLDER', 'HOST_NAME', 'CERTIFICATE'
-        }
-        'iis' {
-            'COMMAND', 'WORKING_FOLDER', 'ARGUMENT', 'IMAGE', 'COMPOSE_FILE', 'PORT', 'VOLUME', 'DOCKER_OPTION', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'SCHEDULE',
-            'JOB_TIMEOUT', 'RESTART_DELAY', 'NO_RESTART_EXIT_CODE', 'HARDENING'
-        }
-        default { Stop-Check "TYPE must be program, docker, compose or iis, not '$type'." }
+    foreach ($key in $KeysOfType.Values | ForEach-Object { $_ }) {
+        if ($Config[$key] -and $KeysOfType[$type] -notcontains $key) { Stop-Check "$key cannot be used with TYPE=$type." }
     }
-    foreach ($key in $refused) { if ($Config[$key]) { Stop-Check "$key cannot be used with TYPE=$type." } }
     # systemd would join the next line of the unit file to this one. The same file has to work on both platforms.
     if ($Config.DESCRIPTION.EndsWith('\')) { Stop-Check 'DESCRIPTION must not end with a backslash.' }
-    foreach ($variable in $Config.ENV) {
-        # Without the value in the message: it can be a password.
-        if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*=') { Stop-Check 'Every ENV line must look like ENV=NAME=value.' }
-    }
+    # Without the value in the message: it can be a password.
+    if ($Config.ENV -notmatch '^[A-Za-z_][A-Za-z0-9_]*=') { Stop-Check 'Every ENV line must look like ENV=NAME=value.' }
 
     $native = Get-YesNo $Config 'NATIVE_SERVICE' $false
     $null = Get-YesNo $Config 'ALLOW_LOW_PORTS' $false # Windows has no low ports
@@ -265,8 +246,7 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
     }
     $envFile = ''
     if ($Config.ENV_FILE) {
-        $envFile = Resolve-ConfigPath $Config $Config.ENV_FILE
-        if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { Stop-Check "ENV_FILE $envFile does not exist." }
+        $envFile = Get-ExistingPath $Config 'ENV_FILE' 'Leaf'
         # The variables of a Windows service are in the registry, where every user can read them.
         if ($native) { Stop-Check 'ENV_FILE cannot be used with NATIVE_SERVICE=yes on Windows. Let the program read its secrets from a file of its own.' }
     }
@@ -278,56 +258,51 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
         Image = $Config.IMAGE; ComposeArguments = @(); ComposeDown = @(); ComposeText = ''; Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
         RestartDelay = Get-Number $Config 'RESTART_DELAY' 5; NoRestartExitCode = $noRestart
         HealthUrl = $Config.HEALTH_URL; HealthTimeout = Get-Number $Config 'HEALTH_TIMEOUT' 60
-        WorkingFolder = $Config.Folder; SiteFolder = ''; HostName = ''; Certificate = ''; AspNetCore = $false; Rewrite = $false; ErrorPages = $false; Runs = Get-RunText $Config
+        WorkingFolder = $Config.Folder; SiteFolder = ''; HostName = ''; Certificate = ''; AspNetCore = $false; Rewrite = $false; ErrorPages = $false
+        Runs = '' # What "status" and "history" show: the image, or the folder of the version
     }
     if ($envFile) { $plan.ReadFiles += $envFile }
 
     switch ($type) {
         'program' {
             if (-not $Config.COMMAND) { Stop-Check 'TYPE=program needs COMMAND.' }
-            $plan.Program = if ($Config.COMMAND -match '[\\/]') { Resolve-ConfigPath $Config $Config.COMMAND } else { Find-Program $Config.COMMAND }
+            $plan.Program = if ($Config.COMMAND -match '[\\/]') { Get-ExistingPath $Config 'COMMAND' 'Leaf' } else { Find-Program $Config.COMMAND }
             if (-not $plan.Program) {
                 Stop-Check "COMMAND $($Config.COMMAND) was not found in the PATH of the machine. For a program next to service.conf write COMMAND=./$($Config.COMMAND)"
             }
-            if (-not (Test-Path -LiteralPath $plan.Program -PathType Leaf)) { Stop-Check "COMMAND $($plan.Program) does not exist." }
             if ($plan.Program -notmatch '\.(exe|com)$') {
                 Stop-Check "COMMAND $($plan.Program) is not an .exe file. Name the program that runs it, for example COMMAND=powershell.exe, ARGUMENT=-File, ARGUMENT=script.ps1"
             }
             if ($Config.WORKING_FOLDER) {
                 if ($native) { Stop-Check 'WORKING_FOLDER cannot be used with NATIVE_SERVICE=yes on Windows, which starts every service in C:\Windows\System32.' }
-                $plan.WorkingFolder = Resolve-ConfigPath $Config $Config.WORKING_FOLDER
-                if (-not (Test-Path -LiteralPath $plan.WorkingFolder -PathType Container)) { Stop-Check "WORKING_FOLDER $($plan.WorkingFolder) does not exist." }
+                $plan.WorkingFolder = Get-ExistingPath $Config 'WORKING_FOLDER' 'Container'
             }
             $plan.Arguments = @($Config.ARGUMENT)
             $plan.EnvFile = $envFile
             $plan.ReadFiles += $plan.Program
             if (-not $plan.Account) { $plan.Account = if ($native) { "NT SERVICE\$name" } else { 'LOCAL SERVICE' } }
-            foreach ($entry in $Config.WRITABLE_PATH) {
-                $path = Resolve-ConfigPath $Config $entry
-                # With write access there, the service could replace its own program or settings.
-                foreach ($file in $Config.File, $plan.Program, $plan.WorkingFolder) {
-                    if ("$file\".StartsWith("$path\", [StringComparison]::OrdinalIgnoreCase)) {
-                        Stop-Check "WRITABLE_PATH $path contains the program or service.conf. Name a folder that holds only data, such as WRITABLE_PATH=./data"
-                    }
-                }
-                $plan.WritablePaths += $path
-            }
+            $plan.WritablePaths = @(Get-WritablePath $Config 'program' $Config.File, $plan.Program, $plan.WorkingFolder)
+            # Of the arguments only the one with the version, because another one can be a password.
+            $plan.Runs = @(@($Config.WORKING_FOLDER, $Config.COMMAND) + $Config.ARGUMENT -match 'releases[\\/]') + $Config.COMMAND | Select-Object -First 1
         }
         'docker' {
+            $plan.Account = 'SYSTEM'
+            $plan.Runs = $Config.IMAGE
             $plan.Arguments = @(Get-DockerArgument $Config $name $stopTimeout $envFile ($hardening -and $DockerHardening))
             # They are in the arguments. The docker command itself must not get them.
             $plan.Environment = @()
         }
         'compose' {
-            $file = Resolve-ConfigPath $Config $(if ($Config.COMPOSE_FILE) { $Config.COMPOSE_FILE } else { 'compose.yaml' })
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Check "COMPOSE_FILE $file does not exist." }
+            $file = Get-ComposeFile $Config
+            $plan.Account = 'SYSTEM'
+            $plan.Runs = @(Get-ComposeImage $file | Sort-Object -Unique) -join ', '
             $plan.ReadFiles += $file
             # Compose reads this file by itself when no other one is named.
             $implicit = Join-Path (Split-Path $file -Parent) '.env'
             if (-not $envFile -and (Test-Path -LiteralPath $implicit)) { $plan.ReadFiles += $implicit; $plan.SecretFile = $implicit }
             # The service runs with a copy, and not with a file that somebody edits: going back needs the old one. Paths in it
             # stay relative to the folder of the original.
-            $plan.ComposeText = [System.IO.File]::ReadAllText($file)
+            $plan.ComposeText = [IO.File]::ReadAllText($file)
             $start = @('compose', '--project-name', $name, '--project-directory', (Split-Path $file -Parent))
             if ($envFile) { $start += '--env-file', $envFile }
             $plan.ComposeArguments = $start + @('--file', $file)
@@ -337,18 +312,13 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
         }
         'iis' { Set-SitePlan $plan $Config }
     }
-    if ('docker', 'compose' -ccontains $type) { $plan.Account = 'SYSTEM' }
     return $plan
 }
 
 # A value as text, with the keys in the order of the alphabet, so that two of them can be compared.
 function ConvertTo-SortedText($Value) {
-    if ($null -eq $Value) { return 'null' }
-    if ($Value -is [array]) { return '[' + (@($Value | ForEach-Object { ConvertTo-SortedText $_ }) -join ',') + ']' }
-    if ($Value -is [System.Management.Automation.PSCustomObject]) {
-        return '{' + (@($Value.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name)=$(ConvertTo-SortedText $_.Value)" }) -join ',') + '}'
-    }
-    return ConvertTo-Json -InputObject $Value -Compress
+    if ($Value -is [Management.Automation.PSCustomObject]) { $Value = $Value | Select-Object @($Value.PSObject.Properties.Name | Sort-Object) }
+    return ConvertTo-Json -InputObject $Value -Depth 5 -Compress
 }
 
 # Whether an installed service is what service.conf says now. Of a Compose project, both plans hold the whole file.
@@ -363,12 +333,10 @@ function Test-SamePlan($Installed, $Now) {
     return $true
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Finding service.conf
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Finding service.conf
 
 function Assert-Name([string]$Name) {
-    if ($Name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') { Stop-Check "'$Name' is not a name: 1 to 31 lower-case letters, digits or hyphens, starting with a letter." }
+    if (-not (Test-Name $Name)) { Stop-Check "'$Name' is not a name: 1 to 31 lower-case letters, digits or hyphens, starting with a letter." }
 }
 
 function Test-ConfigPath([string]$Text) { return $Text -match '[\\/]' -or $Text -like '*.conf' }
@@ -381,7 +349,7 @@ function Find-ServiceConfig([string]$Text) {
         return (Resolve-Path -LiteralPath $file).ProviderPath
     }
     Assert-Name $Text
-    if ([System.IO.Directory]::Exists((Get-InstallFolder $Text))) {
+    if ([IO.Directory]::Exists((Get-InstallFolder $Text))) {
         # Only administrators can read what is in there.
         if (-not (Test-Administrator)) { Stop-Check "$Text is installed, so this needs administrator rights. Open PowerShell with `"Run as administrator`"." }
         $plan = Get-InstalledPlan $Text
@@ -395,9 +363,7 @@ function Find-ServiceConfig([string]$Text) {
     return $file
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Another version
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Another version
 
 # A pipeline hands over what somebody has sent, so nothing but a version gets past this. "latest" has no digit.
 function Test-Version([string]$Version) { return $Version -cmatch '\A(?=[^0-9]*[0-9])[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z' }
@@ -425,21 +391,30 @@ function Get-VersionPrefix($Config, [string]$ComposeFile) {
 # by their names. Returns the new content. $AnyLine is for a text that somebody has given: every line that is no comment.
 function Get-VersionedText([hashtable]$Texts, [string]$Before, [string]$Version, [switch]$AnyLine) {
     $files = @($Texts.Keys | Sort-Object)
-    # What stands in front must not be the end of a longer name: nginx: is not in me/nginx:
-    # A text that somebody has given counts as it is: whoever has written it down knows where it stands.
-    $left = if ($AnyLine) { '' } elseif ($Before.EndsWith(':')) { '(?<![A-Za-z0-9_./:-])' } else { '(?<![A-Za-z0-9_.-])' }
-    # A path on Windows can also be written with backslashes.
-    $start = "$left(" + $(if ($Before -eq 'releases/') { 'releases[\\/]' } else { [regex]::Escape($Before) }) + ')'
+    $text = [regex]::Escape($Before)
+    if ($AnyLine) {
+        # A text that somebody has given counts as it is: whoever has written it down knows where it stands.
+        $left = ''
+        $line = '(?!#)'
+    } elseif ($Before.EndsWith(':')) {
+        # What stands in front must not be the end of a longer name: nginx: is not in me/nginx:
+        $left = '(?<![A-Za-z0-9_./:-])'
+        # nginx: can also be the name of a service or a volume.
+        $line = '((-\s+)?["'']?image["'']?\s*:|(WINDOWS_)?IMAGE\s*=)'
+    } else {
+        $left = '(?<![A-Za-z0-9_.-])'
+        # A value in ENV that contains releases/ means something else.
+        $line = '(LINUX_|WINDOWS_)?(COMMAND|ARGUMENT|WORKING_FOLDER|SITE_FOLDER|ENV_FILE)\s*='
+    }
+    $program = '(?!)'
+    if ($Before -eq 'releases/') {
+        $text = 'releases[\\/]' # A path on Windows can also be written with backslashes.
+        # "releases/app-1.0.0.jar" is a file and no version. A folder for each version is what makes the way back possible.
+        $program = "$left$text[^\s\\/]*\.(?i:jar|war|dll|exe|js|mjs|cjs|py|sh|php|rb|zip|tar|gz|tgz)(?![A-Za-z0-9])"
+    }
+    $start = "$left($text)"
     $whole = [regex]"$start(?=[A-Za-z0-9._-]*[0-9])[A-Za-z0-9][A-Za-z0-9._-]*(?![A-Za-z0-9._+@-])"
-    # "releases/app-1.0.0.jar" is a file and no version. A folder for each version is what makes the way back possible.
-    $program = if ($Before -eq 'releases/') { "$start[^\s\\/]*\.(?i:jar|war|dll|exe|js|mjs|cjs|py|sh|php|rb|zip|tar|gz|tgz)(?![A-Za-z0-9])" } else { '(?!)' }
-    # nginx: can also be the name of a service or a volume, and a value in ENV that contains releases/ means something else.
-    # The first characters are a byte order mark.
-    $first = '^(?>[\uFEFF\u00EF\u00BB\u00BF]*\s*)'
-    $line = $first + $(
-        if ($AnyLine) { '(?!#)' }
-        elseif ($Before.EndsWith(':')) { '((-\s+)?["'']?image["'']?\s*:|(WINDOWS_)?IMAGE\s*=)' }
-        else { '(LINUX_|WINDOWS_)?(COMMAND|ARGUMENT|WORKING_FOLDER|SITE_FOLDER|ENV_FILE)\s*=' })
+    $first = '^(?>[\uFEFF\u00EF\u00BB\u00BF]*\s*)' # The first characters are a byte order mark.
     $found = $false
     $wrong = @()
     $old = @()
@@ -451,7 +426,7 @@ function Get-VersionedText([hashtable]$Texts, [string]$Before, [string]$Version,
         for ($i = 0; $i -lt $parts.Length; $i += 2) {
             if ($parts[$i] -cnotmatch $start) { continue }
             $versions = @($whole.Matches($parts[$i]) | ForEach-Object { $_.Value.Replace('\', '/') } | Select-Object -Unique)
-            if ($parts[$i] -cnotmatch $line) {
+            if ($parts[$i] -cnotmatch "$first$line") {
                 if ($parts[$i] -cnotmatch "$first#") { foreach ($name in $versions) { $others += [pscustomobject]@{ Place = "$file, line $($i / 2 + 1)"; Name = $name } } }
                 continue
             }
@@ -480,7 +455,7 @@ function Get-VersionedText([hashtable]$Texts, [string]$Before, [string]$Version,
 # Reads and writes files without a change in the bytes that are not meant: the encoding, the byte order mark, the line ends.
 # Latin-1 gives every byte a character of its own, whatever the file really is. Only UTF-16 needs its own name.
 function Get-FileEncoding([byte[]]$Bytes) {
-    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) { return [System.Text.Encoding]::Unicode }
-    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) { return [System.Text.Encoding]::BigEndianUnicode }
-    return [System.Text.Encoding]::GetEncoding(28591)
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) { return [Text.Encoding]::Unicode }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) { return [Text.Encoding]::BigEndianUnicode }
+    return [Text.Encoding]::GetEncoding(28591)
 }

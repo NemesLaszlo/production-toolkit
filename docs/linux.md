@@ -17,11 +17,11 @@ Run them in the folder of the toolkit, for example `/opt/production-toolkit`. `m
 | `sudo ./toolkit.sh install my-app` | Installs it, or applies a change of `service.conf` |
 | `sudo ./toolkit.sh update my-app 1.1.0` | Writes the version into `service.conf`, or into the Compose file, and installs. When that fails, the file names the old version again |
 | `sudo ./toolkit.sh audit my-app` | Shows what the service and the server still need for production, and changes nothing |
-| `sudo ./toolkit.sh status` | All services. With a name, one of them; the exit code is 1 when it does not work |
+| `sudo ./toolkit.sh status` | All services. With a name, one of them; the exit code is 1 when it does not work, and 2 when only root can read its settings, so that its health address was not asked. Then run it with `sudo` |
 | `sudo ./toolkit.sh logs my-app -f` | Follows the log. Without `-f`, the last 100 lines |
 | `sudo ./toolkit.sh history my-app` | When which version was installed, by whom, and how it ended |
 | `sudo ./toolkit.sh restart my-app` | Also `stop` and `start`. For a job, `start` runs it now |
-| `./toolkit.sh show my-app` | Prints the systemd units that `install` would write |
+| `sudo ./toolkit.sh show my-app` | Prints the systemd units that `install` would write |
 | `sudo ./toolkit.sh uninstall my-app` | Removes the service and keeps its data |
 
 The name leads to `/opt/my-app/service.conf`, or to the file from which the service was installed. When yours is in another place, give
@@ -44,7 +44,7 @@ sudo ./toolkit.sh new my-app --compose --port 8080
 | Option | |
 |---|---|
 | `--port 8080:80` | The port on this server, and the one of the application. One number is both, and `none` is for something that listens on no port |
-| `--health /health` | The address that answers when the application works. `/` if it is not given, `none` for no check |
+| `--health /health` | The [address that answers when the application works](prepare-app.md#1-an-address-that-says-whether-it-works). `/` if it is not given, `none` for no check |
 | `--data /data` | What has to survive an update. For an image a folder in the container, for a program the folder that it may write to |
 | `--folder /srv/shop` | Another place than `/opt/my-app` |
 
@@ -93,11 +93,47 @@ The service starts with the system. It is started again whenever it ends, after 
 the usual limit of systemd, which gives up after five quick failures, is off. The exception is exit code 78 (see
 [Operations](operations.md#an-application-that-fits)).
 
+**A stop** sends the signal `SIGTERM` to the program. When it still runs after `STOP_TIMEOUT` and 15 more seconds, systemd ends it with `SIGKILL`. For
+a container, `docker stop` sends the signal, and Docker ends the container after `STOP_TIMEOUT`. The 15 seconds are there so that systemd does not
+interrupt Docker.
+
+**These commands show it on the server:**
+
+```bash
+systemctl cat my-app                                           # the unit, with your own additions
+systemctl show my-app -p User,NRestarts,ExecMainStatus         # the account, restarts after a crash, the last exit code
+systemd-analyze security my-app                                # each right that a program has
+```
+
 ## Where to put the application
 
-`/opt/my-app` is a good place: it belongs to root, and other accounts can read it. The installer refuses a folder that
-other users can write to, because they could then change what the service runs. A folder below `/home` usually fails for
-a different reason: the account of the service cannot open it.
+`/opt/my-app` is a good place: it belongs to root. The installer refuses a folder that other users can write to, because they could
+then change what the service runs. A folder below `/home` usually fails for a different reason: the account of the service cannot
+open it.
+
+For a program (`TYPE=program`) whose folder has the name of the service, the first installation closes this folder: it then belongs to root and the
+group of the account, with the mode `750`. Other users and other applications cannot read what is in it, and new versions below it are closed as well.
+An update never changes these rights.
+
+In these cases the folder stays open. The installer prints a `NOTE` with the reason and with what you can do, and `audit` prints the same later:
+
+| The folder stays open when | What you can do |
+|---|---|
+| The program is not in the folder of `service.conf` | Move it there |
+| The folder does not have the name of the service, so it can hold more than this application | Give the application a folder of its own, such as `/opt/my-app` |
+| Something in the folder belongs to another user, who works there too | Give it to root, when that is no longer needed |
+| nginx, Apache, Caddy or a service with another account names files in there | Move these files to a place of their own |
+| `service.conf` names an `ACCOUNT`, and only you know what else uses it | Close it with the command from the `NOTE` |
+| The disk does not allow it: it is read-only, or a network drive | Put the application on a disk of the server |
+
+**Two services in one folder** work when they run with the same account: the second `service.conf` names the account of the first one in `ACCOUNT`.
+With accounts of their own, each one needs a folder of its own, because the second account cannot open the closed folder. The check says so before
+anything changes.
+
+**The commands need `sudo` afterwards**, also `show` and `check`. Without it, they answer `Only root can open /opt/my-app. Run it with sudo.`
+
+The unit in `/etc/systemd/system` is not in this folder, and every user can read it, with the values of `ENV`, `ARGUMENT` and `COMMAND`. Passwords
+belong into `ENV_FILE`.
 
 On the RHEL family, SELinux also decides by the folder. A program that was moved from `/home` keeps the label of a home
 folder, and systemd may not run it. `sudo restorecon -R /opt/my-app` sets the right label.

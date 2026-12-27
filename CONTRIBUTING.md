@@ -16,6 +16,7 @@ The tests install real services. Run them in containers or on a machine for test
 | `Invoke-Pester tests\windows\IisApp.Tests.ps1` | The same machine. Pester 6 and the .NET 10 SDK. Installs IIS and the .NET Hosting Bundle |
 | `Invoke-Pester tests\windows\ByHand.Tests.ps1` | The same machine. Runs the commands of the guides for Windows in `docs/by-hand` |
 | `bash tests/docker-images.sh` | Docker |
+| `bash tests/prepare-app.sh` | Docker. Runs the examples of [Prepare your application](docs/prepare-app.md) |
 | `bash tests/kubernetes-deploy.sh` | Bash |
 | `bash tests/helm.sh` | Helm and Docker |
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
@@ -44,6 +45,8 @@ pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettin
 - Update the docs, and add a line under the date in `CHANGELOG.md` when users will notice the change.
 - The diagrams are made with [draw.io](https://www.drawio.com). Change the `.drawio` file and export it again as PNG, at
   200 % with a border of 10. When a change makes a diagram wrong, correct the diagram in the same pull request.
+  The number of a step is a dark circle with a white number, at the corner of its box or on its arrow. Numbers run from left to right or from
+  top to bottom.
 - `AGENTS.md` lists the things that must not change. It also describes the Claude Code setup the maintainer works with;
   you do not need it.
 

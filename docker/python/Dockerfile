@@ -31,6 +31,8 @@ COPY --from=build /venv /venv
 COPY . .
 # A number and not the name: Kubernetes cannot tell from a name that it is not root.
 USER 10001
+# Where the data goes, for code that reads this variable
+ENV DATA_FOLDER=/data
 EXPOSE 8080
 # Asks http://127.0.0.1:8080/health, with Python because the image has no curl. Another address: change /health.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s \

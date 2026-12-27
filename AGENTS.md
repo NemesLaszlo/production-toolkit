@@ -82,6 +82,7 @@ docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 toolkit.sh linux/*.sh
 bash tests/linux/run-in-docker.sh debian:13         # also ubuntu:26.04, ubuntu:24.04, rockylinux/rockylinux:10 and :9
 bash tests/helm.sh && bash tests/kubernetes-deploy.sh
 bash tests/docker-images.sh
+bash tests/prepare-app.sh                            # the programs in docs/prepare-app.md, with a real database
 bash tests/reverse-proxy.sh
 bash tests/rollout.sh
 dotnet run --project ai/dotnet/AiParts.Tests

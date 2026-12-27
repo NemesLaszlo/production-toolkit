@@ -21,8 +21,8 @@ param([string]$Name, [string]$Config = 'service.conf')
 $lock = $null
 try {
     if (-not $Name) { $Name = (Read-ServiceConfig $Config).NAME }
-    if ($Name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') { Stop-Check "'$Name' is not the name of a service of this toolkit." }
-    if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
+    if (-not (Test-Name $Name)) { Stop-Check "'$Name' is not the name of a service of this toolkit." }
+    Assert-Administrator
     $plan = Get-InstalledPlan $Name
     if (-not $plan -and (Get-Service -Name $Name -ErrorAction SilentlyContinue)) {
         Stop-Check "The service $Name was not created by this toolkit, so it is left alone."
@@ -31,7 +31,7 @@ try {
         $lock = Lock-Service $Name
         if (-not $lock) { Stop-Check "An installation of $Name runs at the moment. Try again when it is done." }
     }
-} catch [System.InvalidOperationException] {
+} catch [InvalidOperationException] {
     Write-Host "ERROR: $($_.Exception.Message)"
     exit 2
 }
@@ -45,24 +45,18 @@ try {
     $volumes = @()
     if ($plan.Type -eq 'docker') {
         foreach ($id in @(Get-OwnContainer $plan)) {
-            $mounts = Invoke-Tool $plan.Program @('container', 'inspect', '--format', '{{range .Mounts}}{{if eq .Type `volume`}}{{println .Name}}{{end}}{{end}}', $id) (Get-DockerEnvironment $plan)
+            $mounts = Invoke-Docker $plan 'container', 'inspect', '--format', '{{range .Mounts}}{{if eq .Type `volume`}}{{println .Name}}{{end}}{{end}}', $id
             $volumes += $mounts.Output -split '\s+' | Where-Object { $_ }
         }
     } elseif ($plan.Type -eq 'compose') {
-        $list = Invoke-Tool $plan.Program @('volume', 'ls', '--quiet', '--filter', "label=com.docker.compose.project=$Name") (Get-DockerEnvironment $plan)
+        $list = Invoke-Docker $plan 'volume', 'ls', '--quiet', '--filter', "label=com.docker.compose.project=$Name"
         $volumes += $list.Output -split '\s+' | Where-Object { $_ }
     }
 
     Write-Host "Stopping $Name"
     try { Stop-Installed $plan } catch { Write-Warning "It did not stop properly: $($_.Exception.Message)" }
     try {
-        if ($plan.Type -eq 'iis') { Remove-Site $Name }
-        elseif ($plan.Native) {
-            $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\sc.exe') @('delete', $Name)
-            if ($result.Code -ne 0) { throw "sc.exe: $($result.Output)" }
-        } elseif (Get-ServiceTask $Name) {
-            Unregister-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Name -Confirm:$false
-        }
+        Remove-Installed $plan
     } catch {
         # Its folder stays, because the next try needs what is in there.
         Write-Host "ERROR: $Name was not removed completely: $($_.Exception.Message)"

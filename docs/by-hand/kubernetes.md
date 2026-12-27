@@ -4,12 +4,18 @@ Your application runs in a cluster, in three copies or more, step by step. All f
 `kubectl` and `helm`, and see what happens. The steps 1 to 7 bring it into the cluster, and 8 to 10 make it ready for its users. About two hours,
 with a cluster that exists.
 
+**Some words first.** A **cluster** is a group of servers, and each of them is a **node**. You tell the cluster what should run, and it decides on
+which node. A **pod** is one running copy of your application. A **namespace** is a separate area for one application. The **Gateway** takes the
+requests from the internet and passes them on. `kubectl` is the command that talks to the cluster. **Helm** makes all objects that Kubernetes needs
+out of one short file with your settings, `values.yaml`. The templates for this are called a **chart**, and the one of this toolkit is in
+`helm/service`.
+
 There is also a shorter way, in which `deploy.sh` checks everything first and does the steps 6 and 7 with one command:
 [Kubernetes with one command](../deploy/kubernetes.md).
 
-**You need** a cluster with Kubernetes 1.35 or later in which you are an administrator, `kubectl` that is signed in to it,
-[Helm](https://helm.sh/docs/intro/install/) 4, and a registry such as `ghcr.io`. The example is called `my-app`, listens on port 8080 in
-the container, and people open it at `app.example.com`. On Windows, use Git Bash.
+**You need** an application that is [prepared for a server](../prepare-app.md), a cluster with Kubernetes 1.35 or later in which you are an
+administrator, `kubectl` that is signed in to it, [Helm](https://helm.sh/docs/intro/install/) 4, and a registry such as `ghcr.io`. The example is
+called `my-app`, listens on port 8080 in the container, and people open it at `app.example.com`. On Windows, use Git Bash.
 
 | Ready file | What it does | What you change | Step |
 |---|---|---|---|
@@ -37,6 +43,20 @@ cp docker/node/{Dockerfile,.dockerignore} ~/my-app/
 docker login ghcr.io
 ./docker/build.sh ghcr.io/me/my-app 1.0.0 --context ~/my-app --scan --push --first-push
 ```
+
+Three things in these commands are examples:
+
+- **`docker/node`** is for Node.js. Take `docker/dotnet`, `docker/python`, `docker/java` or `docker/static` for yours.
+- **`ghcr.io/me/my-app`** is the name of your image. `ghcr.io` is the registry of GitHub, and `me` is your user name there, in lower case.
+- **`docker login`** asks for your user name and a password. GitHub wants a token in the place of the password: create a "personal access token
+  (classic)" with the right `write:packages` in the settings of your account.
+
+The Dockerfiles expect that your application [listens on port 8080](../prepare-app.md#3-it-listens-where-you-tell-it-to), and that it answers at
+[`/health`](../prepare-app.md#1-an-address-that-says-whether-it-works). In a container it has to listen
+on `0.0.0.0`, and the data belongs into `/data`. The Dockerfiles set `HOST` (Node.js, Java) and `DATA_FOLDER` for this, and the examples of that page read them.
+
+It needs a setting to start, such as `DATABASE_URL`? Set the variable in your terminal, and add `--env DATABASE_URL` to the commands with `build.sh`,
+which start the image to check it.
 
 What each of these does: [Docker image](../deploy/docker-image.md#2-copy-the-dockerfile-into-your-application), steps 2 to 4. All commands
 below are run in the folder `production-toolkit`.
@@ -69,7 +89,9 @@ touch ~/my-app.env
 chmod 600 ~/my-app.env
 ```
 
-Open it, and write one `NAME=value` in each line, without quotes. Then bring it into the cluster:
+Open it, and write one `NAME=value` in each line, without quotes, for example `DATABASE_URL=...`. Your application has no passwords? Leave it empty,
+but do this step: the copies do not start without the Secret. A **Secret** is the object in which Kubernetes keeps passwords. Bring the file into the
+cluster:
 
 ```bash
 kubectl create secret generic my-app -n my-app --from-env-file="$HOME/my-app.env" --dry-run=client -o yaml | kubectl apply --server-side -f -
@@ -84,8 +106,9 @@ kubectl create secret docker-registry registry -n my-app --docker-server=ghcr.io
 
 ## 4 Set up HTTPS for the cluster
 
-Once for each cluster. Is there a Gateway already? `kubectl get gateway -A` lists them: write its name into `values.yaml`, and go on with
-step 5.
+Once for each cluster. Is there a Gateway already? `kubectl get gateway -A` lists them. Then install nothing here. Note its name and its namespace,
+and go on with step 5. When you have copied `values.yaml` there, write both into the line `parentRefs`, and the namespace in which its proxies run
+into `allowFrom`. Ask whoever looks after the cluster for that one, and whether the Gateway accepts your host name.
 
 Install Envoy Gateway, which takes the requests, and cert-manager, which gets the certificates. In this order:
 
@@ -123,8 +146,9 @@ Open `~/my-app/values.yaml`, and change the lines with `CHANGE`:
 | Setting | What to write |
 |---|---|
 | `image` | Your image, and its version |
-| `containerPort` | The port on which your application listens. It has to listen on `0.0.0.0`, not on `localhost` |
-| `readinessPath`, `livenessPath` | An address that answers with 200 and needs no login |
+| `containerPort` | The port on which your application listens. It has to [listen on `0.0.0.0`](../prepare-app.md#3-it-listens-where-you-tell-it-to), not on `localhost` |
+| `readinessPath` | An address that says whether this copy can work for a user now. It may ask the database: `/health/ready`, when you have [two addresses](../prepare-app.md#start-with-one-address-then-add-a-second) |
+| `livenessPath` | An address that only says whether the program is alive: `/health`. It must not ask the database. Without an answer, Kubernetes starts the copy again |
 | `env` | Your settings, but no passwords |
 | `hostnames` | The name that people type into the browser, the same as in step 4 |
 | `resources` | What one copy needs. The numbers in the file are a good start for a web application |
@@ -181,6 +205,25 @@ of the pods:
 ![Users reach the Gateway, the HTTPRoute leads to the Service and the Service to the pods. The chart also creates the objects around them](../diagrams/kubernetes.png)
 
 To see them as Kubernetes gets them, with a comment on every part: `helm template my-app helm/service -f ~/my-app/values.yaml`.
+
+### In detail: how a copy is watched and stopped
+
+Kubernetes asks the two addresses again and again. These questions are called **probes**:
+
+| Probe | It asks | How often | Without a good answer |
+|---|---|---|---|
+| Startup | `livenessPath` | Every 2 seconds, for up to 120 seconds after the start | The container is started again. The other two begin after the first good answer |
+| Readiness | `readinessPath` | Every 10 seconds | After three times, the Service sends no more requests to this copy. They come back with the next good answer |
+| Liveness | `livenessPath` | Every 10 seconds | After three times, the container is started again |
+
+An answer has 3 seconds, and a status code from 200 to 399 is a good one. A slow start needs a higher `probes.startupSeconds`.
+
+**An update** starts one new copy before it stops an old one (`maxSurge: 1`, `maxUnavailable: 0`). The old copy waits 5 seconds, because requests
+still arrive for a moment (`preStopSeconds`). Then it gets `SIGTERM`, and after 30 seconds in all it is ended by force
+(`terminationGracePeriodSeconds`).
+
+Why the chart does it like this: [Why the defaults are what they are](../kubernetes.md#why-the-defaults-are-what-they-are). All settings are in
+[`helm/service/values.yaml`](../../helm/service/values.yaml).
 
 ## 7 Update, and go back
 
@@ -312,7 +355,7 @@ state, and `kubectl describe pod -n my-app NAME` the reason, in the last lines. 
 |---|---|
 | `ImagePullBackOff` | The version is not in the registry, or it is private: step 3 |
 | `CreateContainerConfigError` | The Secret `my-app` is missing: step 3. Or the image runs as root: it needs a `USER` that is a number, such as `USER 1000`. The [Dockerfiles](../../docker/README.md) have one |
-| `Running`, but `0/1` | `containerPort` or `readinessPath` is wrong, or the application listens on `localhost` only |
+| `Running`, but `0/1` | `containerPort` or `readinessPath` is wrong, or the application [listens on `localhost` only](../prepare-app.md#3-it-listens-where-you-tell-it-to) |
 | `CrashLoopBackOff` | `kubectl logs -n my-app NAME --previous` shows why it ended. "Read-only file system": add the folder to `writablePaths` |
 | The application cannot reach its database | Add it to `egress` |
 | `no matches for kind "HTTPRoute"` | Step 4 is missing. Without a public address: `enabled: false` below `httpRoute` |

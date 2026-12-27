@@ -48,33 +48,182 @@ check_folder_safety() {
     if [ "${#foreign[@]}" -gt 0 ]; then
         echo "NOTE: these do not belong to root, so their owner can change what the service runs:"
         printf '  %s\n' "${foreign[@]}"
-        echo "  That is fine for an administrator. Otherwise run: sudo chown root:root <path>"
+        echo "  That is fine for an administrator. Otherwise run: sudo chown root <path>"
     fi
     if [ -n "$secrets" ] && [ -n "$(find -L "$secrets" -maxdepth 0 \( -perm /004 -o -perm /040 ! -group root \))" ]; then
         echo "NOTE: other users of this host can read $secrets. If it holds secrets, run: sudo chmod 600 \"$secrets\""
     fi
 }
 
-# account_can <-r|-x> <path>: tests with the rights of the service account, or of nobody while it does not exist yet.
+# account_can <path> <yes|no: close_folder will let the account in>: tests with the rights of the service account, or of nobody while it does
+# not exist yet.
 account_can() {
-    local user=65534 group=65534
-    if id "$ACCOUNT" > /dev/null 2>&1; then
-        user=$(id -u "$ACCOUNT")
-        group=$(id -g "$ACCOUNT")
+    local path="$1" user
+    if user=$(id -u "$ACCOUNT" 2> /dev/null) && [ "$user" -ne 65534 ]; then
+        setpriv --reuid="$user" --regid="$(id -g "$ACCOUNT")" --init-groups test -x "$path"
+        return
     fi
-    if [ "$user" -eq 65534 ]; then
-        setpriv --reuid="$user" --regid="$group" --clear-groups test "$1" "$2"
-    else
-        setpriv --reuid="$user" --regid="$group" --init-groups test "$1" "$2"
+    if [ "$2" == yes ]; then
+        # Only root can look into the folder until then. What is below has to be open for everybody, and so has what is above.
+        path=$(realpath "$path")
+        while [[ "$path" == "$CONFIG_DIR"/* ]]; do
+            [ -n "$(find "$path" -maxdepth 0 -perm -001)" ] || return 1
+            path=$(dirname "$path")
+        done
+        [ "$path" != "$CONFIG_DIR" ] || path=$(dirname "$path")
+    fi
+    setpriv --reuid=65534 --regid=65534 --clear-groups test -x "$path"
+}
+
+# The real folder with the program of a service.conf. For "python3 server.py" and "/opt/jdk/bin/java -jar app.jar", that is the folder where it
+# starts.
+program_folder() {
+    local folder
+    folder=$(realpath "$(dirname "$PROGRAM")")
+    [[ "$PROGRAM" == "$CONFIG_DIR"/* || "$folder/" == "$CONFIG_DIR"/* ]] || folder=$(realpath "$WORKING_FOLDER")
+    echo "$folder"
+}
+
+# open_for_all <path>: yes or no, asked with the rights of a number that no account has. Not with those of nobody, because a service can run
+# as nobody. Prints nothing when it could not ask.
+open_for_all() {
+    setpriv --reuid=65533 --regid=65533 --clear-groups sh -c 'if test -x "$1"; then echo yes; else echo no; fi' sh "$1" 2> /dev/null || true
+}
+
+# others_in_folder <real folder> <account of the service>: the files that let another account read something in there. Closing the folder would
+# take it away.
+others_in_folder() {
+    local file path pattern account unit last="" marks='[:space:];:,"'"'"'(){}<>'
+    local -A links=()
+    # Every path in these files, up to a mark. Only the path of the folder itself is also found with spaces and marks in it.
+    # shellcheck disable=SC2001 # the built-in replacement cannot put a backslash in front of what it found
+    pattern="$(sed 's/[][\.*^$+?(){}|]/\\&/g' <<< "$1")([/$marks]|\$)|/[^$marks]+"
+    while IFS= read -r -d '' file && IFS= read -r path; do
+        [ "$file" != "$last" ] || continue
+        # Goes up from the path until it is the folder. A link such as /var/www/my-app can lead there too.
+        path="${path%[!/[:alnum:]]}"
+        until [ -z "$path" ] || [ "$path" -ef "$1" ]; do
+            if [ -L "$path" ]; then
+                [ -n "${links[$path]:-}" ] || links[$path]=$(readlink -f "$path" || echo none)
+                [[ "${links[$path]}" != "$1"/* ]] || break
+            fi
+            path="${path%/*}"
+        done
+        [ -n "$path" ] || continue
+        last="$file"
+        if [[ "$file" == */systemd/system/* ]]; then
+            # my-app.service, also for my-app.service.d/more.conf, and any instance of my-app@.service
+            unit="${file#*/systemd/system/}"
+            unit="${unit%%/*}"
+            unit="${unit%.d}"
+            unit="${unit/@./@x.}"
+            [ "$unit" != "$NAME.service" ] || continue
+            # root can read everything. A service without User= runs as root. With DynamicUser=yes, systemd fills it in.
+            case "$(unit_property "$unit" User 2> /dev/null || true)" in "" | root | 0 | "$2") continue ;; esac
+        fi
+        echo "$file"
+    done < <(grep -rIsoZE -- "$pattern" "$UNIT_DIR" /usr/lib/systemd/system /etc/nginx /etc/apache2 /etc/httpd /etc/caddy || true)
+    # Another service in the same folder, also when it is not installed yet. In a shell of its own, because this reads its settings.
+    for file in "$1"/*.conf; do
+        account=$( (read_config "$file" && [ "${CONF[TYPE]:-}" == program ] && echo "${CONF[ACCOUNT]:-${CONF[NAME]:-}}") 2> /dev/null) || continue
+        case "$account" in "" | root | "$2") ;; *) echo "$file" ;; esac
+    done
+}
+
+# foreign_group <folder> <account>: the group that can open the folder, when it is neither the one of root nor the one of this service, also of the
+# account with which it is installed now
+foreign_group() {
+    local group account
+    group=$(getent group "$(stat -Lc %g "$1")" | cut -d: -f1) || return 0
+    for account in root "$2" "$(unit_property "$NAME.service" User)"; do
+        [ "$group" != "$(id -gn "$account" 2> /dev/null)" ] || return 0
+    done
+    echo "$group"
+}
+
+# why_open <real folder with the program> <folder of the application> <account> [ACCOUNT of service.conf]: why the installer does not close the
+# folder of the application, and what a person can do. Prints nothing when it can be closed.
+why_open() {
+    local folder own before found
+    folder=$(realpath "$2")
+    if [[ "$1/" != "$folder"/* ]]; then
+        printf '%s\n' "The program is not in $2, so closing that folder would not help." "Move the program to a folder in there"
+        return 0
+    fi
+    if [ "$(basename "$folder")" != "$NAME" ]; then
+        printf '%s\n' "$2 is not named $NAME, so it can hold more than this application." \
+            "Give $NAME a folder of its own, such as /opt/$NAME: move service.conf and the program there, and install it from there"
+        return 0
+    fi
+    # Not what belongs to a number without an account: nobody works with that. No account has the number 65533.
+    own=$(id -u "$3" 2> /dev/null || echo 65533)
+    before=$(id -u "$(unit_property "$NAME.service" User)" 2> /dev/null || echo 65533) # another one, when ACCOUNT has changed
+    found=$(find "$folder" \( -uid "$own" -o -uid "$before" \) -prune -o ! -uid 0 ! -nouser -print -quit)
+    if [ -n "$found" ]; then
+        printf '%s\n' "$found belongs to $(stat -c %U "$found"), who works in this folder too." \
+            "When that is no longer needed, run: sudo chown root \"$found\"    (with -R for a folder of your program)"
+        return 0
+    fi
+    found=$(foreign_group "$folder" "$3")
+    if [ -n "$found" ]; then
+        printf '%s\n' "The group $found can open $2, and closing it for the service would take that away." \
+            "When the group no longer needs it, run: sudo chgrp root \"$2\""
+        return 0
+    fi
+    found=$(others_in_folder "$folder" "$3")
+    if [ -n "$found" ]; then
+        printf '%s\n' "Other accounts read files in $2, because of:" "$found" "Move what they need to a place of its own"
+    elif [ -n "${4:-}" ]; then
+        printf '%s\n' "service.conf names ACCOUNT=$4, and only you know what else uses this account." "When nothing else needs $2, run: $(close_command "$2" "$4")"
     fi
 }
+
+# close_command <folder> <account>
+close_command() { echo "sudo chgrp $(id -gn "$2") \"$1\" && sudo chmod 750 \"$1\""; }
 
 # An account that was there before belongs to something else, such as the user backup of Debian.
 is_own_account() {
     [ "$(getent passwd "$1" | cut -d: -f5)" == "$ACCOUNT_COMMENT" ] || { is_installed && grep -qx "User=$1" "$UNIT_DIR/$NAME.service"; }
 }
 
+# refuse_closed <path> <yes|no, as for account_can>: the account cannot open the path. Finds the folder on the way that is closed, and says what helps
+# without opening it for everybody.
+refuse_closed() {
+    local folder closed="$1" group more="" hints=()
+    folder=$(realpath "$1")
+    while [ "$folder" != / ]; do
+        account_can "$folder" "$2" || closed="$folder"
+        folder=$(dirname "$folder")
+    done
+    if [[ "$closed" == "$CONFIG_DIR"/* ]] && { [ "$2" == yes ] || [ "$(open_for_all "$CONFIG_DIR")" == no ]; }; then
+        # In a folder that is closed for others, this opens nothing for them.
+        hints=("Run: sudo chmod o+rx \"$closed\"")
+    elif [[ "$closed" == "$CONFIG_DIR"/* ]] && id "$ACCOUNT" > /dev/null 2>&1; then
+        # Others can look into the folder, but not into this part of it, and that stays so.
+        [ ! -d "$closed" ] || more="-R "
+        hints=("Run: sudo chgrp $more$(id -gn "$ACCOUNT") \"$closed\" && sudo chmod ${more}g+rX \"$closed\"")
+        group=$(foreign_group "$closed" "$ACCOUNT")
+        [ -z "$group" ] || hints+=("The group $group cannot open it any more then")
+    else
+        if [[ "$closed/" == "$CONFIG_DIR"/* ]]; then
+            mapfile -t hints < <(why_open "$CONFIG_DIR" "$CONFIG_DIR" "$ACCOUNT" "${CONF[ACCOUNT]:-}")
+            if [ "${#hints[@]}" -eq 0 ] && id "$ACCOUNT" > /dev/null 2>&1; then
+                hints=("Run: $(close_command "$CONFIG_DIR" "$ACCOUNT")")
+            elif [ "${#hints[@]}" -eq 0 ]; then
+                hints=("Its account was deleted. Run: sudo $TOOLKIT_COMMAND uninstall $NAME, and then install it again. The data stays")
+            fi
+        else
+            hints=("Put what $NAME needs into a folder that it can open, such as /opt/$NAME")
+        fi
+        group=$(foreign_group "$closed" "$ACCOUNT")
+        [ -z "$group" ] || ! id "$group" > /dev/null 2>&1 ||
+            hints+=("or let it run with the account that can open this one: ACCOUNT=$group in $CONFIG_FILE")
+    fi
+    fail "The account $ACCOUNT cannot open $1. $closed belongs to $(stat -c %U "$closed") and the group $(stat -c %G "$closed"), with the rights $(stat -c %a "$closed")." "${hints[@]}"
+}
+
 check_program() {
+    local path closes=no
     if [ -z "${CONF[ACCOUNT]:-}" ]; then
         ! id "$ACCOUNT" > /dev/null 2>&1 || is_own_account "$ACCOUNT" ||
             fail "An account named $ACCOUNT already exists, and this toolkit did not create it." \
@@ -83,10 +232,10 @@ check_program() {
         id "$ACCOUNT" > /dev/null 2>&1 || fail "ACCOUNT $ACCOUNT does not exist." \
             "Create it first, or leave ACCOUNT out: the installer then creates the system account $NAME."
     fi
-    account_can -x "$CONFIG_DIR" || fail "The account $ACCOUNT cannot open $CONFIG_DIR." \
-        "Move the application to a folder that other accounts can open, such as /opt/$NAME, or run: sudo chmod o+x <folder>"
-    account_can -x "$WORKING_FOLDER" || fail "The account $ACCOUNT cannot open $WORKING_FOLDER." "Run: sudo chmod o+rx \"$WORKING_FOLDER\""
-    account_can -x "$PROGRAM" || fail "The account $ACCOUNT cannot run $PROGRAM." "Run: sudo chmod o+rx \"$PROGRAM\""
+    is_installed || [ -n "$(why_open "$(program_folder)" "$CONFIG_DIR" "$ACCOUNT" "${CONF[ACCOUNT]:-}")" ] || closes=yes
+    for path in "$CONFIG_DIR" "$WORKING_FOLDER" "$PROGRAM"; do
+        account_can "$path" "$closes" || refuse_closed "$path" "$closes"
+    done
 }
 
 find_docker() {
