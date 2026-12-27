@@ -24,6 +24,8 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 - The guides for [IIS](docs/by-hand/iis.md) and [Windows](docs/by-hand/windows-service.md) put the application on a second disk when there is one, in `D:\Apps`, and in IIS
   also the log of the site. A full disk then does not stop Windows. `C:\inetpub` stays where it is, because Microsoft does not support moving it.
 - Step by step on Windows, a program that runs as a scheduled task gets a local account of its own, with the new `new-account.ps1`. `LOCAL SERVICE`, which programs share, still works.
+- Windows: an update that worked was taken back now and then with "it stopped right after the start", when the program wrote its state at the same moment at which the
+  installer looked. That does not happen any more.
 - **Do you back up a database with the line of the guide for Linux?** The dump is in `/var/lib/my-app-backup` now, which only root can open. In the data folder, an
   application that somebody has taken over could put a link in its place, and root would write to wherever it points. Copy `my-app-backup.service` again, add the new
   [line for the dump](docs/by-hand/linux.md#7-a-backup-every-night), and delete `/var/lib/my-app/database.dump`.

@@ -219,9 +219,11 @@ function Wait-Ready($Plan) {
             if ($status -eq 'Stopped') { return 'it stopped right after the start' }
             $running = $status -eq 'Running'
         } else {
+            # An older state is from the version before. The time has to be read first: when run.ps1 writes between these two lines, the next
+            # round sees the new state. The other way round, the "stopped" of the old version would come with the new time.
+            $written = [IO.File]::GetLastWriteTimeUtc((Join-Path (Get-LogFolder $Plan.Name) 'state.json'))
             $state = Get-RunState $Plan.Name
-            # An older one is from the version before.
-            if (-not $state -or [IO.File]::GetLastWriteTimeUtc((Join-Path (Get-LogFolder $Plan.Name) 'state.json')) -lt $started) { continue }
+            if (-not $state -or $written -lt $started) { continue }
             if ($state.Starts -gt 1 -or 'stopped', 'failed' -contains $state.State) { return 'it stopped right after the start' }
             $running = $state.State -eq 'running'
         }

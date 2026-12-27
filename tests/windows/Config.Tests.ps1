@@ -467,6 +467,39 @@ Describe 'What the installed service is compared with' {
     }
 }
 
+Describe 'Waiting for the new version' {
+    BeforeAll {
+        . (Get-ScriptFunction "$repo\windows\install.ps1" '\AWait-Ready\z')
+        $script:logs = Join-Path $TestDrive 'logs'
+        $null = New-Item -ItemType Directory $logs
+        Mock Get-LogFolder { return $logs }
+        Mock Get-RequestFile { return "$logs\request.txt" }
+        Mock Start-Sleep { }
+        $script:plan = [pscustomobject]@{ Name = 'app'; Type = 'program'; Native = $false; HealthUrl = ''; HealthTimeout = 20 }
+    }
+    BeforeEach {
+        Set-Content "$logs\state.json" '{"State":"stopped","Starts":1}'
+        Set-Content "$logs\request.txt" 'start'
+        [System.IO.File]::SetLastWriteTimeUtc("$logs\state.json", [DateTime]::UtcNow.AddMinutes(-2))
+        [System.IO.File]::SetLastWriteTimeUtc("$logs\request.txt", [DateTime]::UtcNow.AddMinutes(-1))
+    }
+
+    # Without this, an update that works was taken back now and then.
+    It 'does not take the end of the old one for its own, when it writes its state at this moment' {
+        Mock Get-RunState {
+            $state = Get-Content "$logs\state.json" | ConvertFrom-Json
+            Set-Content "$logs\state.json" '{"State":"running","Starts":1}'
+            return $state
+        }
+        Wait-Ready $plan | Should -BeNullOrEmpty
+    }
+
+    It 'notices that it ended' {
+        Set-Content "$logs\state.json" '{"State":"stopped","Starts":1}'
+        Wait-Ready $plan | Should -Be 'it stopped right after the start'
+    }
+}
+
 Describe 'The file with the secrets' {
     BeforeEach {
         $secret = Join-Path $TestDrive "$([guid]::NewGuid()).env"
