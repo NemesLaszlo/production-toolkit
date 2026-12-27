@@ -54,7 +54,7 @@ img { display: block; max-width: 100%; height: auto; }
 .brand { display: flex; align-items: center; gap: .6rem; min-width: 0; font-weight: 700; font-stretch: 108%; }
 .brand svg { flex-shrink: 0; }
 .brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.top nav { display: none; gap: 1.75rem; font-size: .95rem; color: #c3dad2; }
+.top nav { display: none; gap: 1.75rem; font-size: .95rem; color: #c3dad2; white-space: nowrap; }
 .top nav a:hover, .top nav [aria-current] { color: #fff; }
 .top nav [aria-current] { font-weight: 600; box-shadow: 0 3px 0 #ff5a2b; }
 .top-end { display: flex; gap: .25rem; }
@@ -65,7 +65,7 @@ img { display: block; max-width: 100%; height: auto; }
 .top :focus-visible { outline-color: #fff; }
 .icon-sun, .dark .icon-moon { display: none; }
 .dark .icon-sun { display: block; }
-@media (min-width: 900px) { .top nav { display: flex; } .top-search { display: none; } }
+@media (min-width: 1024px) { .top nav { display: flex; } .top-search { display: none; } }
 
 @media (max-width: 480px) { .brand { font-size: .88rem; line-height: 1.2; } .brand span { white-space: normal; } }
 
