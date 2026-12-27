@@ -159,7 +159,8 @@ main > figure { margin-top: 1.25rem; }
 .prose > h2:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .prose h3 { margin-top: 2.1rem; font-size: 1.25rem; }
 .prose h4 { margin-top: 1.7rem; }
-.anchor { margin-left: .4rem; font-weight: 400; color: var(--text-faint); opacity: 0; }
+/* Takes no room, so that a heading as wide as the page gets no empty line below it. */
+.anchor { position: absolute; margin-left: .4rem; font-weight: 400; color: var(--text-faint); opacity: 0; }
 :is(h2, h3, h4):hover .anchor, .anchor:focus-visible { opacity: 1; }
 .prose strong { font-weight: 650; color: var(--text); }
 .prose a:not(.anchor, .diagram), .foot a, .edit a { color: var(--brand); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--brand) 40%, transparent); text-underline-offset: 3px; }
@@ -170,7 +171,8 @@ main > figure { margin-top: 1.25rem; }
 .prose :is(p, li) { overflow-wrap: anywhere; }
 .prose li > * + * { margin-top: .6rem; }
 .prose li::marker { color: var(--text-faint); }
-.prose code { padding: .12em .38em; border: 1px solid var(--line); border-radius: .25rem; background: var(--bg-soft); font: .86em/1.5 ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace; color: var(--text); overflow-wrap: break-word; }
+/* Without ligatures: the font would draw => as one arrow, and nobody can type that. The property has to come after "font", which resets it. */
+.prose code { padding: .12em .38em; border: 1px solid var(--line); border-radius: .25rem; background: var(--bg-soft); font: .86em/1.5 ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace; color: var(--text); font-variant-ligatures: none; overflow-wrap: break-word; }
 .prose code .whole { white-space: nowrap; }
 .prose blockquote { margin-inline: 0; padding: .9rem 1.1rem; border-radius: .25rem; background: color-mix(in srgb, var(--brand) 6%, transparent); }
 .code { overflow: hidden; border: 1px solid var(--line-strong); border-radius: .25rem; background: #0f1c18; }
