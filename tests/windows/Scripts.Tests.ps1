@@ -7,7 +7,8 @@ BeforeAll {
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
     $exe = (Get-Process -Id $PID).Path
     # Not the TestDrive, because a program that still runs in it would keep Pester from deleting it.
-    $root = Join-Path $env:TEMP "ptk scripts $PID"
+    # Not $env:TEMP either: it can hold a short name such as RUNNER~1, and the scripts name the same folder in full.
+    $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Temp\ptk scripts $PID"
     $copy = Join-Path $root 'toolkit'
     $stubs = Join-Path $root 'stubs'
     $apps = Join-Path $root 'Program Files'

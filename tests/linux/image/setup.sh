@@ -7,8 +7,8 @@ if command -v apt-get > /dev/null; then
     # Debian and Ubuntu name the Compose plugin differently.
     compose=docker-compose-v2
     apt-cache show "$compose" > /dev/null 2>&1 || compose=docker-compose
-    apt-get install -yq --no-install-recommends systemd systemd-sysv dbus curl ca-certificates python3 iptables nginx apache2 openssl docker.io docker-cli "$compose" ||
-        apt-get install -yq --no-install-recommends systemd systemd-sysv dbus curl ca-certificates python3 iptables nginx apache2 openssl docker.io "$compose"
+    apt-get install -yq --no-install-recommends systemd systemd-sysv dbus curl ca-certificates python3 iptables iproute2 nginx apache2 openssl docker.io docker-cli "$compose" ||
+        apt-get install -yq --no-install-recommends systemd systemd-sysv dbus curl ca-certificates python3 iptables iproute2 nginx apache2 openssl docker.io "$compose"
     rm -rf /var/lib/apt/lists/*
 else
     dnf install -yq systemd python3 iproute util-linux procps-ng findutils iptables-nft nginx httpd mod_ssl openssl dnf-plugins-core shadow-utils

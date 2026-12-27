@@ -185,7 +185,8 @@ app.Run();
         if (Test-Path $appcmd) { foreach ($name in 'my-app', 'my-files') { $null = & $appcmd delete site $name; $null = & $appcmd delete apppool $name } }
         $null = netsh.exe http delete sslcert hostnameport=app.example.com:443
         Unregister-ScheduledTask -TaskName my-app-backup, my-app-logs -Confirm:$false -ErrorAction SilentlyContinue
-        Get-Item ($thumbprints | ForEach-Object { "Cert:\LocalMachine\My\$_" }) -ErrorAction SilentlyContinue | Remove-Item -DeleteKey
+        # With the path right here: only then does Remove-Item know -DeleteKey.
+        foreach ($thumbprint in $thumbprints) { Remove-Item "Cert:\LocalMachine\My\$thumbprint" -DeleteKey -ErrorAction SilentlyContinue }
         Remove-Item $app, "$env:ProgramFiles\my-files" -Recurse -Force -ErrorAction SilentlyContinue
         $window.Dispose()
     }
@@ -562,7 +563,8 @@ Describe 'HTTPS in front of a program by hand' {
         Stop-Process -Id $program.Id -Force -ErrorAction SilentlyContinue
         if (Test-Path $appcmd) { $null = & $appcmd delete site proxy-app.example.com; $null = & $appcmd delete apppool proxy-app.example.com }
         $null = netsh.exe http delete sslcert hostnameport=app.example.com:443
-        Get-Item ($thumbprints | ForEach-Object { "Cert:\LocalMachine\My\$_" }) -ErrorAction SilentlyContinue | Remove-Item -DeleteKey
+        # With the path right here: only then does Remove-Item know -DeleteKey.
+        foreach ($thumbprint in $thumbprints) { Remove-Item "Cert:\LocalMachine\My\$thumbprint" -DeleteKey -ErrorAction SilentlyContinue }
         Remove-Item $site -Recurse -Force -ErrorAction SilentlyContinue
         $window.Dispose()
     }
@@ -570,7 +572,9 @@ Describe 'HTTPS in front of a program by hand' {
     It 'installs the modules of Microsoft' {
         $null = Invoke-Step 'Get the toolkit' 2
         $output = Invoke-Step '1 Install IIS and two modules' 1
-        [regex]::Matches($output, 'Valid.*O=Microsoft Corporation').Count | Should -Be 2
+        # PowerShell prints this as a table or as a list.
+        [regex]::Matches($output, '\bValid\b').Count | Should -Be 2
+        [regex]::Matches($output, '\bO=Microsoft Corporation\b').Count | Should -Be 2
         Invoke-Step '1 Install IIS and two modules' 2 | Should -Match '(?m)^\s*(0|3010)\s*$'
         $modules = (& "$env:SystemRoot\System32\inetsrv\appcmd.exe" list config /section:system.webServer/globalModules) -join ''
         foreach ($module in 'RewriteModule', 'ApplicationRequestRouting', 'WebSocketModule') { $modules | Should -BeLike "*`"$module`"*" }
