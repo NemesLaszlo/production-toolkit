@@ -85,7 +85,20 @@ step 3 1
 echo 'PASSWORD=first' > "$HOME/my-app.env"
 step 3 2
 step 4 1
+# cert-manager would register an account at Let's Encrypt with every run of this test. So it only reaches private addresses.
+kubectl apply -f - > /dev/null << 'EOT'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: no-internet, namespace: cert-manager }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress: [{ to: [{ ipBlock: { cidr: 10.0.0.0/8 } }, { ipBlock: { cidr: 172.16.0.0/12 } }, { ipBlock: { cidr: 192.168.0.0/16 } }] }]
+EOT
 step 4 2
+certificate() { [ "$(kubectl get certificate -n gateways -o 'jsonpath={.items[*].spec.dnsNames[*]} {.items[*].spec.issuerRef.name}')" = "app.example.com letsencrypt-staging" ]; }
+wait_for 90 certificate
+ok "cert-manager sees the Gateway, and asks for its certificate"
 ok "namespace, passwords and Gateway"
 
 # Let's Encrypt cannot reach this cluster. So the certificate is one that somebody brings, as gateway.yaml describes it.
@@ -98,7 +111,9 @@ kubectl create secret tls app-example-com-tls -n gateways --cert "$work/cert.pem
 
 step 5 1
 step 6 1 > "$work/check"
-grep -q 'The cluster accepts it.' "$work/check" || die "the check: $(cat "$work/check")"
+for object in deployment.apps service httproute.gateway.networking.k8s.io horizontalpodautoscaler.autoscaling networkpolicy.networking.k8s.io; do
+    grep -q "^$object/my-app created (server dry run)" "$work/check" || die "the check does not name $object: $(cat "$work/check")"
+done
 [ -z "$(kubectl get deployment -n my-app -o name)" ] || die "the check has installed something"
 step 6 2
 step 6 3
@@ -109,7 +124,11 @@ wait_for 180 kubectl get service -n envoy-gateway-system -l gateway.envoyproxy.i
 wait_for 180 kubectl wait pod -n envoy-gateway-system -l gateway.envoyproxy.io/owning-gateway-name=public --for=condition=Ready --timeout 5s
 connect
 wait_for 60 answers "1.0.0 first"
-ok "it answers over HTTPS, through the Gateway and the closed network"
+ok "it answers over HTTPS, through the Gateway"
+# From elsewhere in the cluster, nobody gets in.
+probe=$(kubectl run probe -n default --rm -i --restart=Never --image=busybox:1.38.0 -- wget -q -T 5 -O - http://my-app.my-app 2>&1) || true
+[[ "$probe" == *"timed out"* ]] || die "a pod of another namespace can connect, or the question was not asked: $probe"
+ok "the network is closed for everybody else"
 redirect=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code} %{redirect_url}' --header 'Host: app.example.com' http://127.0.0.1:18080/)
 [[ "$redirect" == "301 https://app.example.com"* ]] || die "HTTP does not lead to HTTPS: $redirect"
 ok "HTTP leads to HTTPS"
@@ -120,6 +139,9 @@ sed -i 's/tag: "1.0.0"/tag: "1.1.0"/' "$HOME/my-app/values.yaml"
 asking=$!
 step 7 1
 wait_for 120 copies 1.1.0
+# Until the last old pod has gone, not only until it was told to go.
+three_pods() { [ "$(kubectl get pods -n my-app -o name | wc -l)" -eq 3 ]; }
+wait_for 90 three_pods
 touch "$work/stop"
 wait "$asking"
 wait_for 30 answers "1.1.0 first"
@@ -135,12 +157,16 @@ step 7 2
 ok "a version that does not start replaces nothing"
 
 sed -i 's/tag: "1.2.0"/tag: "1.0.0"/' "$HOME/my-app/values.yaml"
-echo 'PASSWORD=second' > "$HOME/my-app.env"
-step 3 2
 step 7 1
 wait_for 120 copies 1.0.0
-wait_for 30 answers "1.0.0 second"
-ok "it goes back to an older version, and a changed password arrives"
+wait_for 60 answers "1.0.0 first"
+ok "it goes back to an older version"
+
+echo 'PASSWORD=second' > "$HOME/my-app.env"
+step 3 2
+step 7 3
+wait_for 120 answers "1.0.0 second"
+ok "a changed password arrives after the restart"
 
 step 9 1
 [ -z "$(kubectl get deployment,service,hpa -n my-app -o name)" ] || die "something is left after the removal"
@@ -151,4 +177,4 @@ ok "removed, and the passwords are still there"
 all=$(awk '/^## / { step = $2; count = 0 } /^```bash/ { print step "." ++count }' "$page" | sort)
 missing=$(comm -23 <(echo "$all") <(printf '%s\n' "${ran[@]}" | sort -u))
 [ -z "$missing" ] || die "nothing has run these blocks: $missing"
-ok "every command of the page has run"
+ok "every block of commands has run, except for those marked as text: the image, and the private registry"

@@ -13,11 +13,11 @@ the container, and people open it at `app.example.com`. On Windows, use Git Bash
 | Ready file | What it does | What you change | Step |
 |---|---|---|---|
 | [`docker/`](../../docker/README.md) | Builds the image, one folder for each language | The lines with `CHANGE` | 1 |
-| [`kubernetes/namespace`](../../kubernetes/namespace) | A room for the application, with limits, few rights and a closed network | Nothing | 2 |
-| [`kubernetes/gateway`](../../kubernetes/gateway) | HTTPS for the whole cluster, with a certificate that renews itself | Your host name | 4 |
+| [`namespace/`](../../kubernetes/namespace) | A room for the application, with limits, few rights and a closed network | Nothing | 2 |
+| [`gateway/`](../../kubernetes/gateway) | HTTPS for the whole cluster, with a certificate that renews itself | Your host name | 4 |
 | [`values.yaml`](../../by-hand/kubernetes/values.yaml) | Everything about your application | The lines with `CHANGE` | 5 |
 | [`helm/service`](../../helm) | Makes the objects of Kubernetes out of `values.yaml` | Nothing | 6 |
-| [`kubernetes/monitoring`](../../kubernetes/monitoring) | Seven alerts | Nothing | 8 |
+| [`alerts.yaml`](../../kubernetes/monitoring/alerts.yaml) | Seven alerts | Nothing, or the name when it is not `my-app` | 8 |
 
 **Is your application ready for several copies?** Each request of a user can reach another one. So files, sessions and jobs must not
 live in one copy: [What the application needs](../production/several-servers.md#2-is-the-application-ready).
@@ -56,7 +56,7 @@ kubectl apply -k kubernetes/namespace
 ```
 
 Your application has another name, such as `shop`? Change the line `namespace:` in `kubernetes/namespace/kustomization.yaml`, and write
-`shop` in the place of `my-app` in every command and in `values.yaml`.
+`shop` in the place of `my-app` in every command, in `values.yaml`, and in `kubernetes/monitoring/alerts.yaml`.
 
 ## 3 Create the passwords
 
@@ -72,8 +72,6 @@ Open it, and write one `NAME=value` in each line, without quotes. Then bring it 
 ```bash
 kubectl create secret generic my-app -n my-app --from-env-file="$HOME/my-app.env" --dry-run=client -o yaml | kubectl apply --server-side -f -
 ```
-
-After a change of a password, run the same line, and then `kubectl rollout restart -n my-app deployment/my-app`.
 
 For a private registry, one more, with a token that may only read. Then remove the `#` in front of `imagePullSecrets` in step 5:
 
@@ -140,13 +138,13 @@ Keep this file in the Git repository of your application. It has no passwords in
 
 ## 6 Check, then start it
 
-The first command asks the cluster whether it would accept everything, and saves nothing:
+Helm makes the objects of Kubernetes out of your settings. The first command shows them to the cluster, which checks them and saves nothing:
 
 ```bash
-helm upgrade --install my-app helm/service -n my-app -f ~/my-app/values.yaml --dry-run=server > /dev/null && echo "The cluster accepts it."
+helm template my-app helm/service -n my-app -f ~/my-app/values.yaml --skip-tests | kubectl apply -n my-app --dry-run=server -f -
 ```
 
-Then start it. Helm waits until the copies are ready. When they do not get ready within five minutes, it takes everything back:
+Each line of the answer names one object and ends with `(server dry run)`. An error says which setting is wrong. Then start it. Helm waits until the copies are ready. When they do not get ready within five minutes, it takes everything back:
 
 ```bash
 helm upgrade --install my-app helm/service -n my-app -f ~/my-app/values.yaml --rollback-on-failure --wait --timeout 5m
@@ -164,7 +162,7 @@ kubectl get pods -n my-app
 Then open `https://app.example.com`. Its log: `kubectl logs -n my-app deployment/my-app --all-pods --follow`.
 
 **What is what?** Helm has made these objects out of `values.yaml`. A request goes from the Gateway to the HTTPRoute, to the Service, and to one
-of the pods. `kubectl get all -n my-app` lists most of them:
+of the pods:
 
 | Object | What it is for | Setting in `values.yaml` |
 |---|---|---|
@@ -199,14 +197,21 @@ helm history my-app -n my-app
 kubectl get events -n my-app --sort-by=.lastTimestamp | tail -n 15
 ```
 
-To go back later, write the old number into `values.yaml`, and run the command again. The data does not go back with it:
+**A changed password** needs a restart, because the application reads it only at its start. Change `~/my-app.env`, run the last command of step 3
+again, and then this one. It replaces one copy after the other:
+
+```bash
+kubectl rollout restart -n my-app deployment/my-app
+```
+
+**To go back later**, write the old number into `values.yaml`, and run the first command of this step again. The data does not go back with it:
 [What a rollback cannot do](../operations.md#what-a-rollback-cannot-do).
 
 ## 8 Make it ready for production
 
 | Step | Guide |
 |---|---|
-| Alerts when it is down. [`alerts.yaml`](../../kubernetes/monitoring/alerts.yaml) is ready to use | [Monitoring and logs](../production/kubernetes.md#8-monitoring-and-logs) |
+| Alerts when it is down. [`alerts.yaml`](../../kubernetes/monitoring/alerts.yaml) is ready to use for the name `my-app` | [Monitoring and logs](../production/kubernetes.md#8-monitoring-and-logs) |
 | A backup of the database, restored once | [Backup and restore](../production/kubernetes.md#9-backup-and-restore) |
 | Does the cluster enforce the network rules? Not every one does | [Check the network rules](../production/kubernetes.md#7-check-the-network-rules) |
 | The number of copies follows the work: `kubectl get hpa -n my-app` shows a number under TARGETS, and not `<unknown>` | [metrics-server](https://github.com/kubernetes-sigs/metrics-server) |
@@ -229,17 +234,22 @@ undone.
 
 ## When it does not start
 
-`kubectl get pods -n my-app` shows the state, and `kubectl describe pod -n my-app NAME` the reason, in the last lines.
+Helm takes a failed first installation away again, with its pods. So look while it waits, in a second terminal: `kubectl get pods -n my-app` shows the
+state, and `kubectl describe pod -n my-app NAME` the reason, in the last lines. Too late? The cluster remembers what happened for an hour:
+`kubectl get events -n my-app --sort-by=.lastTimestamp`.
 
 | You see | Do this |
 |---|---|
 | `ImagePullBackOff` | The version is not in the registry, or it is private: step 3 |
-| `CreateContainerConfigError` | The Secret `my-app` is missing: step 3. Or the image runs as root: it needs `USER 10001`, a number, as the [Dockerfiles](../../docker/README.md) have it |
+| `CreateContainerConfigError` | The Secret `my-app` is missing: step 3. Or the image runs as root: it needs a `USER` that is a number, such as `USER 1000`. The [Dockerfiles](../../docker/README.md) have one |
 | `Running`, but `0/1` | `containerPort` or `readinessPath` is wrong, or the application listens on `localhost` only |
 | `CrashLoopBackOff` | `kubectl logs -n my-app NAME --previous` shows why it ended. "Read-only file system": add the folder to `writablePaths` |
 | The application cannot reach its database | Add it to `egress` |
 | `no matches for kind "HTTPRoute"` | Step 4 is missing. Without a public address: `enabled: false` below `httpRoute` |
 | 503 or 504 in the browser, although `helm test` succeeds | `allowFrom` does not name the namespace in which the proxies of your Gateway run |
 | `exceeded quota` | Fewer copies or less memory, or a higher number in `kubernetes/namespace/quota.yaml` |
+
+**What was not tested:** a test runs the commands of the steps 2 to 7 and 9 in a small cluster with one node, up to a request over HTTPS. It
+cannot get a certificate from Let's Encrypt or the address of a load balancer, and uses no private registry.
 
 More: [Problems](../kubernetes.md#problems). Why the settings are what they are: [Kubernetes](../kubernetes.md).
