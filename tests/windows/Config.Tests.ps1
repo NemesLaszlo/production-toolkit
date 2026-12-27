@@ -505,6 +505,17 @@ Describe 'Waiting for the new version' {
         Wait-Ready $plan | Should -BeNullOrEmpty
     }
 
+    It 'counts the time from the start of the program, and not while Windows prepares a new account' {
+        $slow = [pscustomobject]@{ Name = 'app'; Type = 'program'; Native = $false; HealthUrl = 'http://127.0.0.1:1/health'; HealthTimeout = 2 }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        Mock Get-RunState {
+            if ($watch.Elapsed.TotalSeconds -gt 1.5) { Set-Content "$logs\state.json" '{"State":"running","Starts":1}' }
+            return Get-Content "$logs\state.json" | ConvertFrom-Json
+        }
+        Mock Test-Answer { if ($watch.Elapsed.TotalSeconds -lt 2.5) { return 'no answer' } }
+        Wait-Ready $slow | Should -BeNullOrEmpty
+    }
+
     It 'notices that it ended' {
         Set-Content "$logs\state.json" '{"State":"stopped","Starts":1}'
         Wait-Ready $plan | Should -Be 'it stopped right after the start'

@@ -315,13 +315,12 @@ Start-Sleep 1000
         }
     }
 
-    It 'leaves nothing behind when the first installation fails' {
+    It 'removes everything when the first installation fails, and says how the profile goes' {
         $null = New-App 'ptk-first' @() '"I am broken"; exit 5'
-        Install-App 'ptk-first' 1 | Should -BeLike '*I am broken*It was removed again*'
+        Install-App 'ptk-first' 1 | Should -BeLike "*I am broken*until the next restart*LocalPath -eq 'C:\Users\ptk-first*' | Remove-CimInstance*It was removed again*"
         Get-ServiceTask 'ptk-first' | Should -BeNullOrEmpty
         Test-Path (Get-InstallFolder 'ptk-first') | Should -BeFalse
         Get-OwnSid 'ptk-first' | Should -BeNullOrEmpty
-        Get-ChildItem C:\Users -Filter 'ptk-first*' | Should -BeNullOrEmpty
     }
 
     It 'refuses a folder that other users can change, and lets the old version run' {
@@ -426,7 +425,8 @@ Describe 'A scheduled job' -Tag Job {
         Install-App 'ptk-job' | Should -BeLike '*Next run*'
         Test-Path "$folder\data\runs" | Should -BeFalse
         $null = Invoke-Checked "$windows\service.ps1" 'start', 'ptk-job'
-        Wait-Until { Test-Path "$folder\data\runs" }
+        # The first start of a new account: Windows creates its profile, which took up to 26 seconds on a runner.
+        Wait-Until { Test-Path "$folder\data\runs" } 60
         Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
         Invoke-Toolkit 'stop', 'ptk-job' | Should -BeLike '*Its next run: *'
         Invoke-Toolkit 'status', 'ptk-job' | Should -BeLike '*NextRun*'

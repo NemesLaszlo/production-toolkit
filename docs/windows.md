@@ -133,9 +133,11 @@ same account: each of them can read the files and passwords of all others. `audi
   [step by step](by-hand/windows-service.md#remove-the-task): remove the task and its account there first. The data stays.
 - **A name with more than 20 characters** is too long for a Windows account. The account then has the first 11, a hyphen, and 8 characters that are computed from the whole name.
 - **A domain controller has no local accounts.** The installer stops there before it changes anything. Name a managed account.
-- **Windows creates a profile** for the account at the first start, such as `C:\Users\my-app`. A program can keep something there, for example the keys with which ASP.NET Core
-  encrypts its cookies. So `uninstall` leaves it, and prints the command that deletes it. A new installation after that gets a new account with a new profile. Let the program
-  write what it needs into its data folder.
+- **Windows creates a profile** for the account at the first start, such as `C:\Users\my-app`. This one start can take half a minute. `HEALTH_TIMEOUT` counts from the moment at
+  which the program runs.
+- **The profile stays after `uninstall`,** because a program can keep something there, for example the keys with which ASP.NET Core encrypts its cookies. The command that deletes it
+  is printed. Run it after the next restart of the server: Windows can keep the profile open until then. A new installation gets a new account with a new profile, so let the
+  program write what it needs into its data folder.
 
 ## Native services
 

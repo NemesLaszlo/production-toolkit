@@ -199,6 +199,7 @@ function Wait-Ready($Plan) {
     if ($Plan.Type -eq 'iis') { return Wait-Site $Plan }
     $end = [DateTime]::UtcNow.AddSeconds($Plan.HealthTimeout)
     $started = [IO.File]::GetLastWriteTimeUtc((Get-RequestFile $Plan.Name))
+    $seen = $false
     $stable = 0
     $reason = "it did not become ready within $($Plan.HealthTimeout) seconds"
     while ([DateTime]::UtcNow -lt $end) {
@@ -213,6 +214,9 @@ function Wait-Ready($Plan) {
             $written = [IO.File]::GetLastWriteTimeUtc((Join-Path (Get-LogFolder $Plan.Name) 'state.json'))
             $state = Get-RunState $Plan.Name
             if (-not $state -or $written -lt $started) { continue }
+            # Before the first start with a new account, Windows creates its profile. That can take half a minute, which is not the application's.
+            if (-not $seen) { $end = [DateTime]::UtcNow.AddSeconds($Plan.HealthTimeout) }
+            $seen = $true
             if ($state.Starts -gt 1 -or 'stopped', 'failed' -contains $state.State) { return 'it stopped right after the start' }
             $running = $state.State -eq 'running'
         }
@@ -281,8 +285,8 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     if (-not $Old) {
         try {
             Remove-Installed $Plan
-            $rest = Remove-OwnAccount $Plan $null $Since
-            if ($rest) { Write-Host "  The folder of its account is still there: $rest" }
+            $rest = Remove-OwnAccount $Plan
+            if ($rest) { Write-Host "  Windows can keep the profile of its account until the next restart. This deletes it then:`n    $(Get-ProfileCommand $rest)" }
             Remove-InstallFolder $Plan.Name
             Write-Host 'It was removed again.'
             $result = 'failed, removed again'
@@ -299,7 +303,8 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     try {
         Revoke-Access $Plan $Old
         Install-Plan $Old $Credential
-        $null = Remove-OwnAccount $Plan $Old $Since
+        $rest = Remove-OwnAccount $Plan $Old
+        if ($rest) { Write-Host "  Windows can keep the profile of the account $($Plan.Account) until the next restart. This deletes it then:`n    $(Get-ProfileCommand $rest)" }
     } catch {
         Write-Host "  This did not work completely: $($_.Exception.Message)"
         $result = 'failed, and the previous version did not come back completely'
@@ -441,7 +446,7 @@ try {
         # Only now, because going back would have needed it.
         try {
             $rest = Remove-OwnAccount $old $plan
-            if ($rest) { Write-Host "The account $($old.Account) was removed. Its folder is still there: $rest" }
+            if ($rest) { Write-Host "The account $($old.Account) was removed. When you are sure, delete its profile after the next restart with:`n  $(Get-ProfileCommand $rest)" }
         } catch { Write-Warning "Nothing needs the account $($old.Account) any more, but it could not be removed: $($_.Exception.Message)" }
     }
     Write-History $plan 'installed'
