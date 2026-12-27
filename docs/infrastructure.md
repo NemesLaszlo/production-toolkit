@@ -8,11 +8,22 @@ Read it before you order servers. Afterwards you can draw the picture of your ow
 | You want to know | Go to |
 |---|---|
 | Which parts an application can have | [The parts](#the-parts) |
-| How it looks in the network of a client | [At a client](#at-a-client-on-premises) |
-| How it looks when your company runs it for many clients | [Hosted by your company](#hosted-by-your-company) |
+| How it looks in the network of a client, only for people inside | [At a client](#at-a-client-on-premises) |
+| The same, but users also come from the internet | [At a client, open to the internet](#at-a-client-and-open-to-the-internet) |
+| How it looks when your company runs it, in its own closed network | [Hosted by your company](#hosted-by-your-company) |
 | How it reaches data in a network that lets nobody in | [Data that stays at the client](#hosted-but-the-data-stays-at-the-client) |
 | How sign-in with Active Directory, LDAP or Entra ID works | [Sign-in](#sign-in) |
 | Where the database belongs | [The internal database](#the-internal-database) |
+
+**Three places where it can run.** The application is the same in all of them. What changes is who may reach it, and who does the work:
+
+| | At a client, only inside | At a client, open to the internet | Hosted by your company |
+|---|---|---|---|
+| **Users come from** | The network of the client | Inside, and from the internet | The internet |
+| **The door for them** | The reverse proxy on the server | A second reverse proxy in the DMZ | The reverse proxy or a load balancer |
+| **Sign-in** | Active Directory, LDAP or an identity provider | An identity provider, with a second factor | The identity provider of the client |
+| **Who updates it** | The client | The client, and quickly: everybody can reach it | You |
+| **Who saves the data** | The client | The client | You |
 
 **How to read the arrows.** In the pictures of servers and networks, an arrow starts at the side that **opens** the connection. The answer comes back through the same
 connection and has no arrow. So each arrow that goes from one computer to another is one line in the request to the firewall team. A dashed box is a part that not every
@@ -81,9 +92,54 @@ On-premises means that the application runs on servers of the client, and people
 
 [In a company](production/company.md) goes through all of this step by step, also for the side of the client.
 
+## At a client, and open to the internet
+
+The servers still belong to the client, but some users are not in its network: they work at home, or for another company. Then the application needs a door to the internet, and that
+door must not lead straight into the internal network.
+
+![The network of the client with two parts. In the DMZ is a reverse proxy, the only door from the internet. Behind it, the application server has its own reverse proxy and the application. Users outside reach the proxy in the DMZ over 443, and this proxy reaches the application server over 443. Users inside go to the application server directly. The database server, file share, domain controller, mail relay, backup and logs are only reached by the application. Users outside sign in at an identity provider, and the application gets the token from there](diagrams/on-premises-internet.png)
+
+**The word:** a *DMZ* is a small network between the internet and the internal network, with a firewall on both sides. A server in it can be reached from outside, and can reach only what somebody has
+opened for it. Somebody who breaks into this server is still not inside.
+
+1. **The outer firewall** lets the internet reach the proxy in the DMZ on port 443, and nothing else.
+2. **The inner firewall** lets this proxy reach the application server on port 443, and nothing else. No database, and no Active Directory.
+3. **The application server** is set up as [at a client](#at-a-client-on-premises), with its own reverse proxy. So the way between the two is encrypted, and people inside do not need the DMZ.
+
+**What to do on top of the setup inside:**
+
+- **Do you need the door at all?** When only employees of the client work from outside, their VPN is simpler and safer. The application then stays inside, as in the picture before.
+- **Sign-in with an identity provider and a second factor.** A form that asks Active Directory for the password lets the whole internet guess passwords, and lock the accounts of the company.
+- **One name for both ways,** such as `app.example.com`. Inside, the DNS of the client answers with the address of the application server, outside with the one of the DMZ. Links and the return address of the sign-in then work
+  everywhere.
+- **Two proxies stand in a row now.** The application server has to know the address of the first one, and trust only this one. Otherwise all users seem to come from one address, or somebody can invent theirs: [Another proxy in front](reverse-proxy.md#another-proxy-in-front).
+- **Administrators never come in this way.** SSH and Remote Desktop stay inside, and pages for administrators too, when the application has some.
+- **Updates cannot wait.** Agree with the client who installs a security update, and within how many days.
+- **[Limits](reverse-proxy.md#limits-to-adapt)** for each address, and the monitoring asks from inside *and* from outside.
+
 ## Hosted by your company
 
-Here you run the application, and the clients only need a browser. All the work that the client had is now yours: updates, backup, alerts at night.
+Here the application is not at the client any more. It runs in your network or your cloud account, and the clients only need a browser. All the work that the client had is now yours: updates, backup, alerts at night.
+Your network is closed. Two doors are open: one for users, one for your administrators.
+
+![Two networks. In the network of the client are only the computer of a user and Active Directory. In your network are the application server with the reverse proxy and the application, the logs, the file storage and the database server. Users reach the reverse proxy over HTTPS 443, and your administrators come in through a VPN. The browser and the application both reach the identity provider of the client. The mail service and the backup are outside of your network](diagrams/hosted-network.png)
+
+**What is open, and what is locked:**
+
+| From | To | Open? |
+|---|---|---|
+| The internet | Reverse proxy, 443 | Yes. Port 80 only leads to 443 |
+| The internet | VPN | Yes, with a second factor |
+| The internet | SSH, Remote Desktop, the port of the application, the database | **No** |
+| The application server | Database, files, logs | Only the ports in the picture |
+| The application server | Mail service, identity provider | Yes, outgoing |
+| Your network | Network of the client | **No.** When you need data from there: [the connector](#hosted-but-the-data-stays-at-the-client) |
+
+- **Active Directory of the client cannot be reached from here,** and that is right. The client sends its accounts to an identity provider, such as Entra ID, and people sign in there.
+- **It is the same application** as at a client. The certificate, the backup and the updates are now your work.
+- **The backup belongs to another account.** Somebody who gets the password of your cloud account could otherwise delete the data and the backup together.
+
+### When it grows: several servers in zones
 
 ![Users of all clients reach a load balancer in the entrance zone over HTTPS 443. It passes the requests to two servers in the zone for applications. These reach the database, Redis and the file storage in the zone for data. The browser signs in at the identity provider of the client, and the application gets the token from there, the signed proof who somebody is. The monitoring asks from outside. Administrators come in through a VPN or a jump server. The backup is in another place, with another account](diagrams/hosted.png)
 
@@ -93,7 +149,6 @@ Here you run the application, and the clients only need a browser. All the work 
 - **A jump server** is the one server that administrators sign in to first. The others accept them only from there.
 - **Start smaller.** One server with everything on it is fine for the first clients, and all [guides here](first-app.md) begin like that. Add the second server when an
   update must not be noticed: [Several servers](production/several-servers.md). On [Kubernetes](production/kubernetes.md), network rules draw the same borders.
-- **The backup belongs to another account.** Somebody who gets the password of your cloud account could otherwise delete the data and the backup together.
 
 ### Keep the clients apart
 

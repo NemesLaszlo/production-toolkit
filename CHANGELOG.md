@@ -4,7 +4,7 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 
 ## 2026-12-27
 
-- New: [Plan the infrastructure](docs/infrastructure.md) shows in eight diagrams what stands around an application: at a client, hosted by your company, clients kept apart, data that stays at the
+- New: [Plan the infrastructure](docs/infrastructure.md) shows in ten diagrams what stands around an application: at a client, at a client and open to the internet, hosted by your company, clients kept apart, data that stays at the
   client, sign-in with an identity provider or Active Directory, and the internal database from a file to a second copy.
 - New: [Prepare your application](docs/prepare-app.md) explains what an application needs before it goes to a server: a health check, settings from outside, an address and a port,
   logs, one folder for data, and a clean stop. With complete examples for Node.js, Python, .NET and Java, and the technical details of each step.
