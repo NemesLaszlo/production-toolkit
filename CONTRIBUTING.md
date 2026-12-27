@@ -47,6 +47,6 @@ pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettin
 - `AGENTS.md` lists the things that must not change. It also describes the Claude Code setup the maintainer works with;
   you do not need it.
 
-The repository is not open source: [all rights are reserved](LICENSE). By opening a pull request you confirm that you own the
+The repository has the license [PolyForm Shield 1.0.0](LICENSE). By opening a pull request you confirm that you own the
 rights to your change, or that their owner allows this, and you give László Nemes the right to use, change, publish and license it without limits, as a part of this
 repository and elsewhere. The copyright of the change stays where it is.
