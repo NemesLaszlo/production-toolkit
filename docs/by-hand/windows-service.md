@@ -554,16 +554,16 @@ icacls.exe $app /remove:g $account /T /Q
 Remove-LocalUser my-app
 ```
 
-The last line is only for the account of `new-account.ps1`. Its profile stays in `C:\Users\my-app`, because Windows can keep it open until the next restart. After that, this deletes it:
-
-```powershell
-Get-CimInstance Win32_UserProfile | Where-Object LocalPath -eq 'C:\Users\my-app' | Remove-CimInstance
-```
-
-The files of the application are still there too. This deletes them, **with the data**:
+The last line is only for the account of `new-account.ps1`. The files are still there. This deletes them, **with the data**:
 
 ```powershell
 Remove-Item $app -Recurse -Force
+```
+
+The account also had a profile, the folder `C:\Users\my-app`. Windows can keep it open until the next restart of the server. After that, this deletes it:
+
+```powershell
+Get-CimInstance Win32_UserProfile | Where-Object LocalPath -eq 'C:\Users\my-app' | Remove-CimInstance
 ```
 
 ### What this way does not do

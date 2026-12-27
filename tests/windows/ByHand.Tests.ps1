@@ -810,6 +810,7 @@ Describe 'HTTPS in front of a program by hand' -Tag ByHandService {
         $reason = 'It opens a window. The test writes into the file itself.'
         Assert-Complete @{
             'Get the toolkit, block 1' = $clone
+            'Remove the task, block 3' = 'Windows can keep the profile open until a restart, and the runner cannot restart.'
             '3 Settings and passwords, block 3' = $reason
             '2 Settings and passwords, block 2' = $reason
             '3 The file that starts it, block 2' = $reason
