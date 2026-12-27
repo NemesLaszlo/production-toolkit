@@ -10,7 +10,7 @@ There is also a shorter way, in which one file, `service.conf`, describes everyt
 **You need** a server with systemd (Ubuntu, Debian, Rocky, AlmaLinux, RHEL) and `sudo`. The example is a .NET application called
 `my-app` on port 8080, and the files of version 1.0.0 are in `/tmp/publish` on the server.
 
-![systemd reads my-app.service and the passwords, and starts the version to which the link current leads. The program writes only to /var/lib/my-app, and a backup takes this folder to another place every night](../diagrams/by-hand-linux.png)
+![systemd reads my-app.service and the passwords, and starts the version to which the link current leads, as the user my-app. This user can read the program but not change it, and writes only to /var/lib/my-app, and a backup takes this folder to another place every night](../diagrams/by-hand-linux.png)
 
 ## 1 Get the toolkit
 
@@ -30,7 +30,8 @@ Your application has another name, such as `shop`? Write it in the place of `my-
 
 ## 2 Create the account and the folders
 
-The program gets an account that nobody can sign in with. Each version gets a folder of its own, and the link `current` leads to the one
+The program gets an account that nobody can sign in with. Give every application one of its own: whoever breaks into one of them then cannot
+read the data and the passwords of the others. Each version gets a folder of its own, and the link `current` leads to the one
 that runs:
 
 ```bash
