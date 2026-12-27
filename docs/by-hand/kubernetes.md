@@ -1,10 +1,11 @@
-# Kubernetes by hand
+# Deploy to Kubernetes
 
 Your application runs in a cluster, in three copies or more, step by step. All files are ready: you change a few lines, start them with
-`kubectl` and `helm`, and see what happens. About one hour, with a cluster that exists.
+`kubectl` and `helm`, and see what happens. The steps 1 to 7 bring it into the cluster, and 8 to 10 make it ready for its users. About two hours,
+with a cluster that exists.
 
 There is also a shorter way, in which `deploy.sh` checks everything first and does the steps 6 and 7 with one command:
-[Kubernetes](../deploy/kubernetes.md).
+[Kubernetes with one command](../deploy/kubernetes.md).
 
 **You need** a cluster with Kubernetes 1.35 or later in which you are an administrator, `kubectl` that is signed in to it,
 [Helm](https://helm.sh/docs/intro/install/) 4, and a registry such as `ghcr.io`. The example is called `my-app`, listens on port 8080 in
@@ -17,7 +18,8 @@ the container, and people open it at `app.example.com`. On Windows, use Git Bash
 | [`gateway/`](../../kubernetes/gateway) | HTTPS for the whole cluster, with a certificate that renews itself | Your host name | 4 |
 | [`values.yaml`](../../by-hand/kubernetes/values.yaml) | Everything about your application | The lines with `CHANGE` | 5 |
 | [`helm/service`](../../helm) | Makes the objects of Kubernetes out of `values.yaml` | Nothing | 6 |
-| [`alerts.yaml`](../../kubernetes/monitoring/alerts.yaml) | Seven alerts | Nothing, or the name when it is not `my-app` | 8 |
+| [`monitoring.yaml`](../../by-hand/kubernetes/monitoring.yaml) | Sends a mail when something is down | The lines with `CHANGE` | 8 |
+| [`alerts.yaml`](../../kubernetes/monitoring/alerts.yaml) | Seven alerts | Nothing, or the name when it is not `my-app`. With a Prometheus of your company, the label | 8 |
 
 **Is your application ready for several copies?** Each request of a user can reach another one. So files, sessions and jobs must not
 live in one copy: [What the application needs](../production/several-servers.md#2-is-the-application-ready).
@@ -207,23 +209,89 @@ kubectl rollout restart -n my-app deployment/my-app
 **To go back later**, write the old number into `values.yaml`, and run the first command of this step again. The data does not go back with it:
 [What a rollback cannot do](../operations.md#what-a-rollback-cannot-do).
 
-## 8 Make it ready for production
+## 8 Get a message when something is down
 
-| Step | Guide |
+Prometheus collects the numbers of the cluster, and Alertmanager sends a mail when one of them is bad. Does your company have a monitoring already? Then
+apply only `alerts.yaml`, the last line of the commands below, and go on. It has the label `release: monitoring`. Ask which label your
+Prometheus looks for, and write that one in its place: without it, the alerts are ignored, and nobody tells you.
+
+Copy the settings, and create a file for the password of the mail account that sends the messages:
+
+```bash
+cp by-hand/kubernetes/monitoring.yaml ~/my-app/
+touch ~/alert-mail
+chmod 600 ~/alert-mail
+```
+
+Write the password into `~/alert-mail`, and change the lines with `CHANGE` in `~/my-app/monitoring.yaml`: who gets the messages, the mail account, and an
+address outside of the cluster that expects a call every five minutes. When the whole cluster is gone, nothing in it can send a mail. Then this
+address notices that the calls have stopped. [healthchecks.io](https://healthchecks.io) has such addresses, and so does
+[Uptime Kuma](https://github.com/louislam/uptime-kuma) with a "push" monitor.
+
+```bash
+kubectl create namespace monitoring
+kubectl create secret generic alert-mail -n monitoring --from-file=password="$HOME/alert-mail"
+helm upgrade --install monitoring oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.9.5 \
+  --namespace monitoring -f ~/my-app/monitoring.yaml --wait --timeout 10m
+helm upgrade cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.22.0 \
+  --namespace cert-manager --reuse-values --wait \
+  --set prometheus.servicemonitor.enabled=true --set prometheus.servicemonitor.labels.release=monitoring
+kubectl apply -f kubernetes/monitoring/alerts.yaml
+```
+
+The fourth command lets cert-manager report when a certificate ends. Leave it out when you have not installed cert-manager yourself in step 4. [What each alert means](../production/kubernetes.md#8-monitoring-and-logs)
+
+**One check from outside** is still missing: let a service call `https://app.example.com/health` every minute. It sees what your users see.
+
+**It worked when** the address outside of the cluster shows a call, and a failure on purpose reaches a person. This one disturbs nobody. It is an alert that
+you send yourself, and the mail comes after about a minute:
+
+```bash
+kubectl exec -n monitoring alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- \
+  amtool alert add alertname=Test severity=critical namespace=my-app --annotation='summary="Only a test"' --alertmanager.url=http://127.0.0.1:9093
+```
+
+**Logs that stay.** `kubectl logs` shows only copies that still exist. The logging of your cloud collects the rest: switch it on for the cluster.
+
+## 9 Is the network really closed?
+
+A cluster accepts the rules for the network also when nothing enforces them, and does not say so. Only a try shows it. From another namespace, a
+connection to your application has to fail:
+
+```bash
+kubectl run probe -n default --rm -i --restart=Never --image=busybox:1.38.0 -- wget -q -T 5 -O - http://my-app.my-app
+```
+
+**It worked when** this ends with `download timed out`. When it prints a page or an error of your application, the cluster does not enforce the rules:
+its documentation names the setting.
+
+## 10 Before the first users
+
+A line without a proof is not done:
+
+| Done when | Proof |
 |---|---|
-| Alerts when it is down. [`alerts.yaml`](../../kubernetes/monitoring/alerts.yaml) is ready to use for the name `my-app` | [Monitoring and logs](../production/kubernetes.md#8-monitoring-and-logs) |
-| A backup of the database, restored once | [Backup and restore](../production/kubernetes.md#9-backup-and-restore) |
-| Does the cluster enforce the network rules? Not every one does | [Check the network rules](../production/kubernetes.md#7-check-the-network-rules) |
-| The number of copies follows the work: `kubectl get hpa -n my-app` shows a number under TARGETS, and not `<unknown>` | [metrics-server](https://github.com/kubernetes-sigs/metrics-server) |
-| A second environment for tests, with the same settings | [Staging and production](../production/kubernetes.md#5-values-for-staging-and-production) |
-| Updates from a pipeline, with an account that can do nothing else | [Update from a pipeline](../production/kubernetes.md#10-update-from-a-pipeline) |
-| Passwords from the vault of your company | [Secrets](../production/kubernetes.md#3-secrets) |
+| The copies run on different nodes | `kubectl get pods -n my-app -o wide` |
+| Their number follows the work | `kubectl get hpa -n my-app` shows a number under TARGETS, and not `<unknown>`. Otherwise the cluster needs the [metrics-server](https://github.com/kubernetes-sigs/metrics-server) |
+| The network is closed | Step 9 |
+| HTTPS works, and HTTP leads to it | `curl -sI http://app.example.com` and `curl -sI https://app.example.com`, without a warning about the certificate |
+| The certificate renews itself | `kubectl get certificate -n gateways` says `True`, with `letsencrypt-production` from step 4 |
+| A bad version does no harm | A version that does not exist: the command of step 7 ends with an error, and the application still answers |
+| A node can go | `kubectl drain NODE --ignore-daemonsets --delete-emptydir-data` on one node, without an error seen from outside. Then `kubectl uncordon NODE` |
+| The database can be restored | A restore into an empty database, not older than three months. Take a managed database that can go back to any minute |
+| A message reaches a person | The test in step 8 |
+| It holds the expected load | A load test, with `kubectl top pod -n my-app` next to it. Then correct `resources` |
+| Somebody is responsible | The names, and what to do for each alert, are written down where the person on call finds them |
 
 **Files that have to stay** belong in a database or in the object storage of your cloud, because all copies need them. A disk in the cluster
 usually belongs to one node, so the application could have only one copy, and every update would be a gap:
-[an example with a disk](../../helm/examples/web-app-with-storage/values.yaml).
+[an example with a disk](../../helm/examples/web-app-with-storage/values.yaml), and [its backup](../production/kubernetes.md#9-backup-and-restore).
 
-## 9 Remove it
+**For a team**, three more things pay off: [a second environment for tests](../production/kubernetes.md#5-values-for-staging-and-production),
+[updates from a pipeline](../production/kubernetes.md#10-update-from-a-pipeline) with an account that can do nothing else, and
+[passwords from a vault](../production/kubernetes.md#3-secrets).
+
+## 11 Remove it
 
 ```bash
 helm uninstall my-app -n my-app --wait
@@ -249,7 +317,8 @@ state, and `kubectl describe pod -n my-app NAME` the reason, in the last lines. 
 | 503 or 504 in the browser, although `helm test` succeeds | `allowFrom` does not name the namespace in which the proxies of your Gateway run |
 | `exceeded quota` | Fewer copies or less memory, or a higher number in `kubernetes/namespace/quota.yaml` |
 
-**What was not tested:** a test runs the commands of the steps 2 to 7 and 9 in a small cluster with one node, up to a request over HTTPS. It
-cannot get a certificate from Let's Encrypt or the address of a load balancer, and uses no private registry.
+**What was not tested:** a test runs the commands of the steps 2 to 9 and 11 in a small cluster with one node, up to a request over HTTPS and a
+call of the monitoring. It cannot get a certificate from Let's Encrypt or the address of a load balancer, and it uses no private registry and no
+mail server.
 
 More: [Problems](../kubernetes.md#problems). Why the settings are what they are: [Kubernetes](../kubernetes.md).

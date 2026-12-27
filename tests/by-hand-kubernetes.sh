@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Follows docs/by-hand/kubernetes.md in a cluster, with the commands from the page and the files as they are: namespace, passwords,
-# Gateway, installation, update, a version that does not start, removal. Then it asks over HTTPS, as a browser would.
+# Gateway, installation, update, a version that does not start, monitoring, removal. Then it asks over HTTPS, as a browser would.
 # Usage:  kind create cluster --name test && bash tests/by-hand-kubernetes.sh
 # It only runs against a kind cluster without a namespace "my-app", and leaves Envoy Gateway and cert-manager there: delete the
 # cluster afterwards. Needs Docker, kind, Helm 4, openssl and curl.
@@ -66,6 +66,7 @@ done
 kind load docker-image ghcr.io/me/my-app:1.0.0 ghcr.io/me/my-app:1.1.0 --name "${context#kind-}"
 
 copies() { [ "$(kubectl get deployment my-app -n my-app -o 'jsonpath={.status.availableReplicas} {.spec.template.spec.containers[0].image}')" = "3 ghcr.io/me/my-app:$1" ]; }
+proxies() { [ "$(kubectl get deployment -n envoy-gateway-system -l gateway.envoyproxy.io/owning-gateway-name=public -o 'jsonpath={.items[0].status.availableReplicas}')" = 2 ]; }
 # The controller of Envoy Gateway names the Service of its proxies itself.
 connect() {
     [ -z "$forward" ] || kill "$forward" 2> /dev/null || true
@@ -125,8 +126,12 @@ wait_for 180 kubectl wait pod -n envoy-gateway-system -l gateway.envoyproxy.io/o
 connect
 wait_for 60 answers "1.0.0 first"
 ok "it answers over HTTPS, through the Gateway"
+wait_for 120 proxies
+[ "$(kubectl get poddisruptionbudget -n envoy-gateway-system -o name | grep -c gateways-public)" -eq 1 ] || die "all proxies can go at the same time: $(kubectl get poddisruptionbudget -A)"
+ok "two proxies take the requests, and one of them has to stay"
 # From elsewhere in the cluster, nobody gets in.
-probe=$(kubectl run probe -n default --rm -i --restart=Never --image=busybox:1.38.0 -- wget -q -T 5 -O - http://my-app.my-app 2>&1) || true
+ran+=(9.1)
+probe=$(step 9 1 2>&1) || true
 [[ "$probe" == *"timed out"* ]] || die "a pod of another namespace can connect, or the question was not asked: $probe"
 ok "the network is closed for everybody else"
 redirect=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code} %{redirect_url}' --header 'Host: app.example.com' http://127.0.0.1:18080/)
@@ -168,7 +173,29 @@ step 7 3
 wait_for 120 answers "1.0.0 second"
 ok "a changed password arrives after the restart"
 
-step 9 1
+# The monitoring. In the place of the address outside of the cluster, a small web server writes down who calls. There is no mail server,
+# so Alertmanager complains that it cannot send the mail, and names the alert.
+kubectl create namespace receiver > /dev/null
+kubectl create deployment receiver -n receiver --image=busybox:1.38.0 -- httpd -f -vv -p 8080 > /dev/null
+kubectl expose deployment receiver -n receiver --port 8080 > /dev/null
+step 8 1
+grep -q 'https://hc-ping.com/YOUR-ID' "$HOME/my-app/monitoring.yaml" || die "the settings have no address outside of the cluster"
+sed -i -e 's|https://hc-ping.com/YOUR-ID|http://receiver.receiver:8080/alive|' -e 's|smtp.example.com:587|127.0.0.1:9|' "$HOME/my-app/monitoring.yaml"
+echo mail-password > "$HOME/alert-mail"
+step 8 2
+[ "$(kubectl get secret alert-mail -n monitoring -o 'jsonpath={.data.password}' | base64 -d)" = mail-password ] || die "the password did not arrive"
+called() { grep -q 'POST /alive' <<< "$(kubectl logs -n receiver deployment/receiver)"; }
+wait_for 240 called
+ok "the monitoring calls the address outside of the cluster"
+rules() { grep -q '"AppDown"' <<< "$(kubectl get --raw /api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/rules)"; }
+wait_for 240 rules
+ok "Prometheus has the alerts of the application"
+step 8 3
+sent() { grep 'receiver=people' <<< "$(kubectl logs -n monitoring alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager)" | grep -c 'alertname=.*Test'; }
+wait_for 120 sent
+ok "an alert goes to the mail account"
+
+step 11 1
 [ -z "$(kubectl get deployment,service,hpa -n my-app -o name)" ] || die "something is left after the removal"
 kubectl get secret my-app -n my-app > /dev/null
 ok "removed, and the passwords are still there"

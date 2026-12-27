@@ -1,0 +1,40 @@
+# Monitoring for the cluster, with messages for a person: settings for the chart kube-prometheus-stack.
+# The guide: docs/by-hand/kubernetes.md, step 8. Change the lines with CHANGE. The rest can stay.
+
+alertmanager:
+  alertmanagerSpec:
+    secrets: [alert-mail] # the password of the mail account. The guide creates it
+  config:
+    route:
+      receiver: people
+      group_by: [namespace, alertname]
+      routes:
+        # The alert "Watchdog" is always there. While its calls arrive, the cluster and this monitoring are alive.
+        - receiver: still-alive
+          matchers: ['alertname = "Watchdog"']
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 5m
+        - receiver: "null"
+          matchers: ['severity =~ "info|none"']
+    receivers:
+      - name: "null"
+      - name: people
+        email_configs:
+          - to: on-call@example.com # CHANGE: who gets the messages
+            from: alerts@example.com # CHANGE: the account that sends them
+            smarthost: smtp.example.com:587 # CHANGE: its mail server
+            auth_username: alerts@example.com # CHANGE
+            auth_password_file: /etc/alertmanager/secrets/alert-mail/password
+            send_resolved: true
+      - name: still-alive
+        webhook_configs:
+          # CHANGE: an address outside of the cluster that complains when no call comes for 15 minutes, such as healthchecks.io
+          - url: https://hc-ping.com/YOUR-ID
+            send_resolved: false
+
+# The clouds do not let you look at these parts, and their alerts would never stop. In a cluster that you run yourself, remove the four lines.
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }

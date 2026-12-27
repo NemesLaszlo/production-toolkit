@@ -152,7 +152,7 @@ Gateway API, cert-manager, External Secrets and the Prometheus Operator.
 the chart there with the rights of the deployer, updates it, rolls it back and uninstalls it. It also checks that the
 closed network is closed. Then `deploy.sh` does the same: install, update, a version that does not come up, back, uninstall.
 
-`tests/by-hand-kubernetes.sh` follows [Kubernetes by hand](by-hand/kubernetes.md) in a kind cluster, with the commands of the page: the Gateway, three
+`tests/by-hand-kubernetes.sh` follows [Deploy to Kubernetes](by-hand/kubernetes.md) in a kind cluster, with the commands of the page: the Gateway, three
 copies, an update during which it asks all the time, a version that does not start, and the removal.
 
 By hand, in kind with Kubernetes 1.37 and Calico: the commands of the steps 2, 4, 6, 7, 8, 10 and 11 of the production
