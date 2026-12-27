@@ -182,6 +182,13 @@ function Get-OtherUse($User, [string]$TaskName) {
     Get-ScheduledTask | Where-Object { $names -contains $_.Principal.UserId } | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" } |
         Where-Object { $_ -ne "\$TaskName" } | ForEach-Object { "the task $_" }
     Get-CimInstance Win32_Service | Where-Object { $names -contains $_.StartName } | ForEach-Object { "the service $($_.Name)" }
+    if (Test-Path -LiteralPath $AppCmd) {
+        foreach ($name in $User.Name, $short, ".\$short") {
+            # appcmd.exe ends with an error when it finds nothing.
+            $pools = (Invoke-Tool $AppCmd @('list', 'apppool', '/processModel.identityType:SpecificUser', "/processModel.userName:$name", '/text:name')).Output
+            $pools -split '\r?\n' | Where-Object { $_ } | ForEach-Object { "the application pool $_" }
+        }
+    }
 }
 
 # "End" in Task Scheduler leaves the program alone that cmd.exe has started, and the task would start again within a minute.

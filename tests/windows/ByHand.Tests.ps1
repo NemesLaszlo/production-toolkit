@@ -783,6 +783,20 @@ Describe 'HTTPS in front of a program by hand' -Tag ByHandService {
         Assert-Proxy app.example.com "$work\cert.pem"
     }
 
+    # A new password for the account of a task would stop the pool.
+    It 'finds an application pool that runs with an account' {
+        . "$toolkit\by-hand\windows\shared.ps1"
+        $user = [pscustomobject]@{ Name = "$env:COMPUTERNAME\ptk-visitor"; Sid = (Get-LocalUser ptk-visitor).SID.Value }
+        Get-OtherUse $user 'my-app' | Should -BeNullOrEmpty
+        $null = & $appcmd add apppool /name:ptk-other
+        try {
+            foreach ($name in $user.Name, '.\ptk-visitor') {
+                $null = & $appcmd set apppool ptk-other /processModel.identityType:SpecificUser "/processModel.userName:$name" "/processModel.password:$visitorPassword"
+                Get-OtherUse $user 'my-app' | Should -Be 'the application pool ptk-other'
+            }
+        } finally { $null = & $appcmd delete apppool ptk-other }
+    }
+
     It 'leaves only what other sites can need' {
         $null = Invoke-Step 'Remove the site'
         & $appcmd list site proxy-app.example.com | Should -BeNullOrEmpty
