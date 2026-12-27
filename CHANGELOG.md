@@ -32,7 +32,7 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 - Linux: `toolkit.sh status my-app` ends with the exit code 2 when only root can read the settings of the service, so that its health address was not asked. It ended with 0 before.
 - `new` with a data folder also writes `ENV=DATA_FOLDER=...`, so the application knows where the folder is.
 - Windows: a program that runs is not shown as stopped any more, when somebody looked at its state at the moment it started.
-- [Deploy to IIS](docs/by-hand/iis.md) says what each feature of IIS is for, and has the way to sign in with a Windows account: the feature, the site, the code, the
+- [Deploy to IIS](docs/by-hand/iis.md) says what each feature of IIS is for, and has a section on [Windows Authentication](docs/by-hand/iis.md#windows-authentication), for users who sign in with their Windows account: the feature, the site, the code, the
   domain, the browsers, and what goes wrong.
 - `audit` and `production-check` look at every disk that the application uses, and not only at the one of the system.
 - The way step by step now ends in production, without `service.conf`: [Go live on Linux](docs/by-hand/go-live-linux.md), also for Docker,

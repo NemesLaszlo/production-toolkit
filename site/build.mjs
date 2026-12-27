@@ -33,7 +33,7 @@ const groups = [
     ['docs/by-hand/https.md', 'by-hand/https', 'HTTPS with nginx', 'For Linux and Docker'],
     ['docs/by-hand/https-apache.md', 'by-hand/https-apache', 'HTTPS with Apache', 'When Apache already runs'],
     ['docs/by-hand/go-live-linux.md', 'by-hand/go-live-linux', 'Go live on Linux', 'Safe server, alerts, final check'],
-    ['docs/by-hand/iis.md', 'by-hand/iis', 'Deploy to IIS', 'Site, certificate, update'],
+    ['docs/by-hand/iis.md', 'by-hand/iis', 'Deploy to IIS', 'Site, certificate, Windows Authentication'],
     ['docs/by-hand/windows-service.md', 'by-hand/windows-service', 'Deploy on Windows', 'A service or a task, HTTPS'],
     ['docs/by-hand/go-live-windows.md', 'by-hand/go-live-windows', 'Go live on Windows', 'Safe server, alerts, final check'],
   ] },

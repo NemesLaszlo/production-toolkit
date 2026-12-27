@@ -135,9 +135,23 @@ when you click through "Add Roles and Features" in the Server Manager:
 
 | When | What to add |
 |---|---|
-| Users sign in with their Windows account, without typing a password | `Web-Windows-Auth`, below "Security". [Sign in with a Windows account](#sign-in-with-a-windows-account) |
+| Users sign in with their Windows account, without typing a password | `Web-Windows-Auth`, below "Security". [Windows Authentication](#windows-authentication) |
 | Your application has a sign-in page of its own, or sends users to Microsoft, Google or another provider | Nothing. Your application does this itself, and IIS lets everybody through to it |
 | The `web.config` has a part `<rewrite>` | [URL Rewrite](https://www.iis.net/downloads/microsoft/url-rewrite) of Microsoft. It is a download, and not a feature of Windows |
+
+### The same with the mouse
+
+The Server Manager installs the same features. Take the command or this way, not both:
+
+1. Open the **Server Manager**, and choose "Manage", then "Add Roles and Features".
+2. Click "Next" until **Server Roles**: "Role-based or feature-based installation" and this server are right.
+3. Tick **Web Server (IIS)**, and confirm with "Add Features".
+4. Click "Next" until **Role Services**. Tick what the first table above names. Its last column says where each one is.
+5. Only for users who sign in with their Windows account: tick **Windows Authentication**, below "Security". The rest of that is in
+   [Windows Authentication](#windows-authentication).
+6. Click "Next", then "Install".
+
+Is IIS installed already? Then there is no page "Role Services". You find the same boxes in step 3, when you open "Web Server (IIS)" and "Web Server".
 
 This shows what is installed:
 
@@ -533,11 +547,11 @@ The application runs, comes back after a crash, and has HTTPS and a backup. For 
 when something is down, a restore on another computer, and a check that shows what is still missing. Go on with
 **[Go live on Windows](go-live-windows.md)**.
 
-## Sign in with a Windows account
+## Windows Authentication
 
-Do this only when your users have accounts in the Windows domain of your company, and should be signed in without typing a password. A domain is a
-network of Windows computers in which one server, the domain controller, knows all users and computers. This way to sign in is called Windows
-Authentication. It is for the network of a company. On the internet, Microsoft advises against it.
+Your users sign in with their Windows account. Do this only when your users have accounts in the Windows domain of your company, and should be signed in without typing a password. A domain is a
+network of Windows computers in which one server, the domain controller, knows all users and computers. Windows Authentication is for the network
+of a company. On the internet, Microsoft advises against it.
 
 ![The browser asks for a page, and IIS answers 401. The browser gets a ticket for app.example.com from the domain controller and sends it along. IIS checks it, and the application gets the name of the user, never a password](../diagrams/windows-sign-in.png)
 
@@ -549,11 +563,15 @@ Authentication. It is for the network of a company. On the internet, Microsoft a
 Install-WindowsFeature Web-Windows-Auth
 ```
 
+With the mouse: the box "Windows Authentication", below "Security" in the [wizard of the Server Manager](#the-same-with-the-mouse).
+
 **2. Switch it on for this site only.** `$appcmd` comes from [step 1](#1-get-the-toolkit):
 
 ```powershell
 & $appcmd set config my-app -section:system.webServer/security/authentication/windowsAuthentication /enabled:true /commit:apphost
 ```
+
+With the mouse: open IIS Manager, click your site on the left, open "Authentication", click "Windows Authentication", and then "Enable" on the right.
 
 Leave Anonymous Authentication on as well, although the name sounds wrong. It lets requests through to your application, and your application then
 says which pages need a sign-in. Without it, `/health` would need one too, and an update could not ask it.
