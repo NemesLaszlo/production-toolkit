@@ -48,10 +48,10 @@ function Test-Installation($Plan, [bool]$WindowsContainers) {
     $same = Test-SamePlan $Plan $now
     if ($same -and $Plan.Type -eq 'iis') {
         $variables = @($now.Environment) + @(if ($now.SecretFile) { Read-EnvFile $now.SecretFile })
-        $same = ($variables -join "`n") -ceq (@([System.IO.File]::ReadAllLines((Join-Path (Get-InstallFolder $Plan.Name) 'variables.env'))) -join "`n")
+        $same = ($variables -join "`n") -ceq (@([IO.File]::ReadAllLines((Join-Path (Get-InstallFolder $Plan.Name) 'variables.env'))) -join "`n")
     }
-    if ($same) { Write-Ok 'What is installed is what service.conf says' }
-    else { Write-Fix 'service.conf, its secrets, or the toolkit have changed since the installation' "Run: $ToolkitCommand install $($Plan.Name)" }
+    Write-Check $same 'What is installed is what service.conf says' `
+        'service.conf, its secrets, or the toolkit have changed since the installation' "Run: $ToolkitCommand install $($Plan.Name)"
 }
 
 function Test-Job([string]$JobName, [string]$Title) {
@@ -72,12 +72,12 @@ function Test-Service($Plan) {
     $run = if (-not $Plan.Native -and $Plan.Type -ne 'iis') { Get-RunState $Plan.Name }
     if ($run -and $run.Starts -gt 1) { Write-Look "It has ended and was started again $($run.Starts - 1) times" "The reason: $ToolkitCommand logs $($Plan.Name)" }
     if (-not $Plan.HealthUrl) {
-        $example = if ($Plan.Type -eq 'iis') { "$(if ($Plan.Certificate) { 'https' } else { 'http' })://$($Plan.HostName)/health" } else { 'http://127.0.0.1:8080/health' }
-        Write-Fix 'HEALTH_URL is not set, so an update that does not work is not noticed' "Add an address that answers when the application works: HEALTH_URL=$example"
+        $example = if ($Plan.Type -eq 'iis') { Get-SiteAddress $Plan } else { 'http://127.0.0.1:8080' }
+        Write-Fix 'HEALTH_URL is not set, so an update that does not work is not noticed' "Add an address that answers when the application works: HEALTH_URL=$example/health"
         return
     }
     $problem = Test-Answer $Plan
-    if ($problem) { Write-Fix $problem "Run: $ToolkitCommand logs $($Plan.Name)" } else { Write-Ok "$($Plan.HealthUrl) answers" }
+    Write-Check (-not $problem) "$($Plan.HealthUrl) answers" $problem "Run: $ToolkitCommand logs $($Plan.Name)"
 }
 
 function Test-FixedVersion($Plan) {
@@ -92,8 +92,8 @@ function Test-FixedVersion($Plan) {
     $images = if ($Plan.Type -eq 'docker') { @($Plan.Image) } else { @((Get-PlanValue $Plan 'Runs' '') -split ', ' | Where-Object { $_ }) }
     foreach ($image in $images) {
         # Behind the last slash, because a colon in front of it belongs to the port of a registry.
-        if ($image -match '[:@][^/]*[0-9][^/]*$') { Write-Ok "$image is a fixed version" }
-        else { Write-Fix "$image is no fixed version, so nobody can say what runs, or go back" "Name one, such as $(Get-ImageName $image):1.2.3" }
+        Write-Check ($image -match '[:@][^/]*[0-9][^/]*$') "$image is a fixed version" `
+            "$image is no fixed version, so nobody can say what runs, or go back" "Name one, such as $(Get-ImageName $image):1.2.3"
     }
 }
 
@@ -121,9 +121,7 @@ function Test-Secret($Plan) {
     }
     if (-not $Plan.SecretFile) { return }
     if (-not (Test-Path -LiteralPath $Plan.SecretFile)) { Write-Fix "The file with the secrets is gone: $($Plan.SecretFile)" 'Bring it back from your password store. The next installation needs it'; return }
-    $readers = Get-SecretReader $Plan
-    if ($readers) { Write-Fix "Other accounts can read $($Plan.SecretFile): $($readers.Names)" @($readers.Commands | ForEach-Object { "Run: $_" }) }
-    else { Write-Ok "Only administrators$(if ($Plan.Type -eq 'program') { ' and the service' }) can read $($Plan.SecretFile)" }
+    Test-SecretReader $Plan $(if ($Plan.Type -eq 'program') { ' and the service' })
 }
 
 function Test-ServiceAccount($Plan) {
@@ -150,8 +148,7 @@ function Test-Listening($Plan) {
 
 function Test-Container($Plan, [bool]$WindowsContainers) {
     $filter = if ($Plan.Type -eq 'docker') { "label=$PtkLabel=$($Plan.Name)" } else { "label=com.docker.compose.project=$($Plan.Name)" }
-    $environment = Get-DockerEnvironment $Plan
-    $ids = @((Invoke-Tool $Plan.Program @('ps', '--quiet', '--filter', $filter) $environment).Output -split '\s+' | Where-Object { $_ })
+    $ids = @((Invoke-Docker $Plan 'ps', '--quiet', '--filter', $filter).Output -split '\s+' | Where-Object { $_ })
     if (-not $ids) {
         # A job rests between its runs. For everything else, silence would look like "all fine".
         if ($Plan.Schedule) { Write-Look 'Its container exists only while the job runs, so its rights were not checked' 'Run the audit again during a run' }
@@ -161,39 +158,39 @@ function Test-Container($Plan, [bool]$WindowsContainers) {
         '"Memory":{{json .HostConfig.Memory}},"Processes":{{json .HostConfig.PidsLimit}},"Privileged":{{json .HostConfig.Privileged}},' +
         '"Network":{{json .HostConfig.NetworkMode}},"Mounts":{{json .Mounts}},"Ports":{{json .NetworkSettings.Ports}}}'
     foreach ($id in $ids) {
-        $inspect = Invoke-Tool $Plan.Program @('container', 'inspect', '--format', $format, $id) $environment
+        $inspect = Invoke-Docker $Plan 'container', 'inspect', '--format', $format, $id
         if ($inspect.Code -ne 0) { continue }
         $found = ConvertFrom-Json $inspect.Output
         $container = $found.Name.TrimStart('/')
         $user = $found.User
         if ($WindowsContainers) {
             # An empty user is the one of the image, which can be either of the two.
-            if ($user -eq 'ContainerAdministrator') { Write-Fix "$container runs as ContainerAdministrator" (Get-Option $Plan '--user=ContainerUser' 'user: ContainerUser') }
-            elseif ($user) { Write-Ok "$container runs as $user" }
-            else { Write-Look "The image decides which account $container uses" 'docker exec CONTAINER whoami shows it. ContainerUser has few rights' }
+            if (-not $user) { Write-Look "The image decides which account $container uses" 'docker exec CONTAINER whoami shows it. ContainerUser has few rights' }
+            else { Write-Check ($user -ne 'ContainerAdministrator') "$container runs as $user" "$container runs as $user" (Get-Option $Plan '--user=ContainerUser' 'user: ContainerUser') }
         } else {
-            if ($user -match '^(|0|root)(:.*)?$') { Write-Fix "$container runs as root" 'Use an image with a user of its own, or', (Get-Option $Plan '--user=10001:10001' 'user: "10001:10001"') }
-            else { Write-Ok "$container runs as the user $user" }
+            Write-Check ($user -notmatch '^(|0|root)(:.*)?$') "$container runs as the user $user" "$container runs as root" `
+                'Use an image with a user of its own, or', (Get-Option $Plan '--user=10001:10001' 'user: "10001:10001"')
             if ($found.Privileged) { Write-Fix "$container is privileged, which gives it the whole server" 'Remove --privileged, and give it only what it needs' }
-            elseif (@($found.Caps) -notcontains 'ALL') { Write-Fix "$container has special rights of root" (Get-Option $Plan '--cap-drop=ALL' 'cap_drop: [ALL]') }
-            else { Write-Ok "$container has no special rights of root" }
-            if ($found.ReadOnly) { Write-Ok "$container cannot change its own files" }
-            else { Write-Fix "$container can change its own files" (Get-Option $Plan '--read-only and DOCKER_OPTION=--tmpfs=/tmp' 'read_only: true and tmpfs: [/tmp]') }
-            if ($found.Processes -gt 0) { Write-Ok "$container can start at most $($found.Processes) processes" }
-            else { Write-Fix "$container can start as many processes as it wants" (Get-Option $Plan '--pids-limit=500' 'pids_limit: 500') }
+            else { Write-Check ($found.Caps -contains 'ALL') "$container has no special rights of root" "$container has special rights of root" (Get-Option $Plan '--cap-drop=ALL' 'cap_drop: [ALL]') }
+            Write-Check $found.ReadOnly "$container cannot change its own files" "$container can change its own files" `
+                (Get-Option $Plan '--read-only and DOCKER_OPTION=--tmpfs=/tmp' 'read_only: true and tmpfs: [/tmp]')
+            Write-Check ($found.Processes -gt 0) "$container can start at most $($found.Processes) processes" "$container can start as many processes as it wants" `
+                (Get-Option $Plan '--pids-limit=500' 'pids_limit: 500')
             if ($found.Network -eq 'host') { Write-Fix "$container uses the network of the server directly" 'Remove the network "host" and publish its port with PORT=127.0.0.1:8080:8080' }
         }
-        if ($found.Memory -gt 0) { Write-Ok "$container can use at most $([int]($found.Memory / 1MB)) MB of memory" }
-        else { Write-Fix "$container can use all the memory of the server" (Get-Option $Plan '--memory=1g' 'mem_limit: 1g') }
-        if (@($found.Mounts | Where-Object { $_ -and "$($_.Source)" -match 'docker\.sock|docker_engine' })) {
+        Write-Check ($found.Memory -gt 0) "$container can use at most $([int]($found.Memory / 1MB)) MB of memory" "$container can use all the memory of the server" `
+            (Get-Option $Plan '--memory=1g' 'mem_limit: 1g')
+        if ($found.Mounts | Where-Object { $_ -and "$($_.Source)" -match 'docker\.sock|docker_engine' }) {
             Write-Fix "$container can control Docker, and with it the whole server" 'Remove the volume with the socket of Docker'
         }
         if ($found.Network -eq 'host') { continue }
         $open = @(if ($found.Ports) { $found.Ports.PSObject.Properties | ForEach-Object { $_.Value } | Where-Object { $_ -and $_.HostPort -and $_.HostIp -notmatch '^(127\.|::1$)' } | ForEach-Object { $_.HostPort } })
         $open = @($open | Sort-Object -Unique) -join ', '
-        if (-not $open) { Write-Ok "$container can only be reached from this server" }
-        elseif ($WindowsContainers) { Write-Look "$container publishes port $open, and Windows containers cannot limit that to this server" 'The firewall must not let other computers in. Try it from one: Test-NetConnection SERVER -Port PORT' }
-        else { Write-Fix "Other computers can reach $container directly, without HTTPS: port $open" 'Publish it only on this server, 127.0.0.1:8080:8080, and put a reverse proxy in front: docs/reverse-proxy.md' }
+        if ($open -and $WindowsContainers) { Write-Look "$container publishes port $open, and Windows containers cannot limit that to this server" 'The firewall must not let other computers in. Try it from one: Test-NetConnection SERVER -Port PORT' }
+        else {
+            Write-Check (-not $open) "$container can only be reached from this server" "Other computers can reach $container directly, without HTTPS: port $open" `
+                'Publish it only on this server, 127.0.0.1:8080:8080, and put a reverse proxy in front: docs/reverse-proxy.md'
+        }
     }
 }
 
@@ -201,8 +198,8 @@ function Test-Site($Plan) {
     $state = Invoke-IisTool 'state' $Plan.Name
     # 4 is ApplicationPoolIdentity.
     $expected = if ($Plan.Account.EndsWith('$')) { $state.UserName -eq $Plan.Account } else { '4', 'ApplicationPoolIdentity' -contains $state.Identity }
-    if ($expected) { Write-Ok "It runs as $($Plan.Account), an account that no other site uses" }
-    else { Write-Fix 'Somebody has changed the account of its application pool' "Run: $ToolkitCommand install $($Plan.Name)" }
+    Write-Check $expected "It runs as $($Plan.Account), an account that no other site uses" `
+        'Somebody has changed the account of its application pool' "Run: $ToolkitCommand install $($Plan.Name)"
     if ($Plan.AspNetCore) { Test-ProgramReader $Plan.Folder $Plan.SiteFolder $Plan.Account -Installed }
     if (-not $Plan.Certificate) {
         Write-Fix 'It uses plain HTTP, so others on the way can read and change everything' `
@@ -212,8 +209,8 @@ function Test-Site($Plan) {
     $certificate = Get-Item "Cert:\LocalMachine\My\$($Plan.Certificate)" -ErrorAction SilentlyContinue
     if (-not $certificate) { Write-Fix "Its certificate $($Plan.Certificate) is gone from this server" 'Import it again, or name another one in service.conf: CERTIFICATE=...'; return }
     $end = $certificate.NotAfter.ToString('yyyy-MM-dd')
-    if ($certificate.NotAfter -gt [DateTime]::Now.AddDays(30)) { Write-Ok "Its certificate is good until $end" }
-    else { Write-Fix "Its certificate ends on $end" "Import a new one, write its thumbprint into service.conf, CERTIFICATE=..., and run: $ToolkitCommand install $($Plan.Name)" }
+    Write-Check ($certificate.NotAfter -gt [DateTime]::Now.AddDays(30)) "Its certificate is good until $end" "Its certificate ends on $end" `
+        "Import a new one, write its thumbprint into service.conf, CERTIFICATE=..., and run: $ToolkitCommand install $($Plan.Name)"
 }
 
 function Test-Backup($Plan) {
@@ -226,14 +223,14 @@ function Test-Backup($Plan) {
 # ----------------------------------------------------------------------------------------------------------------------
 
 try {
-    if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
+    Assert-Administrator
     if (-not $Name) { $Name = (Read-ServiceConfig $Config).NAME }
     Assert-Name $Name
     $plan = Get-InstalledPlan $Name
     if (-not $plan) { Stop-Check "$Name is not installed. Run: $ToolkitCommand install $Name" }
     $windowsContainers = $false
     if ('docker', 'compose' -contains $plan.Type) {
-        $engine = Invoke-Tool $plan.Program @('version', '--format', '{{.Server.Os}}') (Get-DockerEnvironment $plan)
+        $engine = Invoke-Docker $plan 'version', '--format', '{{.Server.Os}}'
         if ($engine.Code -ne 0) { Stop-Check 'The Docker engine does not answer. Start Docker Desktop or the service docker.' }
         $windowsContainers = $engine.Output -eq 'windows'
     }

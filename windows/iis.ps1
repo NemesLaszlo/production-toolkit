@@ -8,11 +8,9 @@ param(
 
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'checks.ps1')
-Add-Type -Path (Join-Path $env:SystemRoot 'System32\inetsrv\Microsoft.Web.Administration.dll')
+Add-Type -Path "$System32\inetsrv\Microsoft.Web.Administration.dll"
 
-$AnonymousSection = 'system.webServer/security/authentication/anonymousAuthentication'
-
-function Invoke-Netsh([string[]]$Arguments) { return Invoke-Tool (Join-Path $env:SystemRoot 'System32\netsh.exe') (@('http') + $Arguments) }
+function Invoke-Netsh([string[]]$Arguments) { return Invoke-Tool "$System32\netsh.exe" (@('http') + $Arguments) }
 
 # What there is, for the checks before an installation.
 function Get-Overview($Manager) {
@@ -29,41 +27,40 @@ function Get-Overview($Manager) {
 # Read for the version, write for the data, and nothing else. Not with icacls, which refuses the account of a pool that does
 # not exist yet: IIS starts the pool as soon as it is there, and it has to find its rights then.
 function Grant-SiteAccess($Plan) {
-    $sid = [System.Security.Principal.SecurityIdentifier](Get-AccountSid $Plan.Account)
+    $sid = [Security.Principal.SecurityIdentifier](Get-AccountSid $Plan.Account)
     $rights = @{ $Plan.SiteFolder = 'ReadAndExecute' }
     foreach ($path in $Plan.WritablePaths) { $rights[$path] = 'Modify' }
     foreach ($path in $rights.Keys) {
-        $acl = [System.IO.Directory]::GetAccessControl($path, 'Access')
-        $acl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, $rights[$path], 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
-        [System.IO.Directory]::SetAccessControl($path, $acl)
+        $acl = [IO.Directory]::GetAccessControl($path, 'Access')
+        $acl.SetAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $rights[$path], 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+        [IO.Directory]::SetAccessControl($path, $acl)
     }
+}
+
+function Set-Attribute($Element, [hashtable]$Values) {
+    foreach ($name in $Values.Keys) { $Element.SetAttributeValue($name, $Values[$name]) }
 }
 
 function Set-Pool($Manager, $Plan, [string[]]$Variables) {
     $pool = $Manager.ApplicationPools[$Plan.Name]
     if ($null -eq $pool) { $pool = $Manager.ApplicationPools.Add($Plan.Name) }
-    $pool.SetAttributeValue('managedRuntimeVersion', '') # .NET brings its own runtime. This is about the old .NET Framework.
-    $pool.SetAttributeValue('managedPipelineMode', 'Integrated')
-    $pool.SetAttributeValue('enable32BitAppOnWin64', $false)
-    $pool.SetAttributeValue('autoStart', $true)
     # The defaults of IIS stop an application that nobody has used for 20 minutes, and restart it every 29 hours.
-    $pool.SetAttributeValue('startMode', 'AlwaysRunning')
+    Set-Attribute $pool @{
+        managedRuntimeVersion = '' # .NET brings its own runtime. This is about the old .NET Framework.
+        managedPipelineMode = 'Integrated'; enable32BitAppOnWin64 = $false; autoStart = $true; startMode = 'AlwaysRunning'
+    }
     $process = $pool.GetChildElement('processModel')
-    $process.SetAttributeValue('idleTimeout', [TimeSpan]::Zero)
-    $process.SetAttributeValue('shutdownTimeLimit', [TimeSpan]::FromSeconds($Plan.StopTimeout))
-    $process.SetAttributeValue('loadUserProfile', $true) # ASP.NET Core keeps the keys of its cookies in the profile
-    $process.SetAttributeValue('setProfileEnvironment', $true)
+    Set-Attribute $process @{
+        idleTimeout = [TimeSpan]::Zero; shutdownTimeLimit = [TimeSpan]::FromSeconds($Plan.StopTimeout)
+        loadUserProfile = $true; setProfileEnvironment = $true # ASP.NET Core keeps the keys of its cookies in the profile
+    }
     $process.GetAttribute('userName').Delete()
     $process.GetAttribute('password').Delete()
-    if ($Plan.Account.EndsWith('$')) {
-        # Without a password, because Windows takes care of the one of a managed account.
-        $process.SetAttributeValue('identityType', 'SpecificUser')
-        $process.SetAttributeValue('userName', $Plan.Account)
-    } else {
-        $process.SetAttributeValue('identityType', 'ApplicationPoolIdentity')
-    }
+    # A managed account comes without a password, because Windows takes care of it.
+    if ($Plan.Account.EndsWith('$')) { Set-Attribute $process @{ identityType = 'SpecificUser'; userName = $Plan.Account } }
+    else { Set-Attribute $process @{ identityType = 'ApplicationPoolIdentity' } }
     $restart = $pool.GetChildElement('recycling').GetChildElement('periodicRestart')
-    $restart.SetAttributeValue('time', [TimeSpan]::Zero)
+    Set-Attribute $restart @{ time = [TimeSpan]::Zero }
     $restart.GetCollection('schedule').Clear()
 
     # They end up in applicationHost.config, which only administrators can read. An application sees only its own.
@@ -76,8 +73,7 @@ function Set-Pool($Manager, $Plan, [string[]]$Variables) {
     }
     foreach ($key in $values.Keys) {
         $element = $collection.CreateElement('add')
-        $element.SetAttributeValue('name', $key)
-        $element.SetAttributeValue('value', $values[$key])
+        Set-Attribute $element @{ name = $key; value = $values[$key] }
         $null = $collection.Add($element)
     }
 }
@@ -85,33 +81,30 @@ function Set-Pool($Manager, $Plan, [string[]]$Variables) {
 function Set-Site($Manager, $Plan) {
     $site = $Manager.Sites[$Plan.Name]
     if ($null -eq $site) { $site = $Manager.Sites.Add($Plan.Name, 'http', "*:80:$($Plan.HostName)", $Plan.SiteFolder) }
-    $site.SetAttributeValue('serverAutoStart', $true)
+    Set-Attribute $site @{ serverAutoStart = $true }
     $bindings = $site.GetCollection('bindings')
     $bindings.Clear()
-    foreach ($protocol in @('http') + @(if ($Plan.Certificate) { 'https' })) {
+    $wanted = @(@{ protocol = 'http'; bindingInformation = "*:80:$($Plan.HostName)" })
+    # sslFlags 1: the certificate belongs to the name, so that several sites can share port 443 (SNI).
+    if ($Plan.Certificate) { $wanted += @{ protocol = 'https'; bindingInformation = "*:443:$($Plan.HostName)"; sslFlags = 1 } }
+    foreach ($values in $wanted) {
         $binding = $bindings.CreateElement('binding')
-        $binding.SetAttributeValue('protocol', $protocol)
-        $binding.SetAttributeValue('bindingInformation', "*:$(if ($protocol -eq 'https') { 443 } else { 80 }):$($Plan.HostName)")
-        # The certificate belongs to the name, so that several sites can share port 443 (SNI).
-        if ($protocol -eq 'https') { $binding.SetAttributeValue('sslFlags', 1) }
+        Set-Attribute $binding $values
         $null = $bindings.Add($binding)
     }
     $application = $site.Applications['/']
     $application.ApplicationPoolName = $Plan.Name
     $application.VirtualDirectories['/'].PhysicalPath = $Plan.SiteFolder
-    $application.SetAttributeValue('preloadEnabled', $true)
+    Set-Attribute $application @{ preloadEnabled = $true }
 
     # IIS only redirects to HTTPS together with the header Strict-Transport-Security. Five minutes, so that a mistake with the
     # certificate does not lock anybody out for long. An application that is sure sends its own header.
-    $hsts = $site.GetChildElement('hsts')
-    $hsts.SetAttributeValue('enabled', [bool]$Plan.Certificate)
-    $hsts.SetAttributeValue('max-age', 300)
-    $hsts.SetAttributeValue('redirectHttpToHttps', [bool]$Plan.Certificate)
+    $https = [bool]$Plan.Certificate
+    Set-Attribute $site.GetChildElement('hsts') @{ enabled = $https; 'max-age' = 300; redirectHttpToHttps = $https }
 
     # Otherwise files are read as IUSR, an account that all sites share. Empty means the account of the pool.
-    $anonymous = $Manager.GetApplicationHostConfiguration().GetSection($AnonymousSection, $Plan.Name)
-    $anonymous.SetAttributeValue('enabled', $true)
-    $anonymous.SetAttributeValue('userName', '')
+    $section = 'system.webServer/security/authentication/anonymousAuthentication'
+    Set-Attribute $Manager.GetApplicationHostConfiguration().GetSection($section, $Plan.Name) @{ enabled = $true; userName = '' }
 }
 
 # The names that this site has a certificate for, before a change.
@@ -144,7 +137,7 @@ function Remove-Certificate([string[]]$Names) {
 # The site is gone by now, so a folder that cannot be changed is no reason to stop: returns a note for each one.
 function Revoke-SiteAccess($Plan) {
     if (-not $Plan.Account.StartsWith('IIS AppPool\')) { return }
-    $sid = [System.Security.Principal.SecurityIdentifier](Get-AccountSid $Plan.Account)
+    $sid = [Security.Principal.SecurityIdentifier](Get-AccountSid $Plan.Account)
     $parent = Split-Path $Plan.SiteFolder -Parent
     $versions = if ($parent -and (Split-Path $parent -Leaf) -eq 'releases') {
         Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
@@ -153,11 +146,11 @@ function Revoke-SiteAccess($Plan) {
         # The application could have put a link in the place of its folder.
         try {
             if (-not (Test-Path -LiteralPath $path) -or (Test-Link $path)) { continue }
-            $acl = [System.IO.Directory]::GetAccessControl($path, 'Access')
-            $rules = $acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier])
+            $acl = [IO.Directory]::GetAccessControl($path, 'Access')
+            $rules = $acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])
             if (@($rules | Where-Object { $_.IdentityReference -eq $sid })) {
                 $acl.PurgeAccessRules($sid)
-                [System.IO.Directory]::SetAccessControl($path, $acl)
+                [IO.Directory]::SetAccessControl($path, $acl)
             }
         } catch {
             # Not icacls: it does nothing, without an error, for an account that Windows does not know any more.
@@ -197,11 +190,10 @@ function Invoke-Action([string]$Action, [string]$Name) {
     switch ($Action) {
         'look' { return Get-Overview $manager }
         'set' {
-            $folder = Get-InstallFolder $Name
-            $plan = Read-Plan (Join-Path $folder 'service.json')
+            $plan = Get-InstalledPlan $Name
             $before = @(Get-SiteHost $manager $Name)
             Grant-SiteAccess $plan
-            Set-Pool $manager $plan @(Read-EnvFile (Join-Path $folder 'variables.env'))
+            Set-Pool $manager $plan @(Read-EnvFile (Join-Path (Get-InstallFolder $Name) 'variables.env'))
             Set-Site $manager $plan
             $manager.CommitChanges()
             if ($plan.Certificate) { Set-Certificate $plan }
@@ -209,7 +201,7 @@ function Invoke-Action([string]$Action, [string]$Name) {
             return [pscustomobject]@{ SiteId = (New-Object Microsoft.Web.Administration.ServerManager).Sites[$Name].Id }
         }
         'remove' {
-            $plan = Read-Plan (Join-Path (Get-InstallFolder $Name) 'service.json')
+            $plan = Get-InstalledPlan $Name
             # Also the name from the plan, because a first try can have ended after the site was gone.
             $before = @(Get-SiteHost $manager $Name) + @(if ($plan.Certificate) { $plan.HostName }) | Sort-Object -Unique
             $site = $manager.Sites[$Name]
@@ -232,7 +224,7 @@ function Invoke-Action([string]$Action, [string]$Name) {
             $state = Get-IisState 'ApplicationPools' $Name
             if ('missing', 'Stopped' -contains $state) { return }
             if ($state -ne 'Stopping') { $null = $manager.ApplicationPools[$Name].Stop() }
-            Wait-PoolState $Name 'Stopped' ((Read-Plan (Join-Path (Get-InstallFolder $Name) 'service.json')).StopTimeout + 20)
+            Wait-PoolState $Name 'Stopped' ((Get-InstalledPlan $Name).StopTimeout + 20)
         }
         'state' {
             $state = Get-IisState 'ApplicationPools' $Name
@@ -249,7 +241,7 @@ function Invoke-Action([string]$Action, [string]$Name) {
     }
 }
 
-if ($Action -ne 'look' -and $Name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') { throw 'iis.ps1 needs the name of a service.' }
+if ($Action -ne 'look' -and -not (Test-Name $Name)) { throw 'iis.ps1 needs the name of a service.' }
 try {
     $result = Invoke-Action $Action $Name
     if ($result) { $result | ConvertTo-Json -Depth 5 -Compress }

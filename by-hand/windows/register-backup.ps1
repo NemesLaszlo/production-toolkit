@@ -49,16 +49,16 @@ try {
     $Folder = Resolve-Existing $Folder 'folder'
     Assert-Administrator
     # The letter of a share belongs to whoever is signed in. The system does not have it.
-    if ($Target -match '\A[A-Za-z]:' -and "$((New-Object System.IO.DriveInfo $Target.Substring(0, 1)).DriveType)" -eq 'Network') {
+    if ($Target -match '\A[A-Za-z]:' -and "$((New-Object IO.DriveInfo $Target.Substring(0, 1)).DriveType)" -eq 'Network') {
         Stop-Check "The task cannot see the drive $($Target.Substring(0, 2)). Name the share itself, such as \\backup.example.com\my-app"
     }
     $base = Split-Path $Folder -Parent
     $script = Join-Path $base 'backup.ps1'
     if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { Stop-Check "There is no $script. Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'" }
     # An older copy would refuse the value, and every backup would fail.
-    if ($Report -and [System.IO.File]::ReadAllText($script) -notmatch '\[string\]\$Report') { Stop-Check "$script is older than -Report. Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'" }
+    if ($Report -and [IO.File]::ReadAllText($script) -notmatch '\[string\]\$Report') { Stop-Check "$script is older than -Report. Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'" }
     # The system runs this file, so nobody else may change it.
-    Assert-SafePath $base, $script
+    Assert-FolderSafety $base, $script
     $task = "$Name-backup"
     $old = Get-ScheduledTask -TaskPath '\' -TaskName $task -ErrorAction SilentlyContinue
     if ($old -and "$(@($old.Actions)[0].Arguments)" -notmatch '\\backup\.ps1(?:"|\s|\z)') { Stop-Check "There is a task $task already that does something else." }

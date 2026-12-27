@@ -38,7 +38,7 @@ public static class PtkNative {
     [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr security, string name);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int type, ref ExtendedLimits limits, int size);
-    [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
     // A program inherits whether it hears Ctrl+C, so this comes before it is started.
     public static void HearCtrlC() { SetConsoleCtrlHandler(IntPtr.Zero, false); }
@@ -56,8 +56,6 @@ public static class PtkNative {
         SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(ExtendedLimits)));
         return job;
     }
-
-    public static bool AddToJob(IntPtr job, IntPtr process) { return AssignProcessToJobObject(job, process); }
 }
 '@
 
@@ -69,12 +67,12 @@ function Write-LogByte([byte[]]$Bytes, [int]$Count) {
         }
     }
     # Opened for every write, so that an administrator can look at the file, copy it or delete it at any time.
-    $stream = New-Object System.IO.FileStream($LogFile, 'Append', 'Write', ([System.IO.FileShare]'ReadWrite, Delete'))
+    $stream = New-Object IO.FileStream($LogFile, 'Append', 'Write', ([IO.FileShare]'ReadWrite, Delete'))
     try { $stream.Write($Bytes, 0, $Count) } finally { $stream.Dispose() }
 }
 
 function Write-Note([string]$Text) {
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes("$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) [toolkit] $Text`r`n")
+    $bytes = [Text.Encoding]::UTF8.GetBytes("$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) [toolkit] $Text`r`n")
     Write-LogByte $bytes $bytes.Length
 }
 
@@ -83,7 +81,7 @@ function Write-State([string]$State, [int]$Starts, [int]$ProcessId = 0, $ExitCod
     $text = [ordered]@{ State = $State; Starts = $Starts; ProcessId = $ProcessId; ExitCode = $ExitCode; Time = [DateTime]::Now.ToString('s') } | ConvertTo-Json
     # Somebody can be reading the file at this moment. A service that keeps running writes no other state, so this one must not get lost.
     for ($i = 0; $i -lt 20; $i++) {
-        try { [System.IO.File]::WriteAllText($StateFile, $text); return } catch { Write-Verbose "$_" }
+        try { [IO.File]::WriteAllText($StateFile, $text); return } catch { Write-Verbose "$_" }
         Start-Sleep -Milliseconds 100
     }
 }
@@ -92,16 +90,16 @@ function Write-State([string]$State, [int]$Starts, [int]$ProcessId = 0, $ExitCod
 # interrupts. $Since is that moment.
 function Test-StopRequest {
     try {
-        return [System.IO.File]::GetLastWriteTimeUtc($RequestFile) -ge $Since -and [System.IO.File]::ReadAllText($RequestFile) -eq 'stop'
+        return [IO.File]::GetLastWriteTimeUtc($RequestFile) -ge $Since -and [IO.File]::ReadAllText($RequestFile) -eq 'stop'
     } catch { return $false } # no request, or somebody writes it at this moment
 }
 
 # After NO_RESTART_EXIT_CODE, the service waits until somebody starts it or the computer again.
 function Test-GivenUp {
     try {
-        $time = [System.IO.File]::GetLastWriteTimeUtc($StateFile)
-        if ($time -lt $Since -or $time -lt [System.IO.File]::GetLastWriteTimeUtc($RequestFile)) { return $false }
-        return ([System.IO.File]::ReadAllText($StateFile) | ConvertFrom-Json).State -eq 'failed'
+        $time = [IO.File]::GetLastWriteTimeUtc($StateFile)
+        if ($time -lt $Since -or $time -lt [IO.File]::GetLastWriteTimeUtc($RequestFile)) { return $false }
+        return ([IO.File]::ReadAllText($StateFile) | ConvertFrom-Json).State -eq 'failed'
     } catch { return $false }
 }
 
@@ -114,7 +112,7 @@ function Wait-Second([int]$Seconds) {
 function Wait-Docker($Plan, [int]$Starts) {
     $waited = 0
     while (-not (Test-StopRequest)) {
-        if ((Invoke-Tool $Plan.Program @('version', '--format', '{{.Server.Version}}') (Get-DockerEnvironment $Plan)).Code -eq 0) { return }
+        if ((Invoke-Docker $Plan 'version', '--format', '{{.Server.Version}}').Code -eq 0) { return }
         if ($waited % 300 -eq 0) { Write-Note 'Waiting for the Docker engine' }
         Write-State 'waiting for Docker' $Starts
         Wait-Second 5
@@ -136,8 +134,8 @@ function Start-Program($Plan, $Job) {
     $docker = Get-DockerEnvironment $Plan
     foreach ($name in $docker.Keys) { $info.EnvironmentVariables[$name] = $docker[$name] }
     if ($null -ne $Job) { [PtkNative]::HearCtrlC() }
-    $process = [System.Diagnostics.Process]::Start($info)
-    if ($null -ne $Job) { $null = [PtkNative]::AddToJob($Job, $process.Handle) }
+    $process = [Diagnostics.Process]::Start($info)
+    if ($null -ne $Job) { $null = [PtkNative]::AssignProcessToJobObject($Job, $process.Handle) }
     return $process
 }
 
@@ -164,8 +162,8 @@ function Invoke-Program($Plan, $Job, [int]$Starts) {
     $reads = @(0, 1 | ForEach-Object { $streams[$_].ReadAsync($buffers[$_], 0, 65536) })
 
     while ($true) {
-        $open = [System.Threading.Tasks.Task[]]@($reads | Where-Object { $_ })
-        if ($open.Length) { $null = [System.Threading.Tasks.Task]::WaitAny($open, 500) } else { $null = $process.WaitForExit(500) }
+        $open = [Threading.Tasks.Task[]]@($reads | Where-Object { $_ })
+        if ($open.Length) { $null = [Threading.Tasks.Task]::WaitAny($open, 500) } else { $null = $process.WaitForExit(500) }
         foreach ($i in 0, 1) {
             if (-not $reads[$i] -or -not $reads[$i].IsCompleted) { continue }
             $count = if ($reads[$i].Status -eq 'RanToCompletion') { $reads[$i].Result } else { 0 }
@@ -189,7 +187,7 @@ function Invoke-Program($Plan, $Job, [int]$Starts) {
         if ($killAt) {
             if ($now -gt $killAt) {
                 Write-Note 'It did not stop in time and is ended now'
-                $null = Invoke-Tool "$env:SystemRoot\System32\taskkill.exe" @('/PID', "$($process.Id)", '/T', '/F')
+                $null = Invoke-Tool "$System32\taskkill.exe" @('/PID', "$($process.Id)", '/T', '/F')
                 $killAt = $now.AddSeconds(10)
             }
         } elseif (Test-StopRequest) {

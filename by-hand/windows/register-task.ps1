@@ -32,14 +32,14 @@ $code = 2
 try {
     Assert-AppName $Name
     $Start = Resolve-Existing $Start 'file'
-    if ([System.IO.Path]::GetExtension($Start) -ne '.cmd') { Stop-Check "$Start is not a .cmd file." }
+    if ([IO.Path]::GetExtension($Start) -ne '.cmd') { Stop-Check "$Start is not a .cmd file." }
     Assert-Administrator
     $folder = Split-Path $Start -Parent
     $release = Join-Path $folder "releases\$(Get-StartVersion $Start)"
     if (-not (Test-Path -LiteralPath $release -PathType Container)) { Stop-Check "$Start names a version that has no folder: $release" }
     $runtime = Get-Runtime $Start
     if ($runtime -and -not (Test-Path -LiteralPath $runtime -PathType Leaf)) { Stop-Check "The last line of $Start names a program that is not there: $runtime" }
-    Assert-SafePath (@($folder, $Start, $release) + @($runtime | Where-Object { $_ }))
+    Assert-FolderSafety (@($folder, $Start, $release) + @($runtime | Where-Object { $_ }))
     $old = Get-StartFile $Name
     if ($old -and $old -ne $Start) { Stop-Check "There is a task $Name already, and it runs $old" }
     $user = if ($Account) { Get-TaskAccount $Account } else { Get-CurrentAccount $Name }
@@ -48,20 +48,12 @@ try {
     }
     if ($runtime -and -not (Test-CanRead $runtime $user.Sid)) { Stop-Check "$($user.Name) cannot read $runtime. Install it for all users, below C:\Program Files." }
 
-    # Windows ignores the trigger of every minute while the program runs. After a crash, it brings the program back. "If the task
-    # fails, restart" does not: it is about tasks that could not be started.
-    $again = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
-    # The defaults are made for small chores: they end a task after three days and on battery power, and give it a low priority.
-    $settings = @{
-        MultipleInstances = 'IgnoreNew'; ExecutionTimeLimit = [TimeSpan]::Zero; Priority = 5; StartWhenAvailable = $true
-        AllowStartIfOnBatteries = $true; DontStopIfGoingOnBatteries = $true; DontStopOnIdleEnd = $true
-    }
     $task = @{
         TaskPath = '\'
         TaskName = $Name
-        Action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument "/d /c `"`"$Start`"`""
-        Trigger = (New-ScheduledTaskTrigger -AtStartup), $again
-        Settings = New-ScheduledTaskSettingsSet @settings
+        Action = New-ScheduledTaskAction -Execute "$System32\cmd.exe" -Argument "/d /c `"`"$Start`"`""
+        Trigger = New-ServiceTrigger
+        Settings = New-TaskSetting
     }
     switch ($user.Kind) {
         'service' { $task.Principal = New-ScheduledTaskPrincipal -UserId $user.Sid -LogonType ServiceAccount }
@@ -72,7 +64,7 @@ try {
     }
     $code = 1
     if ($old) { Stop-Program $Name $old }
-    if ($user.Kind -eq 'local') { Set-LocalUser -SID $user.Sid -Password (New-Object System.Net.NetworkCredential '', $task.Password).SecurePassword -ErrorAction Stop }
+    if ($user.Kind -eq 'local') { Set-LocalUser -SID $user.Sid -Password (New-Object Net.NetworkCredential '', $task.Password).SecurePassword -ErrorAction Stop }
     $null = Register-ScheduledTask @task -Force
     Start-Program $Name
     $code = 0

@@ -35,7 +35,7 @@ param([string]$Name, [string]$Address, [string]$Port)
 function Test-Folder([string[]]$Paths) {
     $found = @($Paths | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
     if (-not $found) { return }
-    try { Assert-SafePath $found } catch [System.InvalidOperationException] {
+    try { Assert-FolderSafety $found } catch [InvalidOperationException] {
         $first, $rest = $_.Exception.Message -split '\r?\n'
         Write-Fix $first $rest
         return
@@ -47,10 +47,7 @@ function Test-Folder([string[]]$Paths) {
 function Test-SecretFile([string]$Folder, [string]$Account) {
     foreach ($file in 'secrets.json', 'settings.env') {
         $path = Join-Path $Folder $file
-        if (-not (Test-Path -LiteralPath $path)) { continue }
-        $readers = Get-SecretReader ([pscustomobject]@{ Type = 'program'; SecretFile = $path; Account = $Account })
-        if ($readers) { Write-Fix "Other accounts can read ${path}: $($readers.Names)" @($readers.Commands | ForEach-Object { "Run: $_" }) }
-        else { Write-Ok "Only administrators and the application can read $path" }
+        if (Test-Path -LiteralPath $path) { Test-SecretReader ([pscustomobject]@{ Type = 'program'; SecretFile = $path; Account = $Account }) ' and the application' }
     }
 }
 
@@ -68,8 +65,7 @@ function Test-RunAccount([string]$Account, [string]$Todo) {
         Write-Look "It runs as $Account. Who is an administrator could not be read" 'It must not be in this list: net.exe localgroup (Get-LocalGroup -SID S-1-5-32-544).Name'
         return
     }
-    if ($members -contains $sid) { Write-Fix "It runs as $Account, an administrator, who may do everything on this server" $Todo }
-    else { Write-Ok "It runs as $Account" }
+    Write-Check ($members -notcontains $sid) "It runs as $Account" "It runs as $Account, an administrator, who may do everything on this server" $Todo
 }
 
 function Test-ProgramPort([int[]]$Ports) {
@@ -100,10 +96,8 @@ function Get-ServiceFolder([string]$Path) {
 function Test-WindowsService([string]$Name, $Service, [string]$Folder, [string]$Port) {
     $guide = 'docs/by-hand/windows-service.md'
     $key = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
-    if ($Service.State -eq 'Running') { Write-Ok 'It runs' }
-    else { Write-Fix 'It does not run' "Run: Start-Service $Name. When that fails, the event log says why: $guide, step 6 of the service" }
-    if ($Service.StartMode -eq 'Auto') { Write-Ok 'It starts with the server' }
-    else { Write-Fix 'It does not start with the server' "Run: Set-Service $Name -StartupType Automatic" }
+    Write-Check ($Service.State -eq 'Running') 'It runs' 'It does not run' "Run: Start-Service $Name. When that fails, the event log says why: $guide, step 6 of the service"
+    Write-Check ($Service.StartMode -eq 'Auto') 'It starts with the server' 'It does not start with the server' "Run: Set-Service $Name -StartupType Automatic"
 
     # SERVICE_FAILURE_ACTIONS: the number of actions at 12, and from 20 on two numbers for each, what to do and after how long. 1 is a
     # restart. Windows repeats the last action, so a 0 at the end means that it gives up.
@@ -112,7 +106,7 @@ function Test-WindowsService([string]$Name, $Service, [string]$Folder, [string]$
             $end = [Math]::Min($bytes.Count, 20 + 8 * [BitConverter]::ToInt32($bytes, 12))
             for ($i = 20; $i + 8 -le $end; $i += 8) { [BitConverter]::ToInt32($bytes, $i) }
         })
-    if (-not $actions -or @($actions | Where-Object { $_ -ne 1 }).Count) {
+    if (-not $actions -or @($actions -ne 1).Count) {
         Write-Fix 'Windows does not start it again after every crash' "Run: sc.exe failure $Name reset= 86400 actions= restart/5000/restart/5000/restart/5000", "Then: sc.exe failureflag $Name 1"
     } elseif ((Get-PlanValue $key 'FailureActionsOnNonCrashFailures' 0) -ne 1) {
         Write-Fix 'Windows starts it again after a crash, but not when it ends with an error' "Run: sc.exe failureflag $Name 1"
@@ -137,9 +131,8 @@ function Test-WindowsService([string]$Name, $Service, [string]$Folder, [string]$
     }
 
     $names = @(Get-SecretName @(Get-PlanValue $key 'Environment' @()))
-    if ($names) {
-        Write-Fix "These look like secrets, and every user of the server can read them in the registry: $($names -join ', ')" "Move them to a file that only the service can read: $guide, step 3 of the service"
-    } else { Write-Ok 'No secret in its environment variables' }
+    Write-Check (-not $names) 'No secret in its environment variables' `
+        "These look like secrets, and every user of the server can read them in the registry: $($names -join ', ')" "Move them to a file that only the service can read: $guide, step 3 of the service"
     if ($Folder) { Test-SecretFile $Folder $account }
 
     Test-ProgramPort @(if ($Port) { $Port } elseif ($Service.ProcessId) {
@@ -157,13 +150,12 @@ function Test-ProgramTask([string]$Name, [string]$File, [string]$Port) {
     $task = Get-ScheduledTask -TaskPath '\' -TaskName $Name
     if ("$($task.State)" -eq 'Disabled') { Write-Fix 'It is switched off, also after a restart of the server' "Run: Enable-ScheduledTask $Name; Start-ScheduledTask $Name" }
     else {
-        if ("$($task.State)" -eq 'Running') { Write-Ok 'It runs' }
-        else { Write-Fix 'It does not run' "The end of its log says why: Get-Content '$folder\logs\output.log' -Tail 20" }
+        Write-Check ("$($task.State)" -eq 'Running') 'It runs' 'It does not run' "The end of its log says why: Get-Content '$folder\logs\output.log' -Tail 20"
         $triggers = @($task.Triggers | Where-Object { $_.Enabled })
-        if (@($triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' })) { Write-Ok 'It starts with the server' }
-        else { Write-Fix 'It does not start with the server' $again }
-        if (@($triggers | Where-Object { $_.Repetition -and $_.Repetition.Interval })) { Write-Ok 'Windows starts it again after a crash' }
-        else { Write-Fix 'Windows does not start it again after a crash' $again }
+        $boot = $triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }
+        Write-Check ($null -ne $boot) 'It starts with the server' 'It does not start with the server' $again
+        $repeat = $triggers | Where-Object { $_.Repetition -and $_.Repetition.Interval }
+        Write-Check ($null -ne $repeat) 'Windows starts it again after a crash' 'Windows does not start it again after a crash' $again
     }
 
     $account = Get-FullAccount $task.Principal.UserId
@@ -179,9 +171,9 @@ function Test-ProgramTask([string]$Name, [string]$File, [string]$Port) {
         $version = Get-StartVersion $File
         $release = Join-Path $folder "releases\$version"
         $paths += $release, (Get-Runtime $File)
-        if (Test-Path -LiteralPath $release -PathType Container) { Write-Ok "Each version has a folder of its own, so going back is possible. It runs $version" }
-        else { Write-Fix "$File names a version that has no folder: $release" 'Copy the version there: docs/by-hand/windows-service.md' }
-    } catch [System.InvalidOperationException] { Write-Fix $_.Exception.Message 'See: docs/by-hand/windows-service.md, "The file that starts it"' }
+        Write-Check (Test-Path -LiteralPath $release -PathType Container) "Each version has a folder of its own, so going back is possible. It runs $version" `
+            "$File names a version that has no folder: $release" 'Copy the version there: docs/by-hand/windows-service.md'
+    } catch [InvalidOperationException] { Write-Fix $_.Exception.Message 'See: docs/by-hand/windows-service.md, "The file that starts it"' }
     Test-Folder $paths
     Test-ProgramReader $folder $release $account
     Test-SecretFile $folder $account
@@ -191,9 +183,6 @@ function Test-ProgramTask([string]$Name, [string]$File, [string]$Port) {
 # ----------------------------------------------------------------------------------------------------------------------
 # A site in IIS
 # ----------------------------------------------------------------------------------------------------------------------
-
-# The folder with the version that runs
-function Get-SiteFolder([string]$Name) { return [Environment]::ExpandEnvironmentVariables((Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath')) }
 
 function Test-IisSite([string]$Name, [string]$Folder) {
     $guide = 'docs/by-hand/iis.md'
@@ -209,10 +198,11 @@ function Test-IisSite([string]$Name, [string]$Folder) {
         if ((Invoke-AppCmd ($ofSite + '/text:serverAutoStart')) -ne 'true') { "& '$AppCmd' set site $Name /serverAutoStart:true" }
         if ((Invoke-AppCmd ($ofPool + '/text:autoStart')) -ne 'true') { "& '$AppCmd' set apppool $pool /autoStart:true" }
     )
-    if ($off) { Write-Fix 'It does not start with the server' @($off | ForEach-Object { "Run: $_" }) } else { Write-Ok 'It starts with the server' }
+    Write-Check (-not $off) 'It starts with the server' 'It does not start with the server' @($off | ForEach-Object { "Run: $_" })
 
     $identity = Invoke-AppCmd ($ofPool + '/text:processModel.identityType')
     $user = "$(if ($identity -eq 'SpecificUser') { Invoke-AppCmd ($ofPool + '/text:processModel.userName') })"
+    $account = if ($user) { $user } else { "IIS AppPool\$pool" }
     $others = @((Invoke-AppCmd 'list', 'app', "/apppool.name:$pool", '/text:app.name') -split '\r?\n' | Where-Object { $_ -and $_ -notlike "$Name/*" })
     # Nobody knows the password of a managed account, whose name ends in $.
     if ($identity -ne 'ApplicationPoolIdentity' -and $user -notmatch '\$\z') {
@@ -220,16 +210,15 @@ function Test-IisSite([string]$Name, [string]$Folder) {
             "Run: & '$AppCmd' set apppool $pool /processModel.identityType:ApplicationPoolIdentity", "Then give it its rights: $guide, step 6"
     } elseif ($others) {
         Write-Fix "Its application pool also runs others, which can read its files and secrets: $($others -join ', ')" "Give it a pool of its own: $guide, steps 5, 6 and 8"
-    } else { Write-Ok "It runs as $(if ($user) { $user } else { "IIS AppPool\$pool" }), an account that no other site uses" }
+    } else { Write-Ok "It runs as $account, an account that no other site uses" }
 
-    $account = if ($user) { $user } else { "IIS AppPool\$pool" }
     if ($Folder -match '\A([A-Za-z]:\\.+)\\releases\\([^\\]+)\\?\z') {
         $base = $Matches[1]
         Write-Ok "Each version has a folder of its own, so going back is possible. It runs $($Matches[2])"
         Test-Folder $base, $Folder
         # The files of a site without a program are public anyway.
         $config = Join-Path $Folder 'web.config'
-        if ((Test-Path -LiteralPath $config) -and [System.IO.File]::ReadAllText($config) -match '<aspNetCore\b') { Test-ProgramReader $base $Folder $account }
+        if ((Test-Path -LiteralPath $config) -and [IO.File]::ReadAllText($config) -match '<aspNetCore\b') { Test-ProgramReader $base $Folder $account }
         Test-SecretFile $base $account
     } else {
         Write-Fix "The site leads to $Folder, so there is no way back after an update" "Put each version into a folder of its own, such as C:\Program Files\$Name\releases\1.0.0: $guide, steps 4 and 8"
@@ -243,7 +232,7 @@ function Test-IisSite([string]$Name, [string]$Folder) {
 
 # Best effort: not every certificate says where its list of revoked ones is, and not every server reaches this list.
 function Invoke-Curl([string[]]$Arguments) {
-    return Invoke-Tool (Join-Path $env:SystemRoot 'System32\curl.exe') (@('--silent', '--show-error', '--noproxy', '*', '--max-time', '10', '--output', 'NUL', '--ssl-revoke-best-effort') + $Arguments)
+    return Invoke-Tool "$System32\curl.exe" (@('--silent', '--show-error', '--noproxy', '*', '--max-time', '10', '--output', 'NUL', '--ssl-revoke-best-effort') + $Arguments)
 }
 
 function Test-Address([string]$Address) {
@@ -268,12 +257,12 @@ function Test-Address([string]$Address) {
     if ($here) { Write-Look "$Address does not work from here: $($public.Error)" 'IIS on this server answers. Many networks do not let a server reach its own public address: ask from another computer' }
     $end = Get-CertificateEnd $url.Host $server $url.Port
     $day = $end.ToString('yyyy-MM-dd')
-    if ($end -gt [DateTime]::Now.AddDays(14)) { Write-Ok "The certificate is good until $day" }
-    else { Write-Fix "The certificate ends on $day" 'Import a new one: docs/by-hand/iis.md, step 13, or docs/by-hand/windows-service.md#a-new-certificate' }
+    Write-Check ($end -gt [DateTime]::Now.AddDays(14)) "The certificate is good until $day" "The certificate ends on $day" `
+        'Import a new one: docs/by-hand/iis.md, step 13, or docs/by-hand/windows-service.md#a-new-certificate'
     if ($url.Port -ne 443) { return }
     $next = (Invoke-Curl ($direct + '--write-out', '%{redirect_url}', "http://$($url.Host)/")).Output
-    if ($next -like 'https://*') { Write-Ok "http://$($url.Host) leads to HTTPS" }
-    else { Write-Fix "http://$($url.Host) does not lead to HTTPS" 'See: docs/by-hand/iis.md, step 9, or docs/by-hand/windows-service.md#3-create-the-site' }
+    Write-Check ($next -like 'https://*') "http://$($url.Host) leads to HTTPS" "http://$($url.Host) does not lead to HTTPS" `
+        'See: docs/by-hand/iis.md, step 9, or docs/by-hand/windows-service.md#3-create-the-site'
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -324,7 +313,7 @@ try {
     }
 
     Write-Host "$Name, $(if ($service) { 'a Windows service' } elseif ($site) { 'a site in IIS' } else { 'a scheduled task' })"
-    $folder = if ($service) { Get-ServiceFolder $service.PathName } elseif ($site) { Get-SiteFolder $Name } else { Split-Path $start -Parent }
+    $folder = if ($service) { Get-ServiceFolder $service.PathName } elseif ($site) { [Environment]::ExpandEnvironmentVariables((Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath')) } else { Split-Path $start -Parent }
     $count = & {
         if ($service) { Test-WindowsService $Name $service $folder $Port } elseif ($site) { Test-IisSite $Name $folder } else { Test-ProgramTask $Name $start $Port }
         Write-Host ''

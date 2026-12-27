@@ -35,7 +35,7 @@ if (-not $Worker) {
         exit 2
     }
     # The other process keeps the file open while it works.
-    try { [System.IO.File]::Delete($log) } catch [System.IO.IOException] {
+    try { [IO.File]::Delete($log) } catch [IO.IOException] {
         Write-Host 'ERROR: another deployment runs at the moment'
         exit 2
     }
@@ -53,7 +53,7 @@ if (-not $Worker) {
         $running = Get-Process -Id $started.ProcessId -ErrorAction SilentlyContinue
         if ($running) { Start-Sleep -Milliseconds 500 }
         if (Test-Path -LiteralPath $log) {
-            $reader = New-Object System.IO.StreamReader([System.IO.File]::Open($log, 'Open', 'Read', 'ReadWrite, Delete'))
+            $reader = New-Object IO.StreamReader([IO.File]::Open($log, 'Open', 'Read', 'ReadWrite, Delete'))
             $text = $reader.ReadToEnd()
             $reader.Dispose()
             if ($text.Length -gt $output.Length) { [Console]::Out.Write($text.Substring($output.Length)) }
@@ -66,8 +66,8 @@ if (-not $Worker) {
 }
 
 # Nobody else can write to the file, so a second deployment stops here.
-try { $stream = [System.IO.File]::Open($log, 'Create', 'Write', 'Read') } catch { exit 2 }
-$writer = New-Object System.IO.StreamWriter($stream)
+try { $stream = [IO.File]::Open($log, 'Create', 'Write', 'Read') } catch { exit 2 }
+$writer = New-Object IO.StreamWriter($stream)
 $writer.AutoFlush = $true
 $code = 1
 try {

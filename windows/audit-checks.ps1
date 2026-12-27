@@ -7,6 +7,9 @@ function Write-Ok([string]$Text) { return [pscustomobject]@{ Kind = 'ok'; Text =
 function Write-Fix([string]$Text, [string[]]$Todo) { return [pscustomobject]@{ Kind = 'FIX'; Text = $Text; Todo = $Todo } }
 function Write-Look([string]$Text, [string[]]$Todo) { return [pscustomobject]@{ Kind = 'LOOK'; Text = $Text; Todo = $Todo } }
 
+# Write-Ok when it is $Good, and Write-Fix otherwise
+function Write-Check($Good, [string]$Ok, [string]$Wrong, [string[]]$Todo) { if ($Good) { Write-Ok $Ok } else { Write-Fix $Wrong $Todo } }
+
 # Returns how many there were to fix, and to look at.
 function Show-Finding {
     param([Parameter(ValueFromPipeline)]$Finding)
@@ -29,6 +32,13 @@ function Get-SecretName([string[]]$Variables) {
     }
 }
 
+# $Readers: who can read it besides administrators, when all is well
+function Test-SecretReader($Plan, [string]$Readers) {
+    $others = Get-SecretReader $Plan
+    if ($others) { Write-Fix "Other accounts can read $($Plan.SecretFile): $($others.Names)" @($others.Commands | ForEach-Object { "Run: $_" }) }
+    else { Write-Ok "Only administrators$Readers can read $($Plan.SecretFile)" }
+}
+
 # Whoever reaches one of these ports from outside goes past HTTPS.
 function Test-Port([int[]]$Ports, [string]$Todo) {
     $open = @(Get-NetTCPConnection -State Listen -LocalPort $Ports -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -notmatch '^(127\.|::1$|::ffff:127\.)' })
@@ -46,7 +56,7 @@ function Get-CloseCommand([string]$Folder, [string]$Release, [string]$Account, [
     $sid = if (-not $Installed) { try { Get-AccountSid $Account } catch { '' } }
     if ($sid -and 'S-1-5-18', 'S-1-5-32-544' -notcontains $sid) {
         $own = foreach ($path in @($Folder) + @(if ($Release -ne $Folder) { Split-Path $Release -Parent })) {
-            (Get-Acl -LiteralPath $path).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $sid }
+            Get-AccessRule $path -Own | Where-Object { $_.IdentityReference.Value -eq $sid }
         }
         if (-not $own) { $arguments += "*${sid}:(OI)(CI)RX" }
     }
@@ -63,7 +73,7 @@ function Get-CloseCommand([string]$Folder, [string]$Release, [string]$Account, [
 # install.ps1 has given the account its rights.
 function Test-ProgramReader([string]$Folder, [string]$Release, [string]$Account, [switch]$Installed) {
     if (-not $Release -or -not (Test-Path -LiteralPath $Release)) { return }
-    if (-not "$Release\".StartsWith("$Folder\", [StringComparison]::OrdinalIgnoreCase)) { $Folder = $Release }
+    if (-not (Test-Inside $Release $Folder)) { $Folder = $Release }
     $readers = @(Get-WideReader $Release | ForEach-Object { Get-AccountName $_ })
     if (-not $readers) { Write-Ok 'Ordinary users of this server cannot read the program'; return }
     Write-Fix "Every user of this server can read the program: $($readers -join ', ')" (@(Get-CloseCommand $Folder $Release $Account -Installed:$Installed | ForEach-Object { "Run: $_" }) +
@@ -83,17 +93,17 @@ function Test-Server([string[]]$Folders) {
 
     $drives = @($env:SystemDrive) + @($Folders | Where-Object { $_ -match '\A[A-Za-z]:' } | ForEach-Object { $_.Substring(0, 2) })
     foreach ($drive in $drives | ForEach-Object { $_.ToUpperInvariant() } | Select-Object -Unique) {
-        $disk = New-Object System.IO.DriveInfo $drive
+        $disk = New-Object IO.DriveInfo $drive
         if (-not $disk.IsReady) { continue }
         $free = [int](100 * $disk.AvailableFreeSpace / $disk.TotalSize)
-        if ($free -gt 20) { Write-Ok "$free % of the disk $drive is free" }
-        elseif ($drive -eq $env:SystemDrive) { Write-Fix "Only $free % of the disk $drive is free" 'Run: Dism.exe /Online /Cleanup-Image /StartComponentCleanup, and look for old versions, logs and images: docker system df' }
-        else { Write-Fix "Only $free % of the disk $drive is free" 'Look for old versions, logs and backups, or make the disk larger' }
+        $todo = if ($drive -eq $env:SystemDrive) { 'Run: Dism.exe /Online /Cleanup-Image /StartComponentCleanup, and look for old versions, logs and images: docker system df' }
+        else { 'Look for old versions, logs and backups, or make the disk larger' }
+        Write-Check ($free -gt 20) "$free % of the disk $drive is free" "Only $free % of the disk $drive is free" $todo
     }
 
     $time = Get-Service -Name W32Time -ErrorAction SilentlyContinue
-    if ($time -and "$($time.Status)" -eq 'Running') { Write-Ok 'The time service runs' }
-    else { Write-Fix 'The time service does not run: sign-ins and certificates can fail' 'Run: Set-Service W32Time -StartupType Automatic; Start-Service W32Time' }
+    Write-Check ($time -and "$($time.Status)" -eq 'Running') 'The time service runs' `
+        'The time service does not run: sign-ins and certificates can fail' 'Run: Set-Service W32Time -StartupType Automatic; Start-Service W32Time'
 
     # Docker brings this group along. Not every server has it.
     $members = @(try { Get-LocalGroupMember -Name 'docker-users' -ErrorAction Stop | ForEach-Object { $_.Name } } catch { Write-Verbose "$_" })

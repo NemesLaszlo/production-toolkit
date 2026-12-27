@@ -36,26 +36,25 @@ try {
     if (-not $file) { Stop-Check "There is no task $Name. Create it with register-task.ps1" }
     $file = Resolve-Existing $file 'file'
     $base = Split-Path $file -Parent
-    $plan = [pscustomobject]@{ Type = 'program'; HealthUrl = $Address }
     $app = [pscustomobject]@{
         Name = $Name
         Old = Get-StartVersion $file
         Releases = Join-Path $base 'releases'
+        Plan = [pscustomobject]@{ Type = 'program'; HealthUrl = $Address }
         Stop = { Stop-Program $Name $file }
         # Only while the program is stopped: cmd.exe reads the file line by line, and would go on in the wrong place.
         Set = {
             param($To)
-            $bytes = [System.IO.File]::ReadAllBytes($file)
+            $bytes = [IO.File]::ReadAllBytes($file)
             $encoding = Get-FileEncoding $bytes
-            [System.IO.File]::WriteAllBytes($file, $encoding.GetBytes(($encoding.GetString($bytes) -replace '(?im)^(set VERSION=)[^\r\n]*', "`${1}$To")))
+            [IO.File]::WriteAllBytes($file, $encoding.GetBytes(($encoding.GetString($bytes) -replace '(?im)^(set VERSION=)[^\r\n]*', "`${1}$To")))
         }
         Start = { Start-Program $Name }
-        Ask = { Test-Answer $plan }
         Log = {
             $log = Get-ChildItem (Join-Path $base 'logs') -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
             if ($log) { "The last lines of $($log.FullName):"; Get-Content -LiteralPath $log.FullName -Tail 20 }
         }
     }
-    $code = Invoke-Update $app $Version $Address $Seconds (Get-CommandText 'update-task.ps1')
+    $code = Invoke-Update $app $Version $Seconds 'update-task.ps1'
 } catch { Write-Host "ERROR: $($_.Exception.Message)" }
 exit $code

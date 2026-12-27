@@ -5,16 +5,12 @@ $windows = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'wi
 . (Join-Path $windows 'config.ps1')
 . (Join-Path $windows 'checks.ps1')
 
-$AppCmd = Join-Path $env:SystemRoot 'System32\inetsrv\appcmd.exe'
+$AppCmd = "$System32\inetsrv\appcmd.exe"
 
 # How a person calls a script of this folder, for the messages. A path with spaces needs the quotes and the &.
 function Get-CommandText([string]$Script) {
     $file = Join-Path $PSScriptRoot $Script
     return $(if ($file -match '\s') { "& '$file'" } else { $file })
-}
-
-function Assert-Administrator {
-    if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
 }
 
 # Not every name that Windows allows: these cannot mean something else in a command or a filter.
@@ -34,12 +30,6 @@ function Resolve-Existing([string]$Path, [string]$Kind) {
 function Test-ReportAddress([string]$Address) {
     if ($Address -notmatch '\Ahttps?://[^\s"'']+\z' -or -not [uri]::IsWellFormedUriString($Address, [UriKind]::Absolute)) { return $false }
     try { return [bool]([uri]$Address).Host } catch { return $false }
-}
-
-# Whoever can change these files and folders decides what the server runs. Assert-FolderSafety expects a plan, as install.ps1 has
-# one. Without its Folder, it does not offer a command that would also take away the rights of the application.
-function Assert-SafePath([string[]]$Paths) {
-    Assert-FolderSafety ([pscustomobject]@{ Folder = ''; WorkingFolder = ''; SiteFolder = ''; ReadFiles = $Paths; Program = '' })
 }
 
 # What install.ps1 has set up follows its service.conf. A change by hand would be gone at the next installation. $Command is what
@@ -120,7 +110,7 @@ function Get-CurrentAccount([string]$Name) {
 # 48 characters that nobody sees. The first four are there because Windows can ask for a letter of each kind, a digit and a sign.
 function New-RandomPassword {
     $bytes = New-Object byte[] 33
-    $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
     try { $random.GetBytes($bytes) } finally { $random.Dispose() }
     return 'aZ9!' + [Convert]::ToBase64String($bytes)
 }
@@ -129,7 +119,7 @@ function New-RandomPassword {
 function New-ProgramAccount([string]$Name) {
     # PowerShell 7 cannot run New-LocalUser itself, and hands it to Windows PowerShell.
     if ($PSVersionTable.PSVersion.Major -ge 6) { Import-Module Microsoft.PowerShell.LocalAccounts -UseWindowsPowerShell -Force -WarningAction SilentlyContinue }
-    $password = (New-Object System.Net.NetworkCredential '', (New-RandomPassword)).SecurePassword
+    $password = (New-Object Net.NetworkCredential '', (New-RandomPassword)).SecurePassword
     $null = New-LocalUser -Name $Name -Password $password -Description $AccountMarker -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
 }
 
@@ -162,17 +152,17 @@ public static int Add(byte[] sid, string right) {
     }
 }
 '@
-    $number = [System.Security.Principal.SecurityIdentifier]$Sid
+    $number = [Security.Principal.SecurityIdentifier]$Sid
     $bytes = New-Object byte[] $number.BinaryLength
     $number.GetBinaryForm($bytes, 0)
     # The class comes with the ones inside of it.
     $code = ($rights | Where-Object { $_.Name -eq 'Rights' })::Add($bytes, 'SeBatchLogonRight')
-    if ($code) { throw "Windows did not give the account the right `"Log on as a batch job`": $((New-Object System.ComponentModel.Win32Exception $code).Message)" }
+    if ($code) { throw "Windows did not give the account the right `"Log on as a batch job`": $((New-Object ComponentModel.Win32Exception $code).Message)" }
 }
 
 # The line with the version, in the text of start.cmd. Exactly one, otherwise an update would change something else.
 function Get-StartVersion([string]$File) {
-    $found = @([regex]::Matches([System.IO.File]::ReadAllText($File), '(?im)^set VERSION=([^\r\n]*)'))
+    $found = @([regex]::Matches([IO.File]::ReadAllText($File), '(?im)^set VERSION=([^\r\n]*)'))
     if ($found.Count -ne 1) { Stop-Check "$File needs one line such as: set VERSION=1.0.0" }
     return $found[0].Groups[1].Value
 }
@@ -180,7 +170,7 @@ function Get-StartVersion([string]$File) {
 # The program that the last line of start.cmd names with its whole path. Nothing for one in the folder of the application, which has
 # its own check. A bare name is refused: Windows would look for it in every folder of PATH, and nobody has checked those.
 function Get-Runtime([string]$File) {
-    $line = @([System.IO.File]::ReadAllLines($File) | Where-Object { $_.Trim() -and $_ -notmatch '\A\s*(rem\b|::)' })[-1]
+    $line = @([IO.File]::ReadAllLines($File) | Where-Object { $_.Trim() -and $_ -notmatch '\A\s*(rem\b|::)' })[-1]
     $name = if ($line -match '\A\s*@?(?:call\s+)?(?:"([^"]+)"|([^\s"]+))') { if ($Matches[1]) { $Matches[1] } else { $Matches[2] } } else { $line.Trim() }
     if ($name -match '\A(\.\\|%~dp0)') { return }
     $path = [Environment]::ExpandEnvironmentVariables(($name -replace '%VERSION%', (Get-StartVersion $File)))
@@ -194,7 +184,7 @@ function Stop-Program([string]$Name, [string]$File) {
     $end = [DateTime]::UtcNow.AddSeconds(30)
     while ($shells = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { "$($_.CommandLine)".IndexOf("`"$File`"", [StringComparison]::OrdinalIgnoreCase) -ge 0 })) {
         if ([DateTime]::UtcNow -gt $end) { throw "$Name could not be stopped. It still runs as the process $($shells[0].ProcessId)." }
-        foreach ($shell in $shells) { $null = Invoke-Tool (Join-Path $env:SystemRoot 'System32\taskkill.exe') @('/PID', "$($shell.ProcessId)", '/T', '/F') }
+        foreach ($shell in $shells) { $null = Invoke-Tool "$System32\taskkill.exe" @('/PID', "$($shell.ProcessId)", '/T', '/F') }
         Start-Sleep -Milliseconds 300
     }
 }
@@ -210,15 +200,15 @@ function Start-Program([string]$Name) {
 
 # When the certificate ends that a server shows for a name. Fails when Windows does not accept it. $Server can be this computer.
 function Get-CertificateEnd([string]$HostName, [string]$Server, [int]$Port) {
-    $client = New-Object System.Net.Sockets.TcpClient
+    $client = New-Object Net.Sockets.TcpClient
     try {
         if (-not $client.ConnectAsync($Server, $Port).Wait(10000)) { throw "$Server does not answer on port $Port." }
         $stream = $client.GetStream()
         $stream.ReadTimeout = 10000
-        $secure = New-Object System.Net.Security.SslStream $stream
+        $secure = New-Object Net.Security.SslStream $stream
         # None leaves the choice of TLS to Windows.
-        $secure.AuthenticateAsClient($HostName, $null, [System.Security.Authentication.SslProtocols]::None, $false)
-        return ([System.Security.Cryptography.X509Certificates.X509Certificate2]$secure.RemoteCertificate).NotAfter
+        $secure.AuthenticateAsClient($HostName, $null, [Security.Authentication.SslProtocols]::None, $false)
+        return ([Security.Cryptography.X509Certificates.X509Certificate2]$secure.RemoteCertificate).NotAfter
     } finally { $client.Dispose() }
 }
 
@@ -239,27 +229,24 @@ function Assert-Update([string]$Name, [string]$Version, [string]$Address, [int]$
 
 # Changes over from one version to another, and back when nobody answers. $App says how, for each kind of application:
 #   Name, Old, Releases (the folder with a folder for each version)
-#   Stop, Start: script blocks. Set: gets the version. Ask: returns nothing when it answers, or what is wrong. Log: shows why.
-# Returns the exit code: 0 the version runs, 1 it did not and the old one is back, 2 nothing was changed.
-function Invoke-Update($App, [string]$Version, [string]$Address, [int]$Seconds, [string]$Command) {
+#   Plan: what Test-Answer needs to ask the address
+#   Stop, Start: script blocks. Set: gets the version. Log: shows why it does not answer.
+# $Script is the one that somebody has called. Returns the exit code: 0 the version runs, 1 it did not and the old one is back.
+function Invoke-Update($App, [string]$Version, [int]$Seconds, [string]$Script) {
+    $address = $App.Plan.HealthUrl
     $folder = Join-Path $App.Releases $Version
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { Stop-Check "There is no folder $folder. Copy the version there first." }
     if (-not (Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1)) { Stop-Check "The folder $folder is empty." }
     if ($App.Old -eq $Version) { Stop-Check "$($App.Name) runs $Version already." }
-    Assert-SafePath $folder
+    Assert-FolderSafety $folder
 
-    # Only one update at a time. Windows lets go of the file when this process ends, however it ends.
-    $lock = $null
-    try {
-        $lock = New-Object System.IO.FileStream((Join-Path $App.Releases 'update.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite,
-            [System.IO.FileShare]::None, 1, [System.IO.FileOptions]::DeleteOnClose)
-    } catch [System.IO.IOException] { Stop-Check "Another update of $($App.Name) is running." }
+    try { $lock = Open-Lock (Join-Path $App.Releases 'update.lock') } catch [IO.IOException] { Stop-Check "Another update of $($App.Name) is running." }
 
     $wait = {
         $end = [DateTime]::UtcNow.AddSeconds($Seconds)
         do {
             Start-Sleep -Seconds 1
-            $problem = & $App.Ask
+            $problem = Test-Answer $App.Plan
         } while ($problem -and [DateTime]::UtcNow -lt $end)
         $problem
     }
@@ -271,7 +258,7 @@ function Invoke-Update($App, [string]$Version, [string]$Address, [int]$Seconds, 
             $open = $true
             foreach ($line in & $App.Stop) { Write-Host $line }
             # Otherwise an answer would say nothing about the new version.
-            if (-not (& $App.Ask)) { throw "$Address answers, although $($App.Name) is stopped. Does it belong to another program, or to one that was left over?" }
+            if (-not (Test-Answer $App.Plan)) { throw "$address answers, although $($App.Name) is stopped. Does it belong to another program, or to one that was left over?" }
             $null = & $App.Set $Version
             $null = & $App.Start
             $problem = & $wait
@@ -296,7 +283,7 @@ function Invoke-Update($App, [string]$Version, [string]$Address, [int]$Seconds, 
                     $global:LASTEXITCODE = 1 # for a caller that has cut the output: "exit" is never reached then
                     foreach ($line in $failed) { Write-Host $line }
                     if ($problem) { Write-Host "ERROR: $($App.Old) was started again, but does not work either: $problem" }
-                    elseif ($failed) { Write-Host "ERROR: $($App.Old) did not come back completely. $Address answers, but that can be $Version." }
+                    elseif ($failed) { Write-Host "ERROR: $($App.Old) did not come back completely. $address answers, but that can be $Version." }
                     else { Write-Host "$($App.Old) runs again." }
                 }
             }
@@ -304,6 +291,6 @@ function Invoke-Update($App, [string]$Version, [string]$Address, [int]$Seconds, 
     }
     if ($open) { return 1 }
     Write-Host "$($App.Name) $Version runs."
-    Write-Host "To go back: $Command $($App.Name) $($App.Old) $Address"
+    Write-Host "To go back: $(Get-CommandText $Script) $($App.Name) $($App.Old) $address"
     return 0
 }

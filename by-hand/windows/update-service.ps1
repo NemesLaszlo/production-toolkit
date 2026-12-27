@@ -65,11 +65,11 @@ try {
     $others = @((Get-Service -Name $Name).DependentServices | Where-Object { "$($_.Status)" -ne 'Stopped' })
     if ($others) { Stop-Check "These services need $Name. Stop them first: $($others.Name -join ', ')" }
 
-    $plan = [pscustomobject]@{ Type = 'program'; HealthUrl = $Address }
     $app = [pscustomobject]@{
         Name = $Name
         Old = $release.Version
         Releases = $release.Releases
+        Plan = [pscustomobject]@{ Type = 'program'; HealthUrl = $Address }
         Stop = { Stop-App $Name }
         Set = {
             param($To)
@@ -78,7 +78,6 @@ try {
             if ($result.ReturnValue -ne 0) { throw "Windows did not accept the path $text (error $($result.ReturnValue) of Win32_Service.Change)" }
         }
         Start = { Start-Service -Name $Name }
-        Ask = { Test-Answer $plan }
         # Windows only writes down that a service stopped. .NET writes there why.
         Log = {
             param($Since)
@@ -87,6 +86,6 @@ try {
             foreach ($entry in $events) { Format-SiteEvent $entry }
         }
     }
-    $code = Invoke-Update $app $Version $Address $Seconds (Get-CommandText 'update-service.ps1')
+    $code = Invoke-Update $app $Version $Seconds 'update-service.ps1'
 } catch { Write-Host "ERROR: $($_.Exception.Message)" }
 exit $code
