@@ -9,10 +9,10 @@ export MSYS_NO_PATHCONV=1 # Git Bash would change the paths in the docker comman
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 REPO=$(cd "$HERE/../.." && pwd -P)
 if command -v cygpath > /dev/null; then REPO=$(cygpath -m "$REPO"); fi
-IMAGES=(nginx:1.31-alpine nginxinc/nginx-unprivileged:1.31-alpine redis:8.12-alpine alpine:3.25)
+IMAGES=(nginx:1.31-alpine nginx/nginx-unprivileged:1.31-alpine redis:8.12-alpine alpine:3.25)
 PRODUCTION_IMAGES=(miniflux/miniflux:2.3.7 postgres:19.0-alpine restic/restic:0.20.0)
 # Each group gets a machine of its own.
-GROUPS_OF_TESTS=('program\|update' 'job_runs' 'compose\|job_example\|job_that' 'docker\|engine' 'production')
+GROUPS_OF_TESTS=('program\|update' 'job_runs' 'compose\|job_example\|job_that' 'docker\|engine' 'production' 'by_hand')
 
 [ "$#" -gt 0 ] || set -- ubuntu:26.04 debian:13 rockylinux/rockylinux:10
 WORK=$(mktemp -d)
@@ -45,12 +45,15 @@ machine() {
         sleep 1
     done
     # The tests check file modes, which a folder of Windows does not have.
-    docker exec "$name" sh -c 'cp -r /repo /opt/repo && chmod -R go-w /opt/repo && chmod +x /opt/repo/linux/*.sh /opt/repo/tests/linux/*.sh'
+    docker exec "$name" sh -c 'cp -r /repo /opt/repo && chmod -R go-w /opt/repo'
+    # Elsewhere they have to be executable in Git already, or nobody can start them.
+    ! command -v cygpath > /dev/null || docker exec "$name" sh -c 'cd /opt/repo && chmod +x toolkit.sh linux/*.sh by-hand/*/*.sh pipeline/*.sh tests/linux/*.sh'
     local status=0
     [ "$2" -ne 0 ] || docker exec "$name" /opt/repo/tests/linux/config.sh || status=1
     case "$2" in
         2 | 3) images=("${IMAGES[@]}") ;;
         4) images=("${PRODUCTION_IMAGES[@]}") ;;
+        5) images=("${IMAGES[@]}" "${PRODUCTION_IMAGES[2]}") ;;
     esac
     [ "${#images[@]}" -eq 0 ] || docker save "${images[@]}" | docker exec -i "$name" docker load -q > /dev/null
     docker exec "$name" /opt/repo/tests/linux/services.sh "^test_\\(${GROUPS_OF_TESTS[$2]}\\)_" || status=1

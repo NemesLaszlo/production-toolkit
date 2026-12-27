@@ -6,6 +6,7 @@ YAML, without templates, so that you can read them, change them and keep them in
 ```text
 kubernetes/
 ├── README.md             this file
+├── deploy.sh             installs, updates and brings back your application
 ├── namespace/            a room for one application: rights, limits, closed network
 ├── secrets/              secrets from the vault of your company
 ├── gateway/              the entrance: HTTPS, certificate, redirect
@@ -14,6 +15,25 @@ kubernetes/
 
 Follow the [production guide](../docs/production/kubernetes.md) to use them in the right order. It also says how to see
 that each step worked.
+
+## Install and update with one command
+
+`deploy.sh` does by name what the guide does step by step with `helm` and `kubectl`:
+
+```bash
+./kubernetes/deploy.sh check my-app 1.2.3 -f values.yaml       # every check, changes nothing
+./kubernetes/deploy.sh install my-app 1.2.3 -f values.yaml
+./kubernetes/deploy.sh update my-app 1.2.4                     # with the settings it has
+./kubernetes/deploy.sh back my-app                             # to the last version that worked
+```
+
+Before a change, it asks the cluster whether the namespace, the Secrets and the Gateway exist, and whether it would accept the
+objects. It shows which cluster it is, and asks you. When the new version does not come up, the old one runs again, and you see
+the reason: the events and the last log lines. It never deletes a volume claim, and refuses what would do so. All commands:
+`./kubernetes/deploy.sh help`.
+
+It needs `kubectl`, Helm 3 or 4, and Bash 4.4 or later. Every Linux since 2018 has this Bash, and so has Git Bash on Windows. On
+macOS: `brew install bash`.
 
 ## What the files create
 
@@ -55,4 +75,5 @@ And what would change in a cluster: `kubectl diff -k kubernetes/namespace`.
 
 `tests/helm.sh` checks every file against the schemas of the oldest and the newest supported Kubernetes, and gives the
 alerts numbers that must raise them. `tests/helm-install.sh` applies `namespace/` to a cluster and installs the chart in
-it, with the rights of the deployer.
+it, with the rights of the deployer, by hand and with `deploy.sh`. `tests/kubernetes-deploy.sh` tests what `deploy.sh`
+refuses, without a cluster.

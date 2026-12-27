@@ -200,7 +200,7 @@ If Clean Code Architect sends you questions or needs more analysis:
 - Exit codes of the installers: 2 = a check failed and the service was not touched. 1 = the installation failed or was
   interrupted; the output says whether the old version is back.
 - A key that behaves differently on the two platforms: compare the checks (`validate_config` in
-  `linux/lib.sh`, `New-ServicePlan` in `windows/lib.ps1`), then the effect (`render_*` in `linux/lib.sh`, `windows/run.ps1`).
+  `linux/lib/config.sh`, `New-ServicePlan` in `windows/config.ps1`), then the effect (`render_*` in `linux/lib/units.sh`, `windows/run.ps1`).
 - Reproduce on Linux as a test in `tests/linux/services.sh`, run by `run-in-docker.sh`. On Windows, `Run.Tests.ps1` installs
   nothing. Never install, stop or remove a service on the owner's computer.
 - The handoff goes to the builder that owns the file. This file says Clean Code Architect; the table under Agents in

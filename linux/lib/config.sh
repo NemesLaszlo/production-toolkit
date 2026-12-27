@@ -1,47 +1,22 @@
 # shellcheck shell=bash
-# Shared by install.sh and uninstall.sh: reads service.conf, checks it, and renders the systemd units.
-# Nothing in this file changes the system.
+# Reads service.conf and checks every value in it. Changes nothing. The keys: docs/configuration.md
+# shellcheck disable=SC2034,SC2153 # the scripts that load this file share its variables
 
-readonly MARKER="# Managed by production-toolkit"
-readonly LABEL="production-toolkit.service"
-# The description of a system account that install.sh created
-# shellcheck disable=SC2034 # install.sh and uninstall.sh use it
-readonly ACCOUNT_COMMENT="production-toolkit"
-# The Compose files of installed projects. A service runs with what was installed, and not with a file that somebody edits.
-readonly COMPOSE_DIR=/etc/production-toolkit
-
-readonly SINGLE_KEYS=" NAME DESCRIPTION TYPE COMMAND ACCOUNT NATIVE_SERVICE ALLOW_LOW_PORTS IMAGE COMPOSE_FILE\
+readonly SINGLE_KEYS=" NAME DESCRIPTION TYPE COMMAND WORKING_FOLDER ACCOUNT NATIVE_SERVICE ALLOW_LOW_PORTS IMAGE COMPOSE_FILE\
+ SITE_FOLDER HOST_NAME CERTIFICATE\
  ENV_FILE SCHEDULE JOB_TIMEOUT STOP_TIMEOUT RESTART_DELAY NO_RESTART_EXIT_CODE HEALTH_URL HEALTH_TIMEOUT HARDENING "
 readonly LIST_KEYS=" ARGUMENT ENV WRITABLE_PATH PORT VOLUME DOCKER_OPTION "
 
-# Prints an error with optional hints and stops. Exit code 2 means: a check failed and nothing was changed.
-fail() {
-    local hint
-    echo "ERROR: $1" >&2
-    shift
-    for hint in "$@"; do echo "  $hint" >&2; done
-    exit 2
-}
-
-trim() {
-    local text="$1"
-    text="${text#"${text%%[![:space:]]*}"}"
-    printf '%s' "${text%"${text##*[![:space:]]}"}"
-}
-
-# ---------------------------------------------------------------------------------------------------------------------
-# service.conf
-# ---------------------------------------------------------------------------------------------------------------------
-
 # Reads service.conf into CONF (keys with one value) and LIST_<key> (keys that may repeat). The file is read as text and
-# never run as a script. LINUX_<key> replaces <key> here; WINDOWS_<key> is only checked for typing errors.
-load_config() {
+# never run as a script. LINUX_<key> replaces <key> here; WINDOWS_<key> is only checked for typing errors. The values are not
+# checked yet: validate_config does that.
+read_config() {
     local line key value base platform entry number=0
     local -A seen=()
     local -a entries=()
 
     [ -f "$1" ] || fail "The configuration file $1 does not exist." \
-        "Start with service.conf.example, or name another file with --config."
+        "Create one with: sudo $TOOLKIT_COMMAND new NAME" "or name another file with --config."
     CONFIG_DIR=$(cd "$(dirname "$1")" && pwd -P)
     CONFIG_FILE="$CONFIG_DIR/$(basename "$1")"
     declare -gA CONF=()
@@ -87,6 +62,11 @@ load_config() {
             CONF[$base]="$value"
         fi
     done
+}
+
+# Reads the file and checks everything in it.
+load_config() {
+    read_config "$1"
     validate_config
 }
 
@@ -137,10 +117,12 @@ validate_config() {
     [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,30}$ ]] ||
         fail "NAME must be 1 to 31 lower-case letters, digits or hyphens and start with a letter. It is '$NAME'."
     case "$TYPE" in
-        program) refuse_for "$TYPE" IMAGE COMPOSE_FILE PORT VOLUME DOCKER_OPTION ;;
-        docker) refuse_for "$TYPE" COMMAND COMPOSE_FILE ACCOUNT WRITABLE_PATH NATIVE_SERVICE ALLOW_LOW_PORTS ;;
-        compose) refuse_for "$TYPE" COMMAND IMAGE ACCOUNT WRITABLE_PATH NATIVE_SERVICE ALLOW_LOW_PORTS PORT VOLUME \
-            DOCKER_OPTION ARGUMENT ENV SCHEDULE HARDENING ;;
+        program) refuse_for "$TYPE" IMAGE COMPOSE_FILE PORT VOLUME DOCKER_OPTION SITE_FOLDER HOST_NAME CERTIFICATE ;;
+        docker) refuse_for "$TYPE" COMMAND WORKING_FOLDER COMPOSE_FILE ACCOUNT WRITABLE_PATH NATIVE_SERVICE ALLOW_LOW_PORTS \
+            SITE_FOLDER HOST_NAME CERTIFICATE ;;
+        compose) refuse_for "$TYPE" COMMAND WORKING_FOLDER IMAGE ACCOUNT WRITABLE_PATH NATIVE_SERVICE ALLOW_LOW_PORTS PORT VOLUME \
+            DOCKER_OPTION ARGUMENT ENV SCHEDULE HARDENING SITE_FOLDER HOST_NAME CERTIFICATE ;;
+        iis) fail "TYPE=iis works only on Windows." "On Linux, run the application with TYPE=program or TYPE=docker, behind nginx or Apache." ;;
         *) fail "TYPE must be program, docker or compose, not '$TYPE'." ;;
     esac
 
@@ -180,6 +162,29 @@ validate_config() {
             [ -f "$COMPOSE_FILE" ] || fail "COMPOSE_FILE $COMPOSE_FILE does not exist."
             ;;
     esac
+    describe_version
+}
+
+# compose_images <file>: the images that it names, one in each line
+compose_images() {
+    sed -nE "s/^[[:space:]]*(-[[:space:]]+)?image:[[:space:]]*[\"']?([^\"'#[:space:]]+).*/\2/p" "$1" | sort -u
+}
+
+# Sets RUNS, what "status" and "history" show: the image, or the folder of the version. No other argument, because it can be
+# a password.
+describe_version() {
+    local entry
+    case "$TYPE" in
+        docker) RUNS="${CONF[IMAGE]}" ;;
+        compose) RUNS=$(compose_images "$COMPOSE_FILE" | paste -sd, | sed 's/,/, /g') ;;
+        *)
+            RUNS="${CONF[COMMAND]}"
+            for entry in "${CONF[WORKING_FOLDER]:-}" "${CONF[COMMAND]}" "${LIST_ARGUMENT[@]}"; do
+                [[ "$entry" == *releases/* ]] || continue
+                RUNS="$entry"
+                break
+            done ;;
+    esac
 }
 
 validate_program() {
@@ -198,6 +203,11 @@ validate_program() {
     [ -f "$PROGRAM" ] || fail "COMMAND $PROGRAM does not exist."
     [ -x "$PROGRAM" ] || fail "COMMAND $PROGRAM is not executable." "Run: sudo chmod +x \"$PROGRAM\""
 
+    # Where the program starts. dotnet, node, python and java look for their files there.
+    WORKING_FOLDER=$(resolve_path "${CONF[WORKING_FOLDER]:-.}")
+    require_plain_path "$WORKING_FOLDER"
+    [ -d "$WORKING_FOLDER" ] || fail "WORKING_FOLDER $WORKING_FOLDER does not exist."
+
     ACCOUNT="${CONF[ACCOUNT]:-$NAME}"
     [[ "$ACCOUNT" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || fail "ACCOUNT '$ACCOUNT' is not a valid account name."
     WRITABLE_PATHS=()
@@ -205,7 +215,7 @@ validate_program() {
         path=$(resolve_path "$entry")
         require_plain_path "$path"
         # With write access there, the service could replace its own program or settings.
-        [[ "$path" != / && "$CONFIG_FILE" != "$path"/* && "$PROGRAM" != "$path"/* ]] ||
+        [[ "$path" != / && "$CONFIG_FILE" != "$path"/* && "$PROGRAM" != "$path"/* && "$WORKING_FOLDER/" != "$path"/* ]] ||
             fail "WRITABLE_PATH $path contains the program or service.conf." \
                 "Name a folder that holds only data, such as WRITABLE_PATH=./data"
         [ ! -L "$path" ] || fail "WRITABLE_PATH $path is a symbolic link. Name the folder it points to."
@@ -270,171 +280,4 @@ parse_schedule() {
     else
         fail "SCHEDULE '$schedule' is not understood." "Use one of: daily 03:00 | weekly Mon,Thu 03:00 | every 15m | every 6h"
     fi
-}
-
-# ---------------------------------------------------------------------------------------------------------------------
-# systemd units
-# ---------------------------------------------------------------------------------------------------------------------
-
-# One word of an Environment, ReadWritePaths or Exec line. In a unit file, % starts a placeholder.
-unit_quote() {
-    local text="$1"
-    text="${text//\\/\\\\}"
-    text="${text//\"/\\\"}"
-    printf '"%s"' "${text//%/%%}"
-}
-
-# A whole command for an Exec line, where $ starts a variable as well.
-exec_line() {
-    local word out=""
-    for word in "$@"; do
-        word=$(unit_quote "$word")
-        out+=" ${word//\$/\$\$}"
-    done
-    printf '%s' "${out# }"
-}
-
-systemd_version() { systemctl --version | awk 'NR == 1 { print int($2) }'; }
-
-# Docker from a package runs as docker.service, Docker from a snap as snap.docker.dockerd.service.
-docker_unit() {
-    if ! systemctl cat docker.service > /dev/null 2>&1 && systemctl cat snap.docker.dockerd.service > /dev/null 2>&1; then
-        echo snap.docker.dockerd.service
-    else
-        echo docker.service
-    fi
-}
-
-# Sets DOCKER_ARGS, everything after the word docker.
-build_docker_args() {
-    local entry
-    DOCKER_ARGS=(run --name "$NAME" --label "$LABEL=$NAME" --stop-timeout "${CONF[STOP_TIMEOUT]}" --log-driver local)
-    # Docker from a snap cannot start containers with this option.
-    if [ "${CONF[HARDENING]}" == yes ] && [ "$(docker_unit)" == docker.service ]; then
-        DOCKER_ARGS+=(--security-opt no-new-privileges)
-    fi
-    for entry in "${LIST_PORT[@]}"; do DOCKER_ARGS+=(--publish "$entry"); done
-    for entry in "${VOLUMES[@]}"; do DOCKER_ARGS+=(--volume "$entry"); done
-    [ -z "$ENV_FILE" ] || DOCKER_ARGS+=(--env-file "$ENV_FILE")
-    for entry in "${LIST_ENV[@]}"; do DOCKER_ARGS+=(--env "$entry"); done
-    DOCKER_ARGS+=("${LIST_DOCKER_OPTION[@]}" "${CONF[IMAGE]}" "${LIST_ARGUMENT[@]}")
-}
-
-# build_compose_command <file>: sets COMPOSE, the start of every docker compose command. Paths in the file are relative to
-# the folder of the original, wherever the copy is.
-build_compose_command() {
-    COMPOSE=("$DOCKER_BIN" compose --project-name "$NAME" --project-directory "$(dirname "$COMPOSE_FILE")" --file "$1")
-    [ -z "$ENV_FILE" ] || COMPOSE+=(--env-file "$ENV_FILE")
-}
-
-render_hardening() {
-    [ "${CONF[HARDENING]}" == yes ] || return 0
-    printf '%s\n' NoNewPrivileges=yes PrivateTmp=yes PrivateDevices=yes ProtectSystem=strict ProtectHome=read-only \
-        ProtectControlGroups=yes ProtectKernelModules=yes ProtectKernelTunables=yes LockPersonality=yes \
-        RestrictNamespaces=yes RestrictSUIDSGID=yes "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK" \
-        ProtectClock=yes ProtectHostname=yes ProtectKernelLogs=yes ProtectProc=invisible RestrictRealtime=yes \
-        SystemCallArchitectures=native SystemCallFilter=@system-service SystemCallErrorNumber=EPERM
-    # Removes the shared memory of the account at every stop. In an account that others use too, theirs would be gone.
-    [ -n "${CONF[ACCOUNT]:-}" ] || echo RemoveIPC=yes
-    if [ "$ACCOUNT" == root ]; then
-        return 0
-    elif [ "${CONF[ALLOW_LOW_PORTS]}" == yes ]; then
-        echo "CapabilityBoundingSet=CAP_NET_BIND_SERVICE"
-    else
-        echo "CapabilityBoundingSet="
-    fi
-}
-
-render_program() {
-    local entry type=exec
-    [ "$(systemd_version)" -ge 240 ] || type=simple
-    [ "${CONF[NATIVE_SERVICE]}" == no ] || type=notify
-    [ -z "$TIMER_LINES" ] || type=oneshot
-    echo "Type=$type"
-    echo "User=$ACCOUNT"
-    echo "WorkingDirectory=$CONFIG_DIR"
-    echo "ExecStart=$(exec_line "$PROGRAM" "${LIST_ARGUMENT[@]}")"
-    for entry in "${LIST_ENV[@]}"; do echo "Environment=$(unit_quote "$entry")"; done
-    [ -z "$ENV_FILE" ] || echo "EnvironmentFile=$ENV_FILE"
-    # /var/lib/<name>, which belongs to the account. The program finds the path in the variable STATE_DIRECTORY.
-    echo "StateDirectory=$NAME"
-    echo "StateDirectoryMode=0750"
-    echo "UMask=0027"
-    [ "${CONF[ALLOW_LOW_PORTS]}" == no ] || echo "AmbientCapabilities=CAP_NET_BIND_SERVICE"
-    render_hardening
-    for entry in "${WRITABLE_PATHS[@]}"; do echo "ReadWritePaths=$(unit_quote "$entry")"; done
-}
-
-render_docker() {
-    local containers="'$DOCKER_BIN' ps --all --quiet --filter label=$LABEL=$NAME" stop remove
-    build_docker_args
-    # Found by the label and not by the name, so that a container of somebody else is never touched. The removal is a
-    # step of its own, because "docker run --rm" removes a container only some time after its end, and a quick restart
-    # would find the name still taken.
-    stop="-$(exec_line /bin/sh -c "$containers | xargs -r '$DOCKER_BIN' stop -t ${CONF[STOP_TIMEOUT]}")"
-    remove="-$(exec_line /bin/sh -c "$containers | xargs -r '$DOCKER_BIN' rm --force --volumes")"
-    [ -z "$TIMER_LINES" ] || echo "Type=oneshot"
-    echo "ExecStartPre=$remove"
-    echo "ExecStart=$(exec_line "$DOCKER_BIN" "${DOCKER_ARGS[@]}")"
-    # systemd skips ExecStop when a job runs into its time limit, so the stop is repeated here.
-    echo "ExecStop=$stop"
-    echo "ExecStopPost=$stop"
-    echo "ExecStopPost=$remove"
-}
-
-render_compose() {
-    build_compose_command "$COMPOSE_DIR/$NAME.yaml"
-    echo "WorkingDirectory=$CONFIG_DIR"
-    echo "ExecStart=$(exec_line "${COMPOSE[@]}" up --remove-orphans --timeout "${CONF[STOP_TIMEOUT]}")"
-    echo "ExecStop=-$(exec_line "${COMPOSE[@]}" down --timeout "${CONF[STOP_TIMEOUT]}")"
-}
-
-# Prints the service unit.
-render_service() {
-    local requires=""
-    [ "$TYPE" == program ] || requires=$(docker_unit)
-    echo "$MARKER"
-    echo "# Source: $CONFIG_FILE"
-    echo "# The next install overwrites this file. Put your own additions into: systemctl edit $NAME"
-    echo "[Unit]"
-    echo "Description=${CONF[DESCRIPTION]//%/%%}"
-    echo "Wants=network-online.target"
-    echo "After=network-online.target${requires:+ $requires}"
-    [ -z "$requires" ] || echo "Requires=$requires"
-    # Otherwise systemd gives up after a few quick failures and leaves the service down.
-    [ -n "$TIMER_LINES" ] || echo "StartLimitIntervalSec=0"
-    echo
-    echo "[Service]"
-    "render_$TYPE"
-    echo "SyslogIdentifier=$NAME"
-    # Longer than the time the application gets, so that systemd does not cut its shutdown short.
-    echo "TimeoutStopSec=$((CONF[STOP_TIMEOUT] + 15))"
-    if [ -n "$TIMER_LINES" ]; then
-        if [ "${CONF[JOB_TIMEOUT]}" -eq 0 ]; then echo "TimeoutStartSec=infinity"; else echo "TimeoutStartSec=${CONF[JOB_TIMEOUT]}min"; fi
-        return 0
-    fi
-    echo "Restart=always"
-    echo "RestartSec=${CONF[RESTART_DELAY]}"
-    echo "RestartPreventExitStatus=${CONF[NO_RESTART_EXIT_CODE]}"
-    # What Java, Docker and Compose return after an ordinary stop.
-    echo "SuccessExitStatus=130 143"
-    echo
-    echo "[Install]"
-    echo "WantedBy=multi-user.target"
-}
-
-# Prints the timer unit of a scheduled job.
-render_timer() {
-    echo "$MARKER"
-    echo "# Source: $CONFIG_FILE"
-    echo "[Unit]"
-    echo "Description=${CONF[DESCRIPTION]//%/%%} (${CONF[SCHEDULE]})"
-    echo
-    echo "[Timer]"
-    echo "$TIMER_LINES"
-    # The default of one minute is confusing for a job with a fixed time.
-    echo "AccuracySec=1s"
-    echo
-    echo "[Install]"
-    echo "WantedBy=timers.target"
 }

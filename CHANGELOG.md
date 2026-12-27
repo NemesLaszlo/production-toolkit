@@ -4,6 +4,29 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 
 ## 2026-12-26
 
+- [Deploy your first app](docs/first-app.md): one short page for each platform, from your files to a running application.
+- Step by step, without `service.conf`: [Linux](docs/by-hand/linux.md), [Docker](docs/by-hand/docker.md), HTTPS with
+  [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md),
+  [IIS](docs/by-hand/iis.md) and [Windows services](docs/by-hand/windows-service.md), with ready files and one small
+  script for each step in [`by-hand/`](by-hand). The tests run the commands of these pages.
+- [Which script does what](docs/scripts.md): every file of the toolkit, when you need it, and what it changes.
+- `toolkit.sh` and `toolkit.ps1`: one command for everything, with the name of the application and not the path of a file. New are `new`, which
+  writes a `service.conf`, `update NAME VERSION`, `audit`, which shows what is missing for production, and `history`. The scripts in `linux/` and
+  `windows/` work as before.
+- Windows: `TYPE=iis` runs a web application in IIS itself, with the same checks and the same way back.
+- `docker/`: Dockerfiles for .NET, Node.js, Python, Java and static sites, a script that builds, and one that checks any image.
+- `kubernetes/deploy.sh`: checks, installs, updates and goes back with the chart.
+- `update` and the scripts in `pipeline/` accept versions such as `1355`, `v1.4.0` and `1.0.0-rc.1`, and no longer only `1.4.0`. `latest` stays
+  refused. `deploy.sh` and `deploy.ps1` find out by themselves what stands in front of the version. To get this, copy them to the server again. With an old copy still there, do
+  not run `toolkit.sh update` at the same time.
+- `service.conf`: the key `WORKING_FOLDER` says where a program starts. The files in this folder must not be writable for other users.
+- Two installations of the same service at the same time are refused.
+- Compose without `HEALTH_URL`: the installer waits until a container runs, and notices a failure that comes before that. A project that is still
+  starting after `HEALTH_TIMEOUT` counts as started, as before, and the installer says so.
+- Linux: an update of a Compose project that was still starting could be taken back, although the new version was fine.
+- `examples/`: the nginx image without root has moved to `nginx/nginx-unprivileged`. The old name gets no updates any more: change it in your
+  own files too.
+- `linux/lib.sh` is now four files in `linux/lib/`, and `windows/lib.ps1` three. Copy the whole folder, not single files.
 - nginx, Apache and IIS: other sites cannot show the application in a frame any more, unless its own `X-Frame-Options` or
   `frame-ancestors` in its content security policy allows it. A server gets this when you set up its proxy again, and with IIS and
   win-acme at the next renewal after an update of the toolkit. If other sites are meant to embed the application, read

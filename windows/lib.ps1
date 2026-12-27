@@ -1,4 +1,5 @@
-# Shared by the other scripts: reads service.conf, checks it, and turns it into a plan that run.ps1 can follow.
+# Shared by all scripts in windows/: programs, and services that are installed. install.ps1 copies this file next to every
+# installed service, because run.ps1 needs it there. What only the tools need is in config.ps1 and checks.ps1.
 # Works with Windows PowerShell 5.1 and PowerShell 7.
 # NOTE: keep all scripts here ASCII-only. Windows PowerShell 5.1 reads a file without a byte order mark as ANSI.
 
@@ -9,9 +10,11 @@ $PtkLabel = 'production-toolkit.service'
 $PtkTaskPath = '\production-toolkit\'
 $PtkRoot = Join-Path $env:ProgramFiles 'production-toolkit'
 
-$SingleKeys = 'NAME', 'DESCRIPTION', 'TYPE', 'COMMAND', 'ACCOUNT', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'IMAGE', 'COMPOSE_FILE',
-    'ENV_FILE', 'SCHEDULE', 'JOB_TIMEOUT', 'STOP_TIMEOUT', 'RESTART_DELAY', 'NO_RESTART_EXIT_CODE', 'HEALTH_URL', 'HEALTH_TIMEOUT', 'HARDENING'
-$ListKeys = 'ARGUMENT', 'ENV', 'WRITABLE_PATH', 'PORT', 'VOLUME', 'DOCKER_OPTION'
+$PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
+# How a person calls the toolkit, for the messages. A path with spaces needs the quotes and the &.
+$ToolkitCommand = Join-Path (Split-Path $PSScriptRoot -Parent) 'toolkit.ps1'
+if ($ToolkitCommand -match '\s') { $ToolkitCommand = "& '$ToolkitCommand'" }
 
 # Stops with a message. The scripts turn it into exit code 2: a check failed and nothing was changed.
 function Stop-Check([string]$Message) { throw [System.InvalidOperationException]$Message }
@@ -58,248 +61,6 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
-# service.conf
-# ----------------------------------------------------------------------------------------------------------------------
-
-# Reads the file as text. WINDOWS_<key> replaces <key> here, LINUX_<key> is only checked for typing errors.
-function Read-ServiceConfig([string]$Path) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        Stop-Check "The configuration file $Path does not exist. Start with service.conf.example, or name another file with -Config."
-    }
-    $file = (Resolve-Path -LiteralPath $Path).ProviderPath
-    $seen = @{}
-    $entries = @()
-    $number = 0
-    foreach ($line in [System.IO.File]::ReadAllLines($file)) {
-        $number++
-        $line = $line.Trim()
-        if ($line -eq '' -or $line.StartsWith('#')) { continue }
-        $key, $value = $line -split '=', 2
-        if ($null -eq $value) { Stop-Check "$file, line ${number}: expected KEY=value." }
-        $key = $key.Trim()
-        $value = $value.Trim()
-        if ($value -match '[\x00-\x1f\x7f]') { Stop-Check "$file, line ${number}: control characters are not allowed." }
-        $platform = ''
-        $base = $key
-        if ($key -cmatch '^(LINUX|WINDOWS)_(.+)$') { $platform = $Matches[1]; $base = $Matches[2] }
-        if ($SingleKeys -ccontains $base) {
-            if ($seen.ContainsKey($key)) { Stop-Check "$file, line ${number}: $key is set twice." }
-        } elseif ($ListKeys -cnotcontains $base) {
-            Stop-Check "$file, line ${number}: unknown key $key. All keys are listed in docs/configuration.md."
-        }
-        $seen[$key] = $true
-        if ($platform -ne 'LINUX') { $entries += [pscustomobject]@{ Platform = $platform; Key = $base; Value = $value } }
-    }
-
-    $config = @{ File = $file; Folder = Split-Path $file -Parent }
-    foreach ($key in $SingleKeys) { $config[$key] = '' }
-    foreach ($key in $ListKeys) { $config[$key] = @() }
-    foreach ($entry in $entries) {
-        # WINDOWS_<key> wins, whatever the order of the lines.
-        if (-not $entry.Platform -and $seen.ContainsKey("WINDOWS_$($entry.Key)")) { continue }
-        if ($ListKeys -ccontains $entry.Key) {
-            if ($entry.Value) { $config[$entry.Key] += $entry.Value }
-        } else {
-            $config[$entry.Key] = $entry.Value
-        }
-    }
-    return $config
-}
-
-# A path from service.conf. A relative one starts at the folder of service.conf.
-function Resolve-ConfigPath($Config, [string]$Path) {
-    return [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($Config.Folder, $Path)).TrimEnd('\')
-}
-
-function Get-Number($Config, [string]$Key, [int]$Default) {
-    if (-not $Config[$Key]) { return $Default }
-    if ($Config[$Key] -notmatch '^\d{1,6}$') { Stop-Check "$Key must be a whole number, not '$($Config[$Key])'." }
-    return [int]$Config[$Key]
-}
-
-function Get-YesNo($Config, [string]$Key, [bool]$Default) {
-    if (-not $Config[$Key]) { return $Default }
-    if ('yes', 'no' -cnotcontains $Config[$Key]) { Stop-Check "$Key must be yes or no, not '$($Config[$Key])'." }
-    return $Config[$Key] -ceq 'yes'
-}
-
-# Finds a program in the PATH of the machine. The service account does not have the PATH of the user who installs it.
-function Find-Program([string]$Name) {
-    $names = if ([System.IO.Path]::GetExtension($Name)) { @($Name) } else { @("$Name.exe") }
-    foreach ($folder in [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path', 'Machine')) -split ';') {
-        foreach ($name in $names) {
-            if ($folder.Trim() -and (Test-Path -LiteralPath (Join-Path $folder.Trim() $name) -PathType Leaf)) { return Join-Path $folder.Trim() $name }
-        }
-    }
-}
-
-# "daily 03:00", "weekly Mon,Thu 03:00", "every 15m" -> the parts of a trigger. The same words give a timer on Linux.
-function ConvertFrom-Schedule([string]$Schedule) {
-    if (-not $Schedule) { return $null }
-    $time = '((?:[01]\d|2[0-3]):[0-5]\d)'
-    $day = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)'
-    if ($Schedule -cmatch "^daily $time$") { return @{ Kind = 'daily'; Time = $Matches[1] } }
-    if ($Schedule -cmatch "^weekly ($day(?:,$day)*) $time$") {
-        $names = @{ Mon = 'Monday'; Tue = 'Tuesday'; Wed = 'Wednesday'; Thu = 'Thursday'; Fri = 'Friday'; Sat = 'Saturday'; Sun = 'Sunday' }
-        return @{ Kind = 'weekly'; Time = $Matches[2]; Days = @($Matches[1] -split ',' | ForEach-Object { $names[$_] }) }
-    }
-    if ($Schedule -cmatch '^every ([1-9]\d{0,2}(?=m)|[1-9]\d?(?=h))(m|h)$') {
-        return @{ Kind = 'every'; Minutes = [int]$Matches[1] * $(if ($Matches[2] -ceq 'h') { 60 } else { 1 }) }
-    }
-    Stop-Check "SCHEDULE '$Schedule' is not understood. Use one of: daily 03:00 | weekly Mon,Thu 03:00 | every 15m | every 6h"
-}
-
-function Get-DockerVolume($Config, [string]$Entry) {
-    if ($Entry -notmatch '^([A-Za-z]:[\\/][^:]*|[^:]+):((?:/|[A-Za-z]:\\).*)$') {
-        Stop-Check "VOLUME '$Entry' must look like name:/path or ./file:/path."
-    }
-    $source = $Matches[1]
-    $target = $Matches[2]
-    if ($source -match '^(\.|[A-Za-z]:)') {
-        $source = Resolve-ConfigPath $Config $source
-        # Docker would create a missing file as an empty folder, and the application would fail in a confusing way.
-        if (-not (Test-Path -LiteralPath $source)) { Stop-Check "VOLUME $source does not exist on this computer." }
-    } elseif ($source -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') {
-        Stop-Check "VOLUME '$Entry': '$source' is not a volume name. A path starts with ./ or a drive, such as C:\."
-    }
-    return "${source}:$target"
-}
-
-function Get-DockerArgument($Config, [string]$Name, [int]$StopTimeout, [string]$EnvFile, [bool]$Hardening) {
-    if ($Config.IMAGE -notmatch '^[A-Za-z0-9][A-Za-z0-9._/:@-]*$') { Stop-Check "TYPE=docker needs IMAGE. It is '$($Config.IMAGE)'." }
-    $arguments = @('run', '--name', $Name, '--label', "$PtkLabel=$Name", '--stop-timeout', "$StopTimeout", '--log-driver', 'local')
-    if ($Hardening) { $arguments += '--security-opt', 'no-new-privileges' }
-    foreach ($port in $Config.PORT) {
-        if ($port -notmatch '^([\d.]+:|\[[0-9a-f:]+\]:)?[\d-]+:[\d-]+(/(tcp|udp))?$') {
-            Stop-Check "PORT '$port' must look like 8080:80 or 127.0.0.1:8080:80."
-        }
-        $arguments += '--publish', $port
-    }
-    foreach ($volume in $Config.VOLUME) { $arguments += '--volume', (Get-DockerVolume $Config $volume) }
-    if ($EnvFile) { $arguments += '--env-file', $EnvFile }
-    foreach ($variable in $Config.ENV) { $arguments += '--env', $variable }
-    foreach ($option in $Config.DOCKER_OPTION) {
-        if (-not $option.StartsWith('-')) {
-            Stop-Check "DOCKER_OPTION '$option' must start with a hyphen. Write the option and its value in one line: DOCKER_OPTION=--memory=512m"
-        }
-        # Short options can be joined: -itd is -i, -t and -d.
-        if ($option -cmatch "^(--name|--rm|--restart|--detach)(=.*)?$|^--label=$([regex]::Escape($PtkLabel))|^--label-file|^-[itPq]*[dl]") {
-            Stop-Check "DOCKER_OPTION $option is not possible, because the toolkit manages it. For a label of your own, write DOCKER_OPTION=--label=name=value"
-        }
-        $arguments += $option
-    }
-    return $arguments + $Config.IMAGE + $Config.ARGUMENT
-}
-
-# Checks service.conf and returns the plan: everything that run.ps1 has to know, with full paths. DockerHardening is off
-# for Windows containers, which do not know the option.
-function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
-    $name = $Config.NAME
-    $type = $Config.TYPE
-    if ($name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') {
-        Stop-Check "NAME must be 1 to 31 lower-case letters, digits or hyphens and start with a letter. It is '$name'."
-    }
-    # A key without effect is an error, because somebody expects it to do something.
-    $refused = switch -CaseSensitive ($type) {
-        'program' { 'IMAGE', 'COMPOSE_FILE', 'PORT', 'VOLUME', 'DOCKER_OPTION' }
-        'docker' { 'COMMAND', 'COMPOSE_FILE', 'ACCOUNT', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS' }
-        'compose' { 'COMMAND', 'IMAGE', 'ACCOUNT', 'WRITABLE_PATH', 'NATIVE_SERVICE', 'ALLOW_LOW_PORTS', 'PORT', 'VOLUME', 'DOCKER_OPTION', 'ARGUMENT', 'ENV', 'SCHEDULE', 'HARDENING' }
-        default { Stop-Check "TYPE must be program, docker or compose, not '$type'." }
-    }
-    foreach ($key in $refused) { if ($Config[$key]) { Stop-Check "$key cannot be used with TYPE=$type." } }
-    # systemd would join the next line of the unit file to this one. The same file has to work on both platforms.
-    if ($Config.DESCRIPTION.EndsWith('\')) { Stop-Check 'DESCRIPTION must not end with a backslash.' }
-    foreach ($variable in $Config.ENV) {
-        # Without the value in the message: it can be a password.
-        if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*=') { Stop-Check 'Every ENV line must look like ENV=NAME=value.' }
-    }
-
-    $native = Get-YesNo $Config 'NATIVE_SERVICE' $false
-    $null = Get-YesNo $Config 'ALLOW_LOW_PORTS' $false # Windows has no low ports
-    $hardening = Get-YesNo $Config 'HARDENING' $true
-    $schedule = ConvertFrom-Schedule $Config.SCHEDULE
-    $stopTimeout = Get-Number $Config 'STOP_TIMEOUT' 30
-    $noRestart = Get-Number $Config 'NO_RESTART_EXIT_CODE' 78
-    if ($noRestart -lt 1 -or $noRestart -gt 255) { Stop-Check 'NO_RESTART_EXIT_CODE must be between 1 and 255.' }
-    $jobTimeout = Get-Number $Config 'JOB_TIMEOUT' 0
-    if ($jobTimeout -and -not $schedule) { Stop-Check 'JOB_TIMEOUT needs SCHEDULE.' }
-    if ($native -and $schedule) { Stop-Check 'NATIVE_SERVICE=yes cannot be used with SCHEDULE.' }
-    if ($Config.HEALTH_URL) {
-        if ($Config.HEALTH_URL -notmatch '^https?://\S+$') { Stop-Check 'HEALTH_URL must start with http:// or https://.' }
-        if ($schedule) { Stop-Check 'HEALTH_URL cannot be used with SCHEDULE: a job does not run all the time.' }
-    }
-    $envFile = ''
-    if ($Config.ENV_FILE) {
-        $envFile = Resolve-ConfigPath $Config $Config.ENV_FILE
-        if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { Stop-Check "ENV_FILE $envFile does not exist." }
-        # The variables of a Windows service are in the registry, where every user can read them.
-        if ($native) { Stop-Check 'ENV_FILE cannot be used with NATIVE_SERVICE=yes on Windows. Let the program read its secrets from a file of its own.' }
-    }
-
-    $plan = [ordered]@{
-        Name = $name; Type = $type; Description = $(if ($Config.DESCRIPTION) { $Config.DESCRIPTION } else { $name })
-        ConfigFile = $Config.File; Folder = $Config.Folder; Native = $native; Account = $Config.ACCOUNT
-        DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; SecretFile = $envFile; WritablePaths = @(); ReadFiles = @($Config.File)
-        Image = $Config.IMAGE; ComposeArguments = @(); ComposeDown = @(); ComposeText = ''; Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
-        RestartDelay = Get-Number $Config 'RESTART_DELAY' 5; NoRestartExitCode = $noRestart
-        HealthUrl = $Config.HEALTH_URL; HealthTimeout = Get-Number $Config 'HEALTH_TIMEOUT' 60
-    }
-    if ($envFile) { $plan.ReadFiles += $envFile }
-
-    switch ($type) {
-        'program' {
-            if (-not $Config.COMMAND) { Stop-Check 'TYPE=program needs COMMAND.' }
-            $plan.Program = if ($Config.COMMAND -match '[\\/]') { Resolve-ConfigPath $Config $Config.COMMAND } else { Find-Program $Config.COMMAND }
-            if (-not $plan.Program) {
-                Stop-Check "COMMAND $($Config.COMMAND) was not found in the PATH of the machine. For a program next to service.conf write COMMAND=./$($Config.COMMAND)"
-            }
-            if (-not (Test-Path -LiteralPath $plan.Program -PathType Leaf)) { Stop-Check "COMMAND $($plan.Program) does not exist." }
-            if ($plan.Program -notmatch '\.(exe|com)$') {
-                Stop-Check "COMMAND $($plan.Program) is not an .exe file. Name the program that runs it, for example COMMAND=powershell.exe, ARGUMENT=-File, ARGUMENT=script.ps1"
-            }
-            $plan.Arguments = @($Config.ARGUMENT)
-            $plan.EnvFile = $envFile
-            $plan.ReadFiles += $plan.Program
-            if (-not $plan.Account) { $plan.Account = if ($native) { "NT SERVICE\$name" } else { 'LOCAL SERVICE' } }
-            foreach ($entry in $Config.WRITABLE_PATH) {
-                $path = Resolve-ConfigPath $Config $entry
-                # With write access there, the service could replace its own program or settings.
-                foreach ($file in $Config.File, $plan.Program) {
-                    if ("$file\".StartsWith("$path\", [StringComparison]::OrdinalIgnoreCase)) {
-                        Stop-Check "WRITABLE_PATH $path contains the program or service.conf. Name a folder that holds only data, such as WRITABLE_PATH=./data"
-                    }
-                }
-                $plan.WritablePaths += $path
-            }
-        }
-        'docker' {
-            $plan.Arguments = @(Get-DockerArgument $Config $name $stopTimeout $envFile ($hardening -and $DockerHardening))
-            # They are in the arguments. The docker command itself must not get them.
-            $plan.Environment = @()
-        }
-        'compose' {
-            $file = Resolve-ConfigPath $Config $(if ($Config.COMPOSE_FILE) { $Config.COMPOSE_FILE } else { 'compose.yaml' })
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Stop-Check "COMPOSE_FILE $file does not exist." }
-            $plan.ReadFiles += $file
-            # Compose reads this file by itself when no other one is named.
-            $implicit = Join-Path (Split-Path $file -Parent) '.env'
-            if (-not $envFile -and (Test-Path -LiteralPath $implicit)) { $plan.ReadFiles += $implicit; $plan.SecretFile = $implicit }
-            # The service runs with a copy, and not with a file that somebody edits: going back needs the old one. Paths in it
-            # stay relative to the folder of the original.
-            $plan.ComposeText = [System.IO.File]::ReadAllText($file)
-            $start = @('compose', '--project-name', $name, '--project-directory', (Split-Path $file -Parent))
-            if ($envFile) { $start += '--env-file', $envFile }
-            $plan.ComposeArguments = $start + @('--file', $file)
-            $start += '--file', (Join-Path (Get-InstallFolder $name) 'compose.yaml')
-            $plan.Arguments = $start + @('up', '--remove-orphans', '--timeout', "$stopTimeout")
-            $plan.ComposeDown = $start + @('down', '--timeout', "$stopTimeout")
-        }
-    }
-    if ($type -ne 'program') { $plan.Account = 'SYSTEM' }
-    return $plan
-}
-
-# ----------------------------------------------------------------------------------------------------------------------
 # Installed services
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -317,6 +78,20 @@ function Test-Link([string]$Path) {
 }
 
 function Read-Plan([string]$File) { return [System.IO.File]::ReadAllText($File) | ConvertFrom-Json }
+
+# A value that a plan from an older version of the toolkit does not have.
+function Get-PlanValue($Plan, [string]$Key, $Default) {
+    $property = $Plan.PSObject.Properties[$Key]
+    if ($property) { return $property.Value }
+    return $Default
+}
+
+# KEY=value lines, as Docker reads them: no quotes, no variables.
+function Read-EnvFile([string]$File) {
+    foreach ($line in [System.IO.File]::ReadAllLines($File)) {
+        if ($line.Trim() -and -not $line.TrimStart().StartsWith('#') -and $line.Contains('=')) { $line.TrimStart() }
+    }
+}
 
 function Get-InstalledPlan([string]$Name) {
     $file = Join-Path (Get-InstallFolder $Name) 'service.json'
@@ -373,7 +148,23 @@ function Remove-OwnContainer($Plan) {
     }
 }
 
+# Everything about IIS happens in iis.ps1, in Windows PowerShell: PowerShell 7 does not load the library of IIS reliably.
+# The arguments hold no secret, because every user can see the arguments of a process.
+function Invoke-IisTool([string]$Action, [string]$Name) {
+    $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'iis.ps1'), $Action)
+    if ($Name) { $arguments += $Name }
+    # Windows PowerShell must not inherit the module folders of PowerShell 7.
+    $result = Invoke-Tool $PowerShellExe $arguments @{ PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
+    if ($result.Code -ne 0) { throw "IIS: $("$($result.Output) $($result.Error)".Trim())" }
+    if ($result.Output) { return $result.Output | ConvertFrom-Json }
+}
+
+function Remove-Site([string]$Name) {
+    foreach ($note in (Invoke-IisTool 'remove' $Name).Notes) { Write-Host "  $note" }
+}
+
 function Start-Installed($Plan) {
+    if ($Plan.Type -eq 'iis') { $null = Invoke-IisTool 'start' $Plan.Name; return }
     if ($Plan.Native) { Start-Service -Name $Plan.Name; return }
     [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'start')
     Start-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name
@@ -381,6 +172,7 @@ function Start-Installed($Plan) {
 
 # Asks run.ps1 to stop the program properly. Stop-ScheduledTask alone would cut it off, and leave a container running.
 function Stop-Installed($Plan) {
+    if ($Plan.Type -eq 'iis') { $null = Invoke-IisTool 'stop' $Plan.Name; return }
     if ($Plan.Native) {
         if (Get-Service -Name $Plan.Name -ErrorAction SilentlyContinue) { Stop-Service -Name $Plan.Name -Force }
         return
@@ -405,6 +197,10 @@ function Remove-InstallFolder([string]$Name) {
     if (Test-Path -LiteralPath $folder) { Write-Warning "The folder $folder could not be deleted: $($result.Error)" }
 }
 
+# A first installation writes this file before it changes anything, and deletes it when the service works. Is it still there,
+# then the service never worked, and what is left of it is nothing to go back to.
+function Get-UnfinishedFile([string]$Name) { return Join-Path (Get-InstallFolder $Name) 'unfinished' }
+
 # Not with Get-Content -Tail, which can fail with a NullReferenceException while the service writes into the file.
 function Get-LogTail([string]$Name, [int]$Lines = 20) {
     $last = New-Object 'System.Collections.Generic.Queue[string]'
@@ -419,4 +215,118 @@ function Get-LogTail([string]$Name, [int]$Lines = 20) {
         }
     } finally { $stream.Dispose() }
     return $last.ToArray()
+}
+
+# What a site has to say about itself. IIS has no console output, but the ASP.NET Core module writes to the event log why an
+# application did not start, .NET why it crashed, and WAS when it gave up on an application pool.
+function Get-SiteEvent($Plan, [int]$Lines = 20, [DateTime]$After = [DateTime]::MinValue) {
+    $events = @(Get-WinEvent -LogName Application -MaxEvents 500 -ErrorAction SilentlyContinue `
+            -FilterXPath "*[System[Provider[@Name='IIS AspNetCore Module V2' or @Name='.NET Runtime']]]")
+    $events += @(Get-WinEvent -LogName System -MaxEvents 200 -ErrorAction SilentlyContinue -FilterXPath "*[System[Provider[@Name='Microsoft-Windows-WAS']]]")
+    $site = "/LM/W3SVC/$(Get-PlanValue $Plan 'SiteId' 'x')/"
+    $events | Where-Object {
+        # .NET does not say which application it was, so its events can come from another one on this server.
+        $_.TimeCreated -gt $After -and ($_.ProviderName -eq '.NET Runtime' -or "$($_.Message)".Contains("'$($Plan.Name)'") -or
+            "$($_.Message)".Contains($site) -or "$($_.Message)".IndexOf($Plan.Folder, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    } | Sort-Object TimeCreated | Select-Object -Last $Lines
+}
+
+function Format-SiteEvent($Entry) {
+    return "$($Entry.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')) [$($Entry.ProviderName)] $("$($Entry.Message)".Trim())"
+}
+
+# Asks the site for an address: the status code, or 0 without an answer, and where it leads. It asks this server, whatever DNS
+# says about the name. The certificate is not checked, because this is not about who answers.
+function Get-SiteAnswer($Plan, [string]$Url) {
+    $resolve = foreach ($port in @(80, 443, ([uri]$Url).Port) | Select-Object -Unique) { '--resolve', "$($Plan.HostName):${port}:127.0.0.1" }
+    $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\curl.exe') (@('--silent', '--insecure', '--proto', '=http,https', '--noproxy', '*', '--max-time', '5', '--output', 'NUL',
+        '--write-out', '%{http_code} %{redirect_url}') + $resolve + $Url)
+    if ($result.Output -match '^(\d{3})(?: (\S+))?') { return [pscustomobject]@{ Code = [int]$Matches[1]; Next = "$(if ($Matches.Count -gt 2) { $Matches[2] })" } }
+    return [pscustomobject]@{ Code = 0; Next = '' }
+}
+
+# Asks HEALTH_URL of a site, and follows where it leads. The page of another server, such as one for signing in, says nothing
+# about this site, so it is never asked.
+function Test-SiteAnswer($Plan) {
+    $url = $Plan.HealthUrl
+    for ($i = 0; $i -lt 5; $i++) {
+        $answer = Get-SiteAnswer $Plan $url
+        if ($answer.Code -ge 200 -and $answer.Code -lt 300) { return }
+        if ($answer.Code -lt 300 -or $answer.Code -ge 400 -or -not $answer.Next) {
+            return "$url $(if ($answer.Code) { "answers with the error $($answer.Code)" } else { 'does not answer' })"
+        }
+        $url = $answer.Next
+        $next = [uri]$url
+        if ($next.Scheme -eq 'https' -and $next.Host -eq $Plan.HostName -and -not (Get-PlanValue $Plan 'Certificate' '')) {
+            return "$($Plan.HealthUrl) leads to $($next.GetLeftPart([UriPartial]::Path)), but the site has no CERTIFICATE. Name an address that answers over HTTP"
+        }
+        if ('http', 'https' -notcontains $next.Scheme -or $next.Host -ne $Plan.HostName -or -not ($next.IsDefaultPort -or $next.Port -eq ([uri]$Plan.HealthUrl).Port)) {
+            return "$($Plan.HealthUrl) leads to $($next.GetLeftPart([UriPartial]::Path)). Name an address that answers without a sign-in"
+        }
+    }
+    return "$($Plan.HealthUrl) leads from one address to the next, and never answers"
+}
+
+# Asks HEALTH_URL once. Returns nothing when it answers without an error, or what is wrong.
+function Test-Answer($Plan) {
+    if ($Plan.Type -eq 'iis') { return Test-SiteAnswer $Plan }
+    # The service is on this server, so the variables for the proxy of a company network must not count. Only PowerShell 7
+    # follows them, and only it has this parameter.
+    $direct = @{}
+    if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey('NoProxy')) { $direct.NoProxy = $true }
+    try { $null = Invoke-WebRequest -Uri $Plan.HealthUrl -UseBasicParsing -TimeoutSec 5 @direct } catch {
+        # Only an answer with an error has this.
+        $response = $_.Exception.PSObject.Properties['Response']
+        return "$($Plan.HealthUrl) $(if ($response -and $response.Value) { "answers with the error $([int]$response.Value.StatusCode)" } else { 'does not answer' })"
+    }
+}
+
+# One word for the state of a service.
+function Get-State($Plan) {
+    if ($Plan.Type -eq 'iis') { return (Invoke-IisTool 'state' $Plan.Name).State }
+    if ($Plan.Native) {
+        $service = Get-Service -Name $Plan.Name -ErrorAction SilentlyContinue
+        return $(if ($service) { "$($service.Status)".ToLowerInvariant() } else { 'missing' })
+    }
+    if (-not (Test-TaskRunning $Plan.Name)) { return 'not running' }
+    $state = Get-RunState $Plan.Name
+    return $(if ($state) { $state.State } else { 'starting' })
+}
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Who does what
+# ----------------------------------------------------------------------------------------------------------------------
+
+# Two at the same time would stop and start the same service. Windows lets go of the file when this process ends, however it
+# ends. Returns nothing when somebody else holds it.
+function Lock-Service([string]$Name, [string]$What = 'install') {
+    $null = New-Item -ItemType Directory -Path $PtkRoot -Force
+    $file = Join-Path $PtkRoot "$Name.$What.lock"
+    # With the types spelled out: Windows PowerShell cannot choose between the constructors when it gets text.
+    try {
+        return New-Object System.IO.FileStream($file, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 1,
+            [System.IO.FileOptions]::DeleteOnClose)
+    }
+    catch [System.IO.IOException], [System.UnauthorizedAccessException] { return }
+}
+
+# Whether this is the open lock of an installation, which only Lock-Service can have returned.
+function Test-HeldLock($Stream, [string]$Name) {
+    return $Stream -is [System.IO.FileStream] -and $Stream.CanWrite -and $Stream.Name -eq [System.IO.Path]::GetFullPath((Join-Path $PtkRoot "$Name.install.lock"))
+}
+
+function Get-HistoryFile { return Join-Path $PtkRoot 'history.log' }
+
+# One line for "toolkit.ps1 history", never with a value of ENV. It must not stop an installation when it fails.
+function Write-History($Plan, [string]$Result) {
+    try {
+        $file = Get-HistoryFile
+        $runs = Get-PlanValue $Plan 'Runs' ''
+        if (-not $runs) { $runs = if ($Plan.Image) { $Plan.Image } else { $Plan.Program } }
+        $line = "$([DateTime]::Now.ToString('yyyy-MM-ddTHH:mm:sszzz'))  $($Plan.Name)  $Result  $runs  by $([Security.Principal.WindowsIdentity]::GetCurrent().Name)`r`n"
+        $new = -not (Test-Path -LiteralPath $file)
+        [System.IO.File]::AppendAllText($file, $line)
+        # Whoever may write here could change what happened.
+        if ($new) { $null = Invoke-Tool (Join-Path $env:SystemRoot 'System32\icacls.exe') @($file, '/inheritance:r', '/grant:r', '*S-1-5-32-544:F', '*S-1-5-18:F') }
+    } catch { Write-Warning "The history could not be written: $($_.Exception.Message)" }
 }

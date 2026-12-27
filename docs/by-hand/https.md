@@ -1,0 +1,133 @@
+# HTTPS by hand
+
+nginx in front of your application on Linux: a certificate, HTTPS, uploads and WebSockets, step by step. It fits the guides
+for a [Linux service](linux.md) and for [Docker](docker.md). About 20 minutes. On Windows, IIS does it:
+[Windows service by hand](windows-service.md#https), or your application runs [in IIS itself](iis.md).
+
+**You need** an application that answers on `http://127.0.0.1:8080` of the server, and a name such as `app.example.com` that leads to this
+server. Ask whoever manages DNS. The toolkit is in `/opt/production-toolkit`, from the first step of those guides.
+
+Apache already runs on this server? Then use it instead of nginx: [HTTPS with Apache by hand](https-apache.md).
+
+## 1 Install nginx
+
+Ubuntu and Debian:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y nginx
+sudo ufw allow 80,443/tcp                # only when ufw is your firewall
+```
+
+Rocky, AlmaLinux and RHEL. The second line allows web servers to open connections: without it, SELinux stops nginx, and the only sign
+is the error 502.
+
+```bash
+sudo dnf install -y nginx
+sudo setsebool -P httpd_can_network_connect 1
+sudo firewall-cmd --permanent --add-service=http --add-service=https      # when firewalld is your firewall
+sudo firewall-cmd --reload
+sudo systemctl enable --now nginx
+```
+
+## 2 Get a certificate
+
+**For a name on the internet**, Let's Encrypt gives you one without cost, and a timer renews it. The server has to be reachable on port 80.
+Install `certbot` and `python3-certbot-nginx` with `apt-get`, or on Rocky and AlmaLinux with `dnf` after `sudo dnf install -y epel-release`.
+Then, before step 3:
+
+```bash
+sudo certbot certonly --nginx -d app.example.com --deploy-hook "systemctl reload nginx"
+```
+
+**From your company**, you get a certificate and a key. The file `fullchain.pem` has to hold the certificate first, and the ones of the
+issuer after it. Put them into a folder that only root can open:
+
+```bash
+sudo install -d -m 700 /etc/ssl/my-app
+sudo install -m 600 fullchain.pem privkey.pem /etc/ssl/my-app/
+```
+
+## 3 Copy the configuration
+
+[`reverse-proxy/nginx/app.conf`](../../reverse-proxy/nginx/app.conf) has everything that an application needs from nginx: HTTPS with current
+TLS only, WebSockets, uploads up to 50 MB, and the headers with the real address of a visitor. It has four places to fill in. Change the
+right side of these lines:
+
+```bash
+sed -e 's|__SERVER_NAME__|app.example.com|g' \
+    -e 's|__UPSTREAM__|127.0.0.1:8080|g' \
+    -e 's|__CERTIFICATE__|/etc/letsencrypt/live/app.example.com/fullchain.pem|g' \
+    -e 's|__CERTIFICATE_KEY__|/etc/letsencrypt/live/app.example.com/privkey.pem|g' \
+    /opt/production-toolkit/reverse-proxy/nginx/app.conf | sudo tee /etc/nginx/conf.d/my-app.conf > /dev/null
+sudo nginx -t && sudo systemctl enable nginx && sudo systemctl reload nginx
+```
+
+With a certificate of your company, the two paths are `/etc/ssl/my-app/fullchain.pem` and `/etc/ssl/my-app/privkey.pem`. `nginx -t` reads the
+file first. When it finds a mistake, it names the line, and the running nginx stays as it is.
+
+## 4 Tell your application
+
+Every request seems to come over HTTP from the server itself now. nginx sends the real values in headers, and your application has to be told
+to trust them. Without that, expect endless redirects and links with `http://`:
+
+| Framework | Setting | In a container |
+|---|---|---|
+| ASP.NET Core | The variable `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` | The same |
+| Spring Boot | The variable `SERVER_FORWARD_HEADERS_STRATEGY=framework` | The same |
+| Express | `app.set('trust proxy', 'loopback')` | `'uniquelocal'` in the place of `'loopback'`: the request comes from the Docker network |
+| Flask, Django | `ProxyFix`, `SECURE_PROXY_SSL_HEADER` | The same |
+
+This is safe only while nobody gets around nginx, so the application has to listen on `127.0.0.1`, as in the guides.
+
+## 5 Look from outside
+
+**It worked when** HTTP leads to HTTPS, the application answers, old TLS is refused, and port 8080 is closed. Run this on **another**
+computer with Linux:
+
+```bash
+curl -sI http://app.example.com | grep -i location                      # https://app.example.com/
+curl -sI https://app.example.com | head -1                              # 200, or what your application answers
+curl -s --ciphers DEFAULT@SECLEVEL=0 --tls-max 1.1 https://app.example.com || echo "refused, good"
+curl -s --max-time 5 http://app.example.com:8080 || echo "closed, good"
+```
+
+With Let's Encrypt, try the renewal once on the server: `sudo certbot renew --dry-run`. `systemctl list-timers` has to show a timer for
+certbot. When there is none: `sudo systemctl enable --now certbot-renew.timer`. A certificate of your company does not renew
+itself: write its end into the calendar of the team. For the next one, repeat the two lines of step 2, and `sudo systemctl reload nginx`.
+
+## 6 Later: only HTTPS
+
+When all of this has worked for some days, tell browsers to use nothing but HTTPS for this name. They remember it for a year, also when HTTPS
+breaks, so be sure:
+
+```bash
+sudo sed -i 's|# add_header Strict-Transport-Security|add_header Strict-Transport-Security|' /etc/nginx/conf.d/my-app.conf
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+## Remove it
+
+```bash
+sudo rm /etc/nginx/conf.d/my-app.conf
+sudo systemctl reload nginx
+```
+
+The certificate stays. With Let's Encrypt, remove it with `sudo certbot delete --cert-name app.example.com`, otherwise the renewal fails
+later. A certificate of your company, with its key, is in `/etc/ssl/my-app`. Close the ports again when nothing else uses them.
+
+## When it does not work
+
+| You see | Do this |
+|---|---|
+| 502 | Does `curl http://127.0.0.1:8080` work on the server? If yes, on the RHEL family it is the line with `setsebool` in step 1 |
+| 413 at an upload | It is larger than `client_max_body_size` |
+| 504 after 5 minutes | The request was silent for too long. Let the work run in the background, or raise `proxy_read_timeout` |
+| The welcome page of nginx | The name in the browser is not the one in `server_name` |
+| `cannot load certificate` | The path in step 3 is wrong, or the certificate of step 2 is not there yet |
+| certbot: "Timeout during connect" | Port 80 cannot be reached from the internet: DNS, the firewall, or the one of your cloud |
+
+A load balancer in front, and more about the headers: [Reverse proxy](../reverse-proxy.md).
+
+Not tested here: a certificate from Let's Encrypt and its renewal, SELinux, the firewall commands, and the installation of the packages. nginx, this
+configuration and everything else on this page are tested on Ubuntu, Debian and Rocky Linux at every change.

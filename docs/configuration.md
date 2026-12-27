@@ -1,7 +1,11 @@
 # service.conf
 
-One file describes one service. The same file works on Linux and Windows. Start with
+One file describes one service. The same file works on Linux and Windows. `toolkit.sh new my-app`, or `toolkit.ps1 new my-app`, writes
+one for your application, with an explanation of every line: [Deploy your first app](first-app.md). You can also start with
 [`service.conf.example`](../service.conf.example), or copy one of the [examples](../examples).
+
+**New here?** You need about nine lines, and [this table](scripts.md#what-one-line-in-serviceconf-becomes) shows what each of them becomes on the server. The
+rest of this page is for looking things up.
 
 ```ini
 # A comment
@@ -30,12 +34,12 @@ ARGUMENT=Hello "World", 100% $HOME
 | Key | Default | |
 |---|---|---|
 | `NAME` | required | 1 to 31 lower-case letters, digits or hyphens, starting with a letter |
-| `TYPE` | required | `program`, `docker` or `compose` |
+| `TYPE` | required | `program`, `docker`, `compose`, or on Windows `iis` |
 | `DESCRIPTION` | the name | Shown by `systemctl status` and Task Scheduler. It must not end with a backslash |
 | `ENV_FILE` | | A file with `NAME=value` lines for secrets. For `compose` it fills in the `${NAME}` in the Compose file. See [Security](security.md#secrets) |
 | `STOP_TIMEOUT` | `30` | Seconds the application gets to shut down before it is ended. Not for native services on Windows |
-| `RESTART_DELAY` | `5` | Seconds before it is started again after it ended |
-| `NO_RESTART_EXIT_CODE` | `78` | The exit code that means "my configuration is wrong, do not try again". Not for native services on Windows |
+| `RESTART_DELAY` | `5` | Seconds before it is started again after it ended. Not for `iis` |
+| `NO_RESTART_EXIT_CODE` | `78` | The exit code that means "my configuration is wrong, do not try again". Not for native services on Windows, and not for `iis` |
 | `HEALTH_URL` | | The installer waits until this address answers without an error |
 | `HEALTH_TIMEOUT` | `60` | Seconds it waits for the application to become ready |
 
@@ -45,6 +49,7 @@ ARGUMENT=Hello "World", 100% $HOME
 |---|---|---|
 | `COMMAND` | required | The program. A name without a slash is looked up in the PATH of the system, not in yours. On Windows it must be an `.exe` |
 | `ARGUMENT` **+** | | One argument |
+| `WORKING_FOLDER` | the folder of `service.conf` | Where the program starts. `dotnet`, `node`, `python` and `java` look for their files there. Not for native services on Windows |
 | `ENV` **+** | | `NAME=value` |
 | `WRITABLE_PATH` **+** | | A folder that the service may write to. It is created, and must not contain the program |
 | `ACCOUNT` | see below | The account the service runs as |
@@ -76,6 +81,22 @@ Without `ACCOUNT`, Linux creates a system account with the name of the service, 
 The service runs with a copy of the file, made by the installer. An edit has no effect until you install again, and a failed
 update brings the old copy back. Files that it includes, `ENV_FILE` and a file named `.env` are not copied.
 
+## TYPE=iis
+
+Windows only: IIS runs the web application itself. See [Windows with IIS](deploy/iis.md).
+
+| Key | Default | |
+|---|---|---|
+| `SITE_FOLDER` | required | The folder that IIS serves: what `dotnet publish` wrote, or files. It must not contain `service.conf`, `ENV_FILE` or a `WRITABLE_PATH` |
+| `HOST_NAME` | required | The name in the address, such as `app.example.com` |
+| `CERTIFICATE` | | The thumbprint of a certificate in `Cert:\LocalMachine\My`. With it, the site uses HTTPS. Without it, plain HTTP |
+| `ENV` **+** | | `NAME=value` |
+| `WRITABLE_PATH` **+** | | A folder that the application may write to, next to `SITE_FOLDER` |
+| `ACCOUNT` | `IIS AppPool\<name>` | Only a managed service account, `DOMAIN\name$` |
+
+`HEALTH_URL` has to start with `https://` or `http://` and `HOST_NAME`. `RESTART_DELAY` and `NO_RESTART_EXIT_CODE` cannot be used, because IIS
+decides about restarts.
+
 ## Jobs
 
 `SCHEDULE` turns a program or a container into a [job](scheduled-jobs.md) that runs at set times.
@@ -88,12 +109,12 @@ update brings the old copy back. Files that it includes, `ENV_FILE` and a file n
 ## See the result first
 
 ```bash
-./linux/install.sh --config service.conf --print      # the systemd units
+./toolkit.sh show my-app      # the systemd units
 ```
 
 ```powershell
-.\windows\install.ps1 -Config service.conf -Print     # the resolved settings
+.\toolkit.ps1 show my-app     # the resolved settings
 ```
 
-Neither needs special rights or changes anything. `--check` and `-Check` go one step further: they run every check of the
-installation, and stop before the first change.
+Neither changes anything. `check my-app` goes one step further: it runs every check of the installation, and
+stops before the first change. Only a missing image is downloaded.

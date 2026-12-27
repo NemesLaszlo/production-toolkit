@@ -1,0 +1,26 @@
+# What Docker must not copy into the image: secrets, the history of Git, and what the build makes itself.
+.git
+.github
+**/.env*
+# The build reads this one, and writes its values into the page, where everybody can see them. So it may hold no secret anyway.
+# For another "vite build --mode NAME", let its file in the same way.
+!**/.env.production
+**/*.env
+**/.netrc
+**/.npmrc
+**/.pypirc
+**/credentials*.json
+**/*.sqlite3
+**/*.key
+**/*.p12
+**/*.pfx
+# A public certificate that the application needs has to be let in again, below this line: !certs/company-ca.pem
+**/*.pem
+Dockerfile
+.dockerignore
+service.conf
+compose*.yaml
+node_modules
+dist
+coverage
+npm-debug.log*

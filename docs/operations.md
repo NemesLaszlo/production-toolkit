@@ -5,8 +5,13 @@ service, with or without this toolkit.
 
 ## Update
 
-Change `service.conf`, for example the version in `IMAGE`, and run the installer again. The same command installs and
-updates.
+```bash
+sudo ./toolkit.sh update my-app 1.1.0        # Windows: .\toolkit.ps1 update my-app 1.1.0
+```
+
+This writes the version into `service.conf`, or into the Compose file, and installs. A version is made of letters, digits, `.`, `_` and `-`,
+and has at least one digit: `1.4.0`, `v1.4.0`, `1355`. When a Compose file names several images, say which one:
+`update my-app 1.1.0 --image ghcr.io/me/my-app`. For any other change, edit `service.conf` and run `install my-app`.
 
 ![What the installer does](diagrams/install.png)
 
@@ -24,7 +29,7 @@ The new version counts as working when
 Otherwise the previous version is put back and started, and the exit code is 1.
 
 From a pipeline, [`pipeline/deploy.sh`](../pipeline/deploy.sh) and [`deploy.ps1`](../pipeline/deploy.ps1) do both steps, and
-accept nothing but a version. The [Linux](production/linux.md#10-update-from-a-pipeline) and
+accept nothing but a version: they call the same script as `update`. The [Linux](production/linux.md#10-update-from-a-pipeline) and
 [Windows](production/windows.md#10-update-from-a-pipeline) guides show how to connect them. For several servers,
 [`rollout.sh`](../pipeline/rollout.sh) calls one after the other: [Several servers](production/several-servers.md).
 
@@ -38,7 +43,7 @@ When the new version has already changed the database, the old one may not be ab
 - Change the database in steps that the old version can live with: add a column in one version, stop using the old one in
   the next, delete it in a third.
 
-To go back later, write the old version into `service.conf` and install.
+To go back later, name the old version: `sudo ./toolkit.sh update my-app 1.0.0`. `history my-app` shows which ones ran.
 
 ## Versions
 
@@ -48,19 +53,19 @@ To go back later, write the old version into `service.conf` and install.
 with the same settings run different ones, and going back is impossible: the old settings also say `latest`. The toolkit
 also downloads an image only when it is not on the computer yet, so a tag that was moved is not noticed.
 
-To rule out that a tag is moved, name the digest: `IMAGE=nginxinc/nginx-unprivileged:1.31-alpine@sha256:...`
+To rule out that a tag is moved, name the digest: `IMAGE=nginx/nginx-unprivileged:1.31-alpine@sha256:...`
 
 **For a program, give each version a folder of its own.** The rollback brings back the settings, not files that were
 overwritten:
 
 ```text
-/opt/my-app/service.conf        COMMAND=./releases/1.4.0/my-app
+/opt/my-app/service.conf        COMMAND=./releases/1.4.0/my-app, or WORKING_FOLDER=./releases/1.4.0
 /opt/my-app/releases/1.3.2/
 /opt/my-app/releases/1.4.0/
 /opt/my-app/data/               WRITABLE_PATH=./data
 ```
 
-An update means: unpack `1.4.0` next to the old version, change `COMMAND`, install. On Windows this is the only way
+An update means: unpack `1.4.0` next to the old version, then `update my-app 1.4.0`. On Windows this is the only way
 anyway, since a running `.exe` cannot be overwritten.
 
 ## An application that fits
@@ -109,6 +114,26 @@ Neither the installer nor the uninstaller deletes data. They do not back it up e
 
 A backup counts when somebody has restored it. The [production guides](production/README.md) have the commands.
 
+## What is still missing
+
+`sudo ./toolkit.sh audit my-app`, on Windows `.\toolkit.ps1 audit my-app`, looks at the service and at the server, and changes nothing:
+
+```text
+  ok    http://127.0.0.1:8080/health answers
+  FIX   Other users can read /opt/my-app/my-app.env
+        Run: sudo chmod 600 "/opt/my-app/my-app.env"
+  LOOK  A backup was restored, and the application worked with it
+```
+
+`FIX` should be repaired, and the line below says how. `LOOK` is what a script cannot know. The exit code is 1 while something is left to
+fix, so a job can run it every month. When a setting is loose on purpose, write the reason next to it in `service.conf`.
+
+## Who changed what
+
+`history my-app` lists every installation with the time, the version, the person and the result. On Linux the lines are in the journal, on
+Windows in `C:\Program Files\production-toolkit\history.log`. Send them to the place where your other logs go when somebody has to
+be able to check them years later.
+
 ## Monitoring
 
 `Restart=always` hides problems: an application that crashes every hour seems to work. Watch these:
@@ -130,4 +155,4 @@ A backup counts when somebody has restored it. The [production guides](productio
    docker run --rm -v my-app-data:/to -v "$PWD:/from:ro" alpine tar -xzf /from/data.tar.gz -C /to
    ```
 
-4. Run the installer on the new server.
+4. Install it on the new server: `sudo ./toolkit.sh install my-app`

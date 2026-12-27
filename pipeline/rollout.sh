@@ -14,7 +14,7 @@ PAUSE=${PAUSE:-15}
 [[ "$PAUSE" =~ ^[0-9]+$ ]] || { echo "ERROR: PAUSE is a number of seconds, not '$PAUSE'." >&2; exit 2; }
 
 version=${1:-}
-if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$#" -lt 2 ]; then
+if ! [[ "$version" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$ && "$version" == *[0-9]* ]] || [ "$#" -lt 2 ]; then
     echo "ERROR: '$version' is not a version such as 1.4.0, or no server is named. Usage: $0 VERSION SERVER..." >&2
     exit 2
 fi

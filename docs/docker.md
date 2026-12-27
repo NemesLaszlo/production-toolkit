@@ -3,7 +3,7 @@
 `TYPE=docker` runs one container, `TYPE=compose` a project. systemd or Task Scheduler starts it, starts it again and
 collects its output, on Linux in the journal.
 
-For an application with its database, from the first file to the restored backup, follow [Production with
+To turn an application into an image and run it, follow [Docker image](deploy/docker-image.md). For an application with its database, from the first file to the restored backup, follow [Production with
 Docker](production/docker.md).
 
 ## Why not simply `--restart always`
@@ -77,8 +77,8 @@ or for every container on the host in `/etc/docker/daemon.json`: `{ "log-driver"
 
 ## An image that fits
 
-The [Dockerfile reference](https://docs.docker.com/build/building/best-practices/) covers building images. For running
-them as a service, these points matter:
+[`docker/`](../docker/README.md) has a Dockerfile for .NET, Node.js, Python, Java and static sites, and `docker/check.sh` tells
+of any image whether it fits. These points matter:
 
 - **It handles SIGTERM.** Write `ENTRYPOINT ["my-app"]`, not `ENTRYPOINT my-app`: the second form puts a shell in between
   that does not pass the signal on, and every stop takes the full `STOP_TIMEOUT`. In a start script, call the

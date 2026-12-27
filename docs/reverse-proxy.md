@@ -41,6 +41,8 @@ sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload ngin
 
 ## Set up Apache
 
+With an explanation of each step, a certificate and the way to remove it: [HTTPS with Apache by hand](by-hand/https-apache.md).
+
 ```bash
 # Debian, Ubuntu
 sudo apt-get install apache2

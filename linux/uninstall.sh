@@ -8,11 +8,9 @@
 # that remove them.
 set -euo pipefail
 
-TOOLKIT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-# shellcheck source=linux/lib.sh
-. "$TOOLKIT_DIR/lib.sh"
-
-UNIT_DIR=/etc/systemd/system
+TOOLKIT_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)
+# shellcheck source=linux/lib/common.sh
+. "$TOOLKIT_DIR/lib/common.sh"
 
 # Reads NAME alone. The rest of service.conf may be broken or point to files that are gone.
 name_from_config() {
@@ -22,7 +20,7 @@ name_from_config() {
 }
 
 main() {
-    local config=./service.conf name="" unit account image="" volumes=""
+    local config=./service.conf name="" unit account image="" volumes="" runs
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --config | --name)
@@ -38,7 +36,7 @@ main() {
     done
     [ -n "$name" ] || name=$(name_from_config "$config")
     [[ "$name" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || fail "'$name' is not the name of a service of this toolkit."
-    [ "$(id -u)" -eq 0 ] || fail "This needs root. Run it with sudo."
+    need_root
 
     unit="$UNIT_DIR/$name.service"
     if [ ! -f "$unit" ]; then
@@ -54,6 +52,8 @@ main() {
         volumes+=$(docker volume ls -q --filter "label=com.docker.compose.project=$name" 2> /dev/null | tr '\n' ' ' || true)
     fi
 
+    runs=$(unit_note "$name" Runs)
+    lock_service "$name"
     echo "Stopping $name"
     ! grep -qsF "$MARKER" "$UNIT_DIR/$name.timer" || systemctl disable --now "$name.timer" > /dev/null 2>&1 || true
     systemctl stop "$name.service" || echo "WARNING: $name did not stop cleanly. See: journalctl -u $name" >&2
@@ -63,6 +63,7 @@ main() {
     systemctl daemon-reload
     systemctl reset-failed "$name.service" 2> /dev/null || true
 
+    record "$name" removed "$runs"
     echo "$name was removed. Its data was not deleted. When you are sure, delete what is left with:"
     if [ -n "$account" ]; then
         [ ! -d "/var/lib/$name" ] || echo "  sudo rm -r /var/lib/$name"

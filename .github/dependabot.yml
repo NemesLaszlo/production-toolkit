@@ -7,6 +7,23 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # A new version of the language, such as Java 29, is a decision and not an update. In the tag of Maven, Java is only the last
+  # number, which cannot be ignored alone: look at it in the pull request.
+  - package-ecosystem: docker
+    directories: [/docker/dotnet, /docker/node, /docker/python, /docker/java, /docker/static]
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+      # These count differently. Python 3.15 is such a version, and nginx 1.31 is not the stable line.
+      - dependency-name: python
+        update-types: [version-update:semver-minor]
+      - dependency-name: nginx/nginx-unprivileged
+        update-types: [version-update:semver-minor]
+    groups:
+      images:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /site
     schedule:

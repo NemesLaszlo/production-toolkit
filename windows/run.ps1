@@ -119,16 +119,10 @@ function Wait-Docker {
     }
 }
 
-# KEY=value lines, as Docker reads them: no quotes, no variables.
-function Read-EnvFile([string]$File) {
-    foreach ($line in [System.IO.File]::ReadAllLines($File)) {
-        if ($line.Trim() -and -not $line.TrimStart().StartsWith('#') -and $line.Contains('=')) { $line.TrimStart() }
-    }
-}
-
 function Start-Program {
     $info = New-ProcessStartInfo $Plan.Program $Plan.Arguments
-    $info.WorkingDirectory = $Plan.Folder
+    # A plan from before this key existed has only the folder of service.conf.
+    $info.WorkingDirectory = Get-PlanValue $Plan 'WorkingFolder' $Plan.Folder
     $variables = @($Plan.Environment)
     if ($Plan.EnvFile) { $variables += @(Read-EnvFile $Plan.EnvFile) }
     foreach ($variable in $variables) {

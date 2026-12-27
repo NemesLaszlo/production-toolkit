@@ -25,10 +25,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Every script can be started
+        run: |
+          missing=$(git ls-files -s -- toolkit.sh 'linux/*.sh' 'by-hand/*.sh' 'docker/*.sh' 'kubernetes/*.sh' 'pipeline/*.sh' 'tests/linux/*.sh' ':!linux/lib' ':!tests/linux/image' | grep -v '^100755' || true)
+          [ -z "$missing" ] || { echo "Run git update-index --chmod=+x for:"; echo "$missing"; exit 1; }
       - name: Rollout over several servers
         run: bash tests/rollout.sh
       - name: shellcheck
-        run: docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh .claude/scripts/*.sh .claude/skills/*/scripts/*.sh
+        run: docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 toolkit.sh linux/*.sh linux/lib/*.sh by-hand/*/*.sh docker/*.sh kubernetes/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh .claude/scripts/*.sh .claude/skills/*/scripts/*.sh
       - name: actionlint
         if: success() || failure()
         run: |
@@ -44,7 +48,7 @@ jobs:
         if: success() || failure()
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress --include-fragments --max-retries 5 --retry-wait-time 5 --accept 200..=299,403,429 --exclude '/production-toolkit/(security|releases|compare)' --exclude '^https://nemeslaszlo\.github\.io/production-toolkit/' --exclude '^http://(127\.0\.0\.1|localhost)' './*.md' './docs/**/*.md' './helm/*.md' './kubernetes/*.md'
+          args: --no-progress --include-fragments --max-retries 5 --retry-wait-time 5 --accept 200..=299,403,429 --exclude '/production-toolkit/(security|releases|compare)' --exclude '^https://nemeslaszlo\.github\.io/production-toolkit/' --exclude '^http://(127\.0\.0\.1|localhost)' './*.md' './docs/**/*.md' './helm/*.md' './kubernetes/*.md' './docker/*.md' './by-hand/**/*.md'
 
   linux:
     name: Linux (${{ matrix.name }})
@@ -70,12 +74,16 @@ jobs:
   windows:
     name: Windows (${{ matrix.part }}, ${{ matrix.shell == 'pwsh' && 'PowerShell 7' || 'PowerShell 5.1' }})
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.part == 'ByHand' && 25 || 15 }} # they take 14 and at most 9
     strategy:
       fail-fast: false
       matrix:
-        part: [Unit, Task, Job, Native, Docker, IIS]
+        part: [Unit, Task, Job, Native, Docker, IIS, IisApp, ByHand]
         shell: [powershell, pwsh]
+        # The guides are written for Windows PowerShell.
+        exclude:
+          - part: ByHand
+            shell: pwsh
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -93,8 +101,10 @@ jobs:
           $config = New-PesterConfiguration
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
-          if ($env:PART -eq 'Unit') { $config.Run.Path = 'tests/windows/Config.Tests.ps1', 'tests/windows/Run.Tests.ps1' }
+          if ($env:PART -eq 'Unit') { $config.Run.Path = 'tests/windows/Config.Tests.ps1', 'tests/windows/Run.Tests.ps1', 'tests/windows/Scripts.Tests.ps1' }
           elseif ($env:PART -eq 'IIS') { $config.Run.Path = 'tests/windows/Iis.Tests.ps1' }
+          elseif ($env:PART -eq 'IisApp') { $config.Run.Path = 'tests/windows/IisApp.Tests.ps1' }
+          elseif ($env:PART -eq 'ByHand') { $config.Run.Path = 'tests/windows/ByHand.Tests.ps1' }
           else { $config.Run.Path = 'tests/windows/Services.Tests.ps1'; $config.Filter.Tag = $env:PART }
           Invoke-Pester -Configuration $config
       # As in the README, from the first command to the last
@@ -117,7 +127,7 @@ jobs:
   helm:
     name: Helm chart
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,11 +136,30 @@ jobs:
         with:
           version: v4.3.3
       - run: bash tests/helm.sh
+      - run: bash tests/kubernetes-deploy.sh
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           version: v0.33.0
           cluster_name: test
       - run: bash tests/helm-install.sh
+      # The same with Helm 3, which many still use. In the same cluster, it takes about two minutes.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.2
+      - name: The same with Helm 3
+        run: |
+          helm version --short | grep '^v3\.'
+          bash tests/helm-install.sh
+
+  images:
+    name: Images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tests/docker-images.sh
 
   proxy:
     name: Reverse proxy

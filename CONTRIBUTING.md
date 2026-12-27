@@ -10,9 +10,13 @@ The tests install real services. Run them in containers or on a machine for test
 | | Needs |
 |---|---|
 | `bash tests/linux/run-in-docker.sh` | Docker. Runs everything for Linux in throwaway containers with systemd |
-| `Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1` | Windows and [Pester](https://pester.dev) 6. Installs nothing |
+| `Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1, tests\windows\Scripts.Tests.ps1` | Windows and [Pester](https://pester.dev) 6. Installs nothing |
 | `Invoke-Pester tests\windows\Services.Tests.ps1` | Windows as administrator, on a machine for tests. The tag `Docker` needs Windows containers |
 | `Invoke-Pester tests\windows\Iis.Tests.ps1` | Windows Server as administrator, on a machine for tests. Pester 6, Python 3 and Git, for its openssl. Installs IIS |
+| `Invoke-Pester tests\windows\IisApp.Tests.ps1` | The same machine. Pester 6 and the .NET 10 SDK. Installs IIS and the .NET Hosting Bundle |
+| `Invoke-Pester tests\windows\ByHand.Tests.ps1` | The same machine. Runs the commands of the guides for Windows in `docs/by-hand` |
+| `bash tests/docker-images.sh` | Docker |
+| `bash tests/kubernetes-deploy.sh` | Bash |
 | `bash tests/helm.sh` | Helm and Docker |
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
 | `bash tests/reverse-proxy.sh` | Docker and openssl |
@@ -25,7 +29,7 @@ The tests install real services. Run them in containers or on a machine for test
 The checks of the code:
 
 ```bash
-docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 linux/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
+docker run --rm -v "$PWD:/mnt" koalaman/shellcheck:v0.12.0 toolkit.sh linux/*.sh linux/lib/*.sh by-hand/*/*.sh docker/*.sh kubernetes/*.sh pipeline/*.sh examples/production/*.sh tests/*.sh tests/linux/*.sh tests/linux/image/*.sh tests/ai/*.sh agents/factory/*.sh
 pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1'
 ```
 

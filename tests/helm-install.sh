@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs the Helm chart into a cluster, in a namespace made of kubernetes/namespace: restricted Pod Security, a quota
 # and closed network. Helm works with the rights of the "deployer" from there, and not as an administrator.
-# A web service (test, update of its configuration), one with storage (update, uninstall, data kept) and a job.
+# A web service (test, update of its configuration), one with storage (update, uninstall, data kept), a job, and one that
+# kubernetes/deploy.sh installs, updates, brings back and removes.
 # Usage:  kind create cluster && bash tests/helm-install.sh
 # It only runs against a kind cluster. For another one, name its kubectl context: TEST_CONTEXT=<name> bash tests/helm-install.sh
 # shellcheck disable=SC2329  # the functions are called by name, "test_$part", and by the trap
@@ -16,8 +17,8 @@ if [[ "$context" != kind-* && "$context" != "${TEST_CONTEXT:-}" ]]; then
 fi
 
 chart=helm/service
-namespace=chart-test-$$
-web_image=(--set image.repository=nginxinc/nginx-unprivileged --set image.tag=1.31-alpine)
+namespace=chart-test-$$-$RANDOM
+web_image=(--set image.repository=nginx/nginx-unprivileged --set image.tag=1.31-alpine)
 shell_image=(--set image.repository=busybox --set image.tag=1.38.0 --set podSecurityContext.runAsUser=10001)
 work=$(mktemp -d)
 # Git Bash on Windows: kubectl and helm do not know the path /tmp.
@@ -79,6 +80,51 @@ test_data() {
     expect "data: the claim survives an uninstall" data "$(k get pvc data -o 'jsonpath={.metadata.name}')"
 }
 
+# deploy <description> <exit code> <part of the output> <argument>...
+deploy() {
+    local description=$1 code=$2 part=$3 output status=0
+    shift 3
+    output=$(KUBECONFIG=$work/deployer ./kubernetes/deploy.sh "$1" shop -n "$namespace" --yes "${@:2}" 2>&1) || status=$?
+    if [ "$status" -ne "$code" ] || [[ "$output" != *"$part"* ]]; then
+        echo "FAIL  deploy.sh $description: exit code $status, output: $output"
+        return 1
+    fi
+    echo "ok    deploy.sh $description"
+}
+shop_image() { k get deployment shop -o 'jsonpath={.spec.template.spec.containers[0].image} {.status.availableReplicas}'; }
+
+test_deploy() {
+    cat > "$work/shop.yaml" << 'EOF'
+image: { repository: busybox }
+command: [sh, -c, "date >> /data/starts; mkdir /tmp/www; echo ok > /tmp/www/health; exec httpd -f -p 8080 -h /tmp/www"]
+podSecurityContext: { runAsUser: 10001 }
+envFromSecrets: [shop]
+probes: { readinessPath: /health }
+networkPolicy: { enabled: true }
+persistence: { enabled: true }
+terminationGracePeriodSeconds: 6
+EOF
+    deploy "refuses to install without the Secret" 2 "There is no Secret shop" install 1.37.0 -f "$work/shop.yaml"
+    expect "deploy.sh: and has installed nothing" "" "$(k get deployment shop --ignore-not-found -o name)"
+    k create secret generic shop --from-literal=PASSWORD=test > /dev/null
+    deploy "installs" 0 "shop 1.37.0 is installed" install 1.37.0 -f "$work/shop.yaml"
+    deploy "updates with the values it has" 0 "shop 1.38.0 is installed" update 1.38.0
+    expect "deploy.sh: the new version runs" "busybox:1.38.0 1" "$(shop_image)"
+    deploy "goes back from a version that does not exist" 1 "The image cannot be downloaded" update 1.38.999 --timeout 25s
+    expect "deploy.sh: the version before runs" "busybox:1.38.0 1" "$(shop_image)"
+    deploy "refuses what is over the quota" 2 "exceeded quota" update 1.38.0 -- --set service.type=LoadBalancer
+    deploy "goes back to the version before" 0 "runs 1.37.0 again" back
+    expect "deploy.sh: the first version runs" "busybox:1.37.0 1" "$(shop_image)"
+    deploy "shows the status" 0 "All copies work." status
+    # A claim that helm would delete: no update, no way back and no removal may do it.
+    deploy "takes the mark from the claim" 0 "shop 1.38.0 is installed" update 1.38.0 -- --set persistence.keepOnUninstall=false
+    deploy "refuses an update that would delete the claim" 2 "would delete the volume claim shop" update 1.38.0 -- --set persistence.enabled=false
+    deploy "refuses to uninstall with the claim" 2 "this would delete the data of shop" uninstall
+    deploy "sets the mark again" 0 "shop 1.38.0 is installed" update 1.38.0 -- --set persistence.keepOnUninstall=true
+    deploy "uninstalls" 0 "Its data is in the volume claim shop" uninstall
+    expect "deploy.sh: the volume claim is still there" shop "$(k get pvc shop -o 'jsonpath={.metadata.name}')"
+}
+
 test_job() {
     h install job "$chart" "${shell_image[@]}" --set 'schedule=0 3 1 1 *' --set 'command={sh,-c,echo done > /tmp/x && cat /tmp/x}' > /dev/null
     k create job --from=cronjob/job job-manual > /dev/null
@@ -123,7 +169,7 @@ kubectl --kubeconfig "$work/deployer" config set-credentials deployer --token "$
 kubectl --kubeconfig "$work/deployer" config set-context --current --user deployer > /dev/null
 
 # The releases do not depend on each other. "set -e" does not work inside "if" or "||", so each part gets its own shell.
-parts=(web data job root_refused rights closed)
+parts=(web data deploy job root_refused rights closed)
 pids=()
 for part in "${parts[@]}"; do
     (set -e; "test_$part") > "$work/$part" 2>&1 &

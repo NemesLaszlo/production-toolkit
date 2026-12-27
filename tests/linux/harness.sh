@@ -2,11 +2,12 @@
 # Helpers for the Linux tests. A test file sources this one, defines functions named test_*, and ends with run_tests.
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
-# The test files use these two.
+# The test files use these.
 # shellcheck disable=SC2034
 {
     INSTALL="$REPO/linux/install.sh"
     UNINSTALL="$REPO/linux/uninstall.sh"
+    TOOLKIT="$REPO/toolkit.sh"
 }
 FAILED=0
 
@@ -45,9 +46,10 @@ wait_for() {
 
 # run_tests [filter]
 run_tests() {
-    local name start
+    local name start ran=0
     for name in $(declare -F | awk '{ print $3 }' | grep '^test_' | grep -e "${1:-.}"); do
         start=$SECONDS
+        ran=$((ran + 1))
         # Not in an "if": bash would switch "set -e" off inside.
         set +e
         (set -euo pipefail; "$name")
@@ -59,5 +61,6 @@ run_tests() {
             FAILED=$((FAILED + 1))
         fi
     done
+    [ "$ran" -gt 0 ] || { echo "FAIL  no test matches ${1:-.}"; exit 1; }
     [ "$FAILED" -eq 0 ] || { echo "$FAILED failed"; exit 1; }
 }

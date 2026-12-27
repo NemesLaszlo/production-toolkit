@@ -1,0 +1,95 @@
+# Deploy your first app
+
+You have an application, and it should run on a server: start with it, come back after a crash, and survive an update that goes
+wrong. Two questions lead you to the right page. Then follow that page from top to bottom.
+
+## 1 Where should it run, and how do you want to work?
+
+There are two ways, and both end with the same kind of service. **Step by step:** you take a ready file or a small script for each step, and
+see what happens. **With one file:** you describe the application in `service.conf`, and one command does all steps.
+
+| You have | Step by step | With one file |
+|---|---|---|
+| A Linux server, and a program (.NET, Node.js, Python, Java, Go, ...) | [Linux service by hand](by-hand/linux.md) | [Linux service](deploy/linux-service.md) |
+| A Docker image, or an application that should become one | [Docker by hand](by-hand/docker.md) | [Docker image](deploy/docker-image.md) |
+| A Windows server with IIS, and a web application | [IIS by hand](by-hand/iis.md) | [Windows with IIS](deploy/iis.md) |
+| A Windows server, and any other program | [Windows service by hand](by-hand/windows-service.md) | [Windows service](deploy/windows-service.md) |
+| A Kubernetes cluster | [With `helm` or `kubectl`](deploy/kubernetes.md#without-the-script) | [Kubernetes](deploy/kubernetes.md), with a `values.yaml` |
+
+**Not sure where?** One server and one application: take Docker on Linux. [Which way to run it](choosing.md) compares them.
+
+**Not sure how?** For the first application, go step by step: afterwards you know what is on your server. With several applications or
+servers, `service.conf` saves work. [Which script does what](scripts.md) shows both ways side by side.
+
+## 2 What you do on every platform
+
+| Step | What it is for |
+|---|---|
+| Copy the files into a folder with the version in its name, or build an image with a version | The old version stays, so you can go back |
+| Write the settings, and the passwords into a file of their own | Nobody else can read them |
+| Start it as a service | It comes back after a crash and after a restart of the server |
+| Look whether it answers | Running is not the same as working |
+| Put HTTPS in front | Until then, only the server itself reaches it |
+| Make a backup, and restore it once | A server can be lost |
+
+The rest of this page is about the way with one file.
+
+## With one file: the idea
+
+Three things, on every server:
+
+| | What it is |
+|---|---|
+| **A name** | You choose it once, such as `my-app`. Every command takes this name |
+| **`service.conf`** | A small text file that says what runs and how. It is in the folder of your application, `/opt/my-app` on Linux and `C:\Program Files\my-app` on Windows |
+| **The toolkit** | One command, `toolkit.sh` or `toolkit.ps1`. It reads `service.conf` and sets everything up with what the system already has: systemd, Task Scheduler, IIS |
+
+On Kubernetes the file is called `values.yaml`, and the command `kubernetes/deploy.sh`. The steps are the same.
+
+## The four commands
+
+```bash
+sudo ./toolkit.sh new my-app         # asks a few questions and writes service.conf
+sudo ./toolkit.sh check my-app       # looks for problems and changes nothing
+sudo ./toolkit.sh install my-app     # starts it, now and after every restart of the server
+sudo ./toolkit.sh audit my-app       # shows what is still missing for production
+```
+
+On Windows it is `.\toolkit.ps1 new my-app`, in a PowerShell that was opened with "Run as administrator".
+
+## What happens during `install`
+
+![You change the version. The installer checks and downloads while the old version runs, then exchanges them. When the new one does not answer, the old one is started again](diagrams/update.png)
+
+1. **It checks everything first.** Is the file correct, is the program there, can nobody else change it, can the image be
+   downloaded? When something is wrong, it says what, and how to repair it. Nothing has changed.
+2. **It starts your application** with few rights: not as root or administrator, and able to write only where you allow it.
+3. **It waits until the application answers** at the address in `HEALTH_URL`.
+4. **When it does not answer, it goes back.** The version from before runs again, and you see the last lines of the log.
+
+So you can always try. The worst result of an update that fails is a gap of some seconds or, at most, of the time in
+`HEALTH_TIMEOUT`.
+
+| At the end | Means | Exit code |
+|---|---|---|
+| `my-app is running` | Done | 0 |
+| `Putting the previous version back` | The new version did not work. The old one runs | 1 |
+| `The service was removed again` | The first installation did not work. There was no old version | 1 |
+| `ERROR: ...`, and nothing else | A check failed. Nothing has changed | 2 |
+
+## After the first day
+
+| You want to | Linux | Windows |
+|---|---|---|
+| Run a new version, or go back to an old one | `sudo ./toolkit.sh update my-app 1.1.0` | `.\toolkit.ps1 update my-app 1.1.0` |
+| Change a setting | Edit `service.conf`, then `install my-app` | The same |
+| See whether it works | `sudo ./toolkit.sh status my-app` | `.\toolkit.ps1 status my-app` |
+| Read its log | `sudo ./toolkit.sh logs my-app -f` | `.\toolkit.ps1 logs my-app -Follow` |
+| See who installed what, and when | `sudo ./toolkit.sh history my-app` | `.\toolkit.ps1 history my-app` |
+| Remove it and keep its data | `sudo ./toolkit.sh uninstall my-app` | `.\toolkit.ps1 uninstall my-app` |
+
+## Then: production
+
+A running application is not yet one that people can rely on. `audit` shows what is missing on this server, with the command that
+repairs it. What it cannot see, such as HTTPS from outside, a backup that was restored once, and an alert that reaches a
+person, is in the [production guides](production/README.md), step by step.

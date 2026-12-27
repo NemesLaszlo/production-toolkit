@@ -26,6 +26,12 @@ BeforeAll {
     function Invoke-Script([string]$Script, [string[]]$Arguments) {
         return Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\windows\$Script.ps1") + $Arguments)
     }
+    # The same with toolkit.ps1, for which a name is enough.
+    function Invoke-Toolkit([string[]]$Arguments, [int]$Code = 0) {
+        $result = Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1") + $Arguments)
+        $result.Code | Should -Be $Code -Because "$Arguments`: $($result.Output) $($result.Error)"
+        return $result.Output
+    }
     function Install-App([string]$Name, [int]$Code = 0) {
         $result = Invoke-Script 'install' '-Config', "$root\$Name\service.conf"
         $result.Code | Should -Be $Code -Because "$($result.Output) $($result.Error)"
@@ -130,16 +136,17 @@ Start-Sleep 1000
     It 'is updated by a pipeline that can only choose the version' {
         $command = $sshd = $null
         try {
-            $folder = New-App 'ptk-deploy' 'ENV=VERSION=releases/1.0.0' '"version $env:VERSION"; if ($env:VERSION -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
+            $folder = New-App 'ptk-deploy' 'WORKING_FOLDER=./releases/1.0.0' '"version $pwd"; if ("$pwd" -like "*1.2.0") { exit 3 }; Start-Sleep 1000'
+            $null = New-Item -ItemType Directory "$folder\releases\1.0.0", "$folder\releases\1.1.0", "$folder\releases\1.2.0"
             Copy-Item "$repo\pipeline\deploy.ps1" $folder
             $deploy = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$folder\deploy.ps1", '-Toolkit', $repo)
             foreach ($step in @('1.0.0', 0, '1.0.0'), @('1.1.0', 0, '1.1.0'), @('1.2.0', 1, '1.1.0'), @('1.3.0; calc', 2, '1.1.0')) {
                 $result = Invoke-Tool $exe ($deploy + $step[0])
                 $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
-                Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$($step[2])"
+                Get-Content "$folder\service.conf" | Should -Contain "WORKING_FOLDER=./releases/$($step[2])"
             }
             Wait-Until { Test-Running 'ptk-deploy' }
-            (Get-InstalledPlan 'ptk-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+            (Get-InstalledPlan 'ptk-deploy').WorkingFolder | Should -Be "$folder\releases\1.1.0"
 
             # Over SSH, with a key that may only run this script. The steps of docs/production/windows.md
             $sshd = Get-Service sshd
@@ -156,7 +163,7 @@ Start-Sleep 1000
             $ssh = @('-i', $key, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', "UserKnownHostsFile=$root\known_hosts", "$env:USERNAME@127.0.0.1")
             $result = Invoke-Tool (Get-Command ssh.exe).Source ($ssh + '1.0.0')
             $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
-            Get-Content "$folder\service.conf" | Should -Contain 'ENV=VERSION=releases/1.0.0'
+            Get-Content "$folder\service.conf" | Should -Contain 'WORKING_FOLDER=./releases/1.0.0'
             $result = Invoke-Tool (Get-Command ssh.exe).Source ($ssh + 'whoami')
             $result.Output | Should -BeLike "*'whoami' is not a version*"
             $result.Code | Should -Be 2
@@ -164,30 +171,103 @@ Start-Sleep 1000
             # The connection is lost in the middle. The update goes on, and a second one has to wait.
             $quoted = ($ssh + '1.1.0' | ForEach-Object { "`"$_`"" }) -join ' '
             $client = Start-Process (Get-Command ssh.exe).Source -ArgumentList $quoted -PassThru -WindowStyle Hidden
-            Wait-Until { (Get-Content "$folder\service.conf") -contains 'ENV=VERSION=releases/1.1.0' } 60
+            Wait-Until { (Get-Content "$folder\service.conf") -contains 'WORKING_FOLDER=./releases/1.1.0' } 60
             $client.Kill()
             $result = Invoke-Tool $exe ($deploy + '1.0.0')
             $result.Output | Should -BeLike '*another deployment runs*'
             $result.Code | Should -Be 2
             Wait-Until { (Get-Content "$folder\deploy.log" -Raw) -like '*ended with exit code 0*' } 90
-            Get-Content "$folder\service.conf" | Should -Contain 'ENV=VERSION=releases/1.1.0'
-            (Get-InstalledPlan 'ptk-deploy').Environment | Should -Be 'VERSION=releases/1.1.0'
+            Get-Content "$folder\service.conf" | Should -Contain 'WORKING_FOLDER=./releases/1.1.0'
+            (Get-InstalledPlan 'ptk-deploy').WorkingFolder | Should -Be "$folder\releases\1.1.0"
             Wait-Until { Test-Running 'ptk-deploy' }
 
-            # Nothing would be replaced, and the old version would be reported as the new one.
-            foreach ($version in 'v1.0.0', '1.0', '1.0.0-rc.1', '1.0.0@sha256:0') {
-                (Get-Content "$folder\service.conf") -replace '^ENV=VERSION=.*', "ENV=VERSION=releases/$version" | Set-Content "$folder\service.conf"
+            # Every kind of version is replaced. With a digest, the old version would be reported as the new one.
+            foreach ($step in @('v1.0.0-rc.1', 0, '1.1.0'), @('1.0', 0, '1.1.0'), @('1.0.0@sha256:0', 2, '1.0.0@sha256:0')) {
+                (Get-Content "$folder\service.conf") -replace '^WORKING_FOLDER=.*', "WORKING_FOLDER=./releases/$($step[0])" | Set-Content "$folder\service.conf"
                 $result = Invoke-Tool $exe ($deploy + '1.1.0')
-                $result.Output | Should -BeLike '*has to be a version*'
-                $result.Code | Should -Be 2
-                Get-Content "$folder\service.conf" | Should -Contain "ENV=VERSION=releases/$version"
+                $result.Code | Should -Be $step[1] -Because "$($step[0]): $($result.Output) $($result.Error)"
+                Get-Content "$folder\service.conf" | Should -Contain "WORKING_FOLDER=./releases/$($step[2])"
             }
+            $result.Output | Should -BeLike '*has to be a version*'
         } finally {
             # Only what this test has created.
             if ($command) { Remove-Item $keys -Force -ErrorAction SilentlyContinue }
             if ($sshd -and $sshd.Status -ne 'Running') { Stop-Service sshd }
             if ($sshd) { Set-Service sshd -StartupType $sshd.StartType }
             Remove-App 'ptk-deploy'
+        }
+    }
+
+    It 'goes through its whole life with toolkit.ps1' {
+        $folder = Join-Path $env:ProgramFiles 'ptk-kit'
+        $lock = $null
+        try {
+            Invoke-Toolkit 'new', 'ptk-kit', '-Program', 'releases\1.0.0\app.exe', '-Port', '18085', '-Data', '/data' | Should -BeLike "*Copy the program to*$folder\releases\1.0.0*toolkit.ps1 install ptk-kit*"
+            Invoke-Toolkit @('check', 'ptk-kit') 2 | Should -BeLike '*does not exist*'
+
+            foreach ($version in '1.0.0', '1.1.0', '1.2.0') {
+                $release = "$folder\releases\$version"
+                $null = New-Item -ItemType Directory $release -Force
+                Set-Content "$release\version.txt" $version
+                $null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$release\app.exe" "$repo\tests\windows\app.cs"
+            }
+            $ask = { (Invoke-WebRequest http://127.0.0.1:18085/ -UseBasicParsing).Content }
+
+            Invoke-Toolkit 'check', 'ptk-kit' | Should -BeLike '*All checks passed*'
+            Get-ServiceTask 'ptk-kit' | Should -BeNullOrEmpty
+            Invoke-Toolkit 'install', 'ptk-kit' | Should -BeLike '*ptk-kit is running*'
+            & $ask | Should -Be '1.0.0'
+            $null = Invoke-Toolkit 'update', 'ptk-kit', '1.1.0'
+            & $ask | Should -Be '1.1.0'
+
+            # Neither a broken version nor one that is not there leaves a trace in service.conf.
+            $before = [System.IO.File]::ReadAllText("$folder\service.conf")
+            Invoke-Toolkit @('update', 'ptk-kit', '1.2.0') 1 | Should -BeLike '*Putting the previous version back*the version from before is there again*'
+            Invoke-Toolkit @('update', 'ptk-kit', '9.9.9') 2 | Should -BeLike '*releases\9.9.9* does not exist*'
+            [System.IO.File]::ReadAllText("$folder\service.conf") | Should -BeExactly $before
+            Wait-Until { try { (& $ask) -eq '1.1.0' } catch { $false } }
+
+            # Two at the same time
+            $lock = Lock-Service 'ptk-kit'
+            Invoke-Toolkit @('install', 'ptk-kit') 2 | Should -BeLike '*Another installation of ptk-kit runs*'
+            Invoke-Toolkit @('uninstall', 'ptk-kit') 2 | Should -BeLike '*An installation of ptk-kit runs*'
+            $lock.Dispose()
+            $lock = Lock-Service 'ptk-kit' 'update'
+            Invoke-Toolkit @('update', 'ptk-kit', '1.0.0') 2 | Should -BeLike '*another deployment runs*'
+            $lock.Dispose()
+
+            Invoke-Toolkit 'status', 'ptk-kit' | Should -BeLike '*running*releases/1.1.0*18085/ answers*'
+            Invoke-Toolkit 'status' | Should -BeLike '*ptk-kit*running*./releases/1.1.0*'
+            Invoke-Toolkit 'stop', 'ptk-kit' | Should -BeLike '*ptk-kit is not running*'
+            $null = Invoke-Toolkit @('status', 'ptk-kit') 1
+            Invoke-Toolkit 'start', 'ptk-kit' | Should -BeLike '*ptk-kit is running*'
+            Invoke-Toolkit 'restart', $folder | Should -BeLike '*ptk-kit is running*'
+            $null = Invoke-Toolkit 'logs', 'ptk-kit', '-Lines', '5'
+
+            # Whether the server passes depends on the machine, so only the lines about the service count.
+            $audit = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1", 'audit', 'ptk-kit')
+            0, 1 | Should -Contain $audit.Code -Because "$($audit.Output) $($audit.Error)"
+            foreach ($line in 'What is installed is what service.conf says', 'It runs and starts*', '*18085/ answers', 'Each version has a folder*', 'No secret in ENV*', 'Only administrators and the service can read*',
+                'It runs as LOCAL SERVICE', 'It listens only on this server') { $audit.Output | Should -BeLike "*  ok    $line*" }
+            $audit.Output | Should -BeLike '*LOOK  There is no job named ptk-kit-backup*This server*Only a person can tell*'
+            Add-Content "$folder\service.conf" 'ENV=API_TOKEN=hidden-value'
+            Invoke-Toolkit @('audit', 'ptk-kit') 1 | Should -BeLike '*FIX   service.conf, its secrets, or the toolkit have changed*'
+            $null = Invoke-Toolkit 'install', 'ptk-kit'
+            $null = icacls.exe "$folder\ptk-kit.env" /grant '*S-1-5-32-545:R'
+            $audit = Invoke-Toolkit @('audit', 'ptk-kit') 1
+            $audit | Should -BeLike '*FIX   These look like secrets*API_TOKEN*FIX   Other accounts can read*icacls*'
+            $audit | Should -Not -BeLike '*hidden-value*'
+
+            Invoke-Toolkit 'uninstall', 'ptk-kit' | Should -BeLike '*was removed*'
+            Test-Path "$folder\data" | Should -BeTrue
+            $history = Invoke-Toolkit 'history', 'ptk-kit'
+            $history | Should -BeLike '*  installed  ./releases/1.0.0  by *  installed  ./releases/1.1.0*  failed, the previous version is back  ./releases/1.2.0*  removed  *'
+            $history | Should -BeLike "*by $([Security.Principal.WindowsIdentity]::GetCurrent().Name)*"
+            (Get-Acl (Get-HistoryFile)).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object | Should -Be 'S-1-5-18', 'S-1-5-32-544'
+        } finally {
+            if ($lock) { $lock.Dispose() }
+            Remove-App 'ptk-kit'
+            Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 
@@ -308,6 +388,11 @@ Describe 'A scheduled job' -Tag Job {
             (Invoke-Script 'service' 'start', 'ptk-job').Code | Should -Be 0
             Wait-Until { Test-Path "$folder\data\runs" }
             Wait-Until { @(Get-Content "$folder\data\runs").Count -ge 2 } 80
+            Invoke-Toolkit 'stop', 'ptk-job' | Should -BeLike '*Its next run: *'
+            Invoke-Toolkit 'status', 'ptk-job' | Should -BeLike '*NextRun*'
+            $audit = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$repo\toolkit.ps1", 'audit', 'ptk-job')
+            $audit.Output | Should -BeLike '*ok    What is installed is what service.conf says*ok    The job ran without an error the last time*This server*' -Because $audit.Error
+            $audit.Output | Should -Not -BeLike '*Only a person can tell*'
         } finally { Remove-App 'ptk-job' }
     }
 
@@ -431,6 +516,10 @@ Describe 'Docker as a scheduled task' -Tag Docker {
             Install-App 'ptk-docker' | Should -BeLike '*ptk-docker is running*'
             Get-Log 'ptk-docker' | Should -BeLike '*hello from the container*'
             $first = docker ps -q --filter name=ptk-docker
+            $audit = Invoke-Toolkit @('audit', 'ptk-docker') 1
+            $audit | Should -BeLike '*HEALTH_URL is not set*FIX   ptk-docker runs as ContainerAdministrator*DOCKER_OPTION=--user=ContainerUser*FIX   ptk-docker can use all the memory*DOCKER_OPTION=--memory=1g*ok    ptk-docker can only be reached from this server*'
+            # Windows containers do not know these.
+            $audit | Should -Not -Match 'read-only|cap-drop|pids-limit'
             # The death of the docker command must not leave a container behind that blocks the restart.
             Stop-Process -Id (Get-RunState 'ptk-docker').ProcessId -Force
             Wait-Until { $id = docker ps -q --filter name=ptk-docker; $id -and $id -ne $first } 60

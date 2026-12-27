@@ -16,7 +16,7 @@ services:
   web:
     <<: *defaults
     # Runs as the user 101 and not as root, therefore port 8080 and not 80.
-    image: nginxinc/nginx-unprivileged:1.31-alpine
+    image: nginx/nginx-unprivileged:1.31-alpine
     ports:
       - "127.0.0.1:18082:8080"
     depends_on:

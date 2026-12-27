@@ -56,6 +56,8 @@ Every one of them gets a switch in the settings. Collect twenty test questions b
 
 ## 5. Describe how it runs
 
+[Deploy your first app](first-app.md) has one short page for each platform. The files to start from:
+
 | You run | Copy | Guide |
 |---|---|---|
 | A program | [`examples/program`](../examples/program) | [Linux](linux.md), [Windows](windows.md) |

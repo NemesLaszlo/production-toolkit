@@ -118,7 +118,7 @@ sudo ln -sfn "/opt/production-toolkit-$COMMIT" /opt/production-toolkit
 
 A newer toolkit gets a folder of its own, and the link shows which one is used.
 
-**It worked when** `/opt/production-toolkit/linux/install.sh --help` answers.
+**It worked when** `/opt/production-toolkit/toolkit.sh` shows its commands.
 
 ## 4 The application
 
@@ -130,17 +130,13 @@ line, see [Versions](../operations.md#versions):
 ```bash
 sudo mkdir -p /opt/my-app/releases/1.0.0
 sudo tar -xzf my-app-1.0.0.tar.gz -C /opt/my-app/releases/1.0.0 --no-same-owner
-sudo tee /opt/my-app/service.conf > /dev/null << 'EOF'
-NAME=my-app
-DESCRIPTION=My application
-TYPE=program
-COMMAND=./releases/1.0.0/my-app
-ARGUMENT=--urls=http://127.0.0.1:8080
-ENV_FILE=./my-app.env
-WRITABLE_PATH=./data
-HEALTH_URL=http://127.0.0.1:8080/health
-EOF
+cd /opt/production-toolkit
+sudo ./toolkit.sh new my-app --program releases/1.0.0/my-app --port 8080 --health /health --data data
+sudoedit /opt/my-app/service.conf
 ```
+
+`new` writes a `service.conf` that explains each of its lines. How to build and start .NET, Node.js, Python and Java:
+[Linux service](../deploy/linux-service.md). Three lines matter most:
 
 - **It listens on `127.0.0.1`.** Then nobody can get around the reverse proxy, even when the firewall has a gap.
 - **It writes only to `./data`.** Everything else is read-only for it.
@@ -153,7 +149,7 @@ An application in a container is set up in the same way, with `TYPE=docker`. For
 
 ```bash
 cd /opt/production-toolkit
-sudo ./linux/install.sh --config /opt/my-app/service.conf --check     # after step 5, which creates the file my-app.env
+sudo ./toolkit.sh check my-app
 ```
 
 ## 5 Secrets
@@ -162,8 +158,7 @@ A password in `ENV` or `ARGUMENT` can be read by every user of the server. `ENV_
 only the application gets the values:
 
 ```bash
-sudo install -m 600 /dev/null /opt/my-app/my-app.env
-sudoedit /opt/my-app/my-app.env                    # NAME=value, one in each line, without quotes
+sudoedit /opt/my-app/my-app.env                    # NAME=value, one in each line, without quotes. "new" has created it
 ```
 
 Keep the original in the password manager of your team, and never in Git. When the company has a vault, let its agent
@@ -179,7 +174,7 @@ stat -c '%U %a' /opt/my-app/my-app.env             # root 600
 
 ```bash
 cd /opt/production-toolkit
-sudo ./linux/install.sh --config /opt/my-app/service.conf
+sudo ./toolkit.sh install my-app
 ```
 
 The installer creates the account `my-app`, writes the systemd unit, starts it and waits for `HEALTH_URL`. When something
@@ -243,7 +238,7 @@ can read the backup, and you cannot either.
 Object storage can refuse to delete for some weeks (object lock), or keep old versions.
 
 ```bash
-sudo /opt/production-toolkit/linux/install.sh --config /opt/my-app-backup/service.conf
+sudo /opt/production-toolkit/toolkit.sh install my-app-backup
 sudo systemctl start my-app-backup                 # a run right now
 ```
 
@@ -288,12 +283,11 @@ and nothing else: a compromised pipeline then does not mean a compromised server
 
 ![Commit, build once, staging, approval, backup, production. When the new version fails, the old one runs](../diagrams/delivery.png)
 
-[`pipeline/deploy.sh`](../../pipeline/deploy.sh) does that. It accepts one version number, changes it in `service.conf` and
+[`pipeline/deploy.sh`](../../pipeline/deploy.sh) does that. It accepts one version, changes it in `service.conf` and
 runs the installer. When the new version does not come up, the old one runs again, and `service.conf` names it again.
 
 ```bash
 sudo install -m 755 /opt/production-toolkit/pipeline/deploy.sh /opt/my-app/deploy.sh
-sudoedit /opt/my-app/deploy.sh                     # BEFORE=releases/
 
 sudo useradd --system --create-home --shell /bin/bash deploy
 echo 'deploy ALL=(root) NOPASSWD: /opt/my-app/deploy.sh' | sudo tee /etc/sudoers.d/deploy-my-app
@@ -314,7 +308,8 @@ ssh deploy@app.example.com 1.1.0
 ```
 
 The files of a new version have to be in `/opt/my-app/releases/1.1.0` before that. `deploy.sh` does not know where yours come
-from: add the lines that download them from your package registry and check their checksum. With an image, there is nothing to copy: `BEFORE=ghcr.io/me/my-app:`.
+from: add the lines that download them from your package registry and check their checksum. With an image, there is nothing to copy. A Compose file
+with several images needs one more line in `deploy.sh`: `BEFORE=ghcr.io/me/my-app:`.
 
 Store the host key of the server in the pipeline, not `StrictHostKeyChecking=no`. Let production wait for the approval of a
 second person.
@@ -332,7 +327,9 @@ When the new version does not start, there is nothing to do: the installer has p
 wrong, install the old one:
 
 ```bash
-sudo /opt/my-app/deploy.sh 1.0.0
+cd /opt/production-toolkit
+sudo ./toolkit.sh history my-app                   # which versions ran
+sudo ./toolkit.sh update my-app 1.0.0
 ```
 
 This brings the program back, and not the data. When the new version has changed the database, the old one may not be able
@@ -354,7 +351,12 @@ anybody touching the server. The toolkit does not have to be updated for install
 
 ## 13 Before the first users
 
-Every line has a command that proves it. A line without a proof is not done.
+Every line has a command that proves it. A line without a proof is not done. Many of them are checked by one command, which also says how
+to repair what it finds:
+
+```bash
+sudo ./toolkit.sh audit my-app
+```
 
 | Done when | Proof |
 |---|---|

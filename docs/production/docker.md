@@ -103,7 +103,7 @@ sudo stat -c '%U %a %n' secrets        # root 700 secrets
 
 ```bash
 cd /opt/production-toolkit
-sudo ./linux/install.sh --config /opt/my-app/service.conf
+sudo ./toolkit.sh install /opt/my-app
 ```
 
 The installer checks the files, downloads the images, starts the project and waits until the application answers.
@@ -143,8 +143,8 @@ sudo install -m 600 restic.env.example restic.env
 sudoedit restic.env                                      # the place, the keys, and a long password
 
 cd /opt/production-toolkit
-sudo ./linux/install.sh --config /opt/my-app/backup/service.conf
-sudo ./linux/install.sh --config /opt/my-app/offsite/service.conf
+sudo ./toolkit.sh install /opt/my-app/backup
+sudo ./toolkit.sh install /opt/my-app/offsite
 sudo systemctl start example-production-backup           # both right now, one after the other
 sudo systemctl start example-production-offsite
 ```
@@ -180,7 +180,8 @@ sudo cp -a restored/data/secrets .
 Install the service, which starts with an empty database. Stop the application, load the newest dump, start it again:
 
 ```bash
-sudo /opt/production-toolkit/linux/install.sh --config /opt/my-app/service.conf
+cd /opt/production-toolkit && sudo ./toolkit.sh install /opt/my-app
+cd /opt/my-app
 sudo docker stop example-production-app-1
 sudo sh -c 'docker exec -i example-production-db-1 pg_restore -U app -d app --clean --if-exists --single-transaction \
   < "$(ls -t restored/data/dumps/*.dump | head -1)"'
@@ -214,14 +215,16 @@ A container that reaches its memory limit is ended by the kernel, and starts aga
 
 ![An update: checks and download while the old version runs, then a short gap, then the new version or the old one again](../diagrams/update.png)
 
-Change the version in `compose.yaml` and install again. The service runs with a copy of the file, so an edit changes nothing
-before that. When the new version does not answer, the old copy is put back and started. Your `compose.yaml` still
-has the new version then: change it back as well. Best keep the file in Git.
-
 ```bash
-sudoedit /opt/my-app/compose.yaml
-sudo /opt/production-toolkit/linux/install.sh --config /opt/my-app/service.conf
+cd /opt/production-toolkit
+sudo ./toolkit.sh update example-production 2.3.7 --image miniflux/miniflux      # the version that you want
 ```
+
+This writes the version into `compose.yaml` and installs. When the new version does not answer, the old one runs again, and
+`compose.yaml` names it again. Going back later is the same command with the old version.
+
+For any other change, edit `compose.yaml` and run `sudo ./toolkit.sh install example-production`. The service runs with a copy of the file,
+so an edit changes nothing before that. Best keep the file in Git.
 
 From a pipeline, [step 10 of the Linux guide](linux.md#10-update-from-a-pipeline) does it with `deploy.sh`, which also
 changes `compose.yaml` back. Set `BEFORE` to the name of your image, for example `ghcr.io/me/my-app:`.

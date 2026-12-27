@@ -6,6 +6,7 @@ had no security fixes since the end of October 2026: [update such a cluster](htt
 
 | Where | What |
 |---|---|
+| [Deploy your app](deploy/kubernetes.md) | From an image to a running application, with one command |
 | This page | How to use the chart, and what to do when something does not work |
 | [Production on Kubernetes](production/kubernetes.md) | From an empty cluster to production, step by step |
 | [`helm/`](../helm) | What each file of the chart creates, and [examples](../helm/examples) to start from |
@@ -17,6 +18,9 @@ as a cluster with one node.
 ![Users reach the Gateway, the HTTPRoute leads to the Service and the Service to the pods. The chart also creates the objects around them](diagrams/kubernetes.png)
 
 ## Install
+
+[`kubernetes/deploy.sh`](../kubernetes/README.md#install-and-update-with-one-command) installs, updates and goes back with one
+command, and checks everything before. [Kubernetes, step by step](deploy/kubernetes.md) shows it. With Helm alone:
 
 ```bash
 helm upgrade --install my-app helm/service --namespace my-app --create-namespace \
@@ -124,7 +128,7 @@ The settings for security, with their reasons, are in [Hardening](hardening.md#k
 
 | What you see | What to do |
 |---|---|
-| `CreateContainerConfigError`, "image will run as root" | Use an image with a user of its own. For nginx, for example, `nginxinc/nginx-unprivileged`. |
+| `CreateContainerConfigError`, "image will run as root" | Use an image with a user of its own. For nginx, for example, `nginx/nginx-unprivileged`. |
 | `CreateContainerConfigError`, "non-numeric user" | The image names its user, and Kubernetes cannot tell whether that is root. Add `podSecurityContext.runAsUser` with the number, which `docker run --rm --entrypoint id <image>` prints. |
 | "Read-only file system" in the log | Add the folder to `writablePaths`, or to `persistence` when its content must stay. |
 | "Permission denied" on port 80 | Let the application listen on 8080. The Service still answers on port 80. |
@@ -140,13 +144,13 @@ crashed.
 
 ## Tests
 
-`tests/helm.sh` needs no cluster. It checks the rendered objects, that bad combinations are refused, and that the alerts
+`tests/kubernetes-deploy.sh` checks what `deploy.sh` refuses and prints, without a cluster. `tests/helm.sh` needs no cluster. It checks the rendered objects, that bad combinations are refused, and that the alerts
 fire. It validates the chart, all examples and `kubernetes/` against the schemas of Kubernetes 1.34 and 1.38, the
 Gateway API, cert-manager, External Secrets and the Prometheus Operator.
 
 `tests/helm-install.sh` needs a [kind](https://kind.sigs.k8s.io) cluster. It applies `kubernetes/namespace`, installs
 the chart there with the rights of the deployer, updates it, rolls it back and uninstalls it. It also checks that the
-closed network is closed.
+closed network is closed. Then `deploy.sh` does the same: install, update, a version that does not come up, back, uninstall.
 
 By hand, in kind with Kubernetes 1.37 and Calico: the commands of the steps 2, 4, 6, 7, 8, 10 and 11 of the production
 guide, with a certificate that signs itself, and a small Prometheus. **Not tested**, because it needs a cloud, a public
