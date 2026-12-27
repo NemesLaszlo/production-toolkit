@@ -20,7 +20,7 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 | Add AI to an application: answers from your own documents (RAG), matching, document workflows | [AI in an application](docs/ai/README.md) |
 | Let coding agents work in a repository | [Coding agents](docs/ai/coding-agents.md) |
 
-[![Your application in the middle. Users come through a proxy to its address and port. Settings and passwords come in at the start. systemd, Docker or Kubernetes starts and stops it. The log goes out to you, the data goes into one folder that the backup copies, and the update and the monitoring ask whether it works](docs/diagrams/app-and-server.png)](docs/prepare-app.md)
+[![Your application in the middle, with six numbers. 1: it says whether it works, when the update and the monitoring ask. 2: it reads its settings and passwords from outside. 3: it listens where you tell it to, and users come through a proxy. 4: it writes its messages to the screen, and they arrive in the log. 5: it keeps its data in one folder, which the backup copies. 6: it finishes its work and stops, when systemd, Docker or Kubernetes tells it to](docs/diagrams/app-and-server.png)](docs/prepare-app.md)
 
 ## Two ways, the same result
 

@@ -45,6 +45,8 @@ pwsh -c 'Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettin
 - Update the docs, and add a line under the date in `CHANGELOG.md` when users will notice the change.
 - The diagrams are made with [draw.io](https://www.drawio.com). Change the `.drawio` file and export it again as PNG, at
   200 % with a border of 10. When a change makes a diagram wrong, correct the diagram in the same pull request.
+  The number of a step is a dark circle with a white number, at the corner of its box or on its arrow. Numbers run from left to right or from
+  top to bottom.
 - `AGENTS.md` lists the things that must not change. It also describes the Claude Code setup the maintainer works with;
   you do not need it.
 
