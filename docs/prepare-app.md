@@ -227,7 +227,7 @@ Uvicorn do this by themselves. In Node.js, you write it yourself, as in the exam
 | Docker Compose, step by step | `SIGTERM` to the first process in the container | 30 seconds (`stop_grace_period`). Without this line, it is 10 | `SIGKILL`. The exit code is 137 |
 | Kubernetes, with the chart | It waits for 5 seconds (`preStopSeconds`), then sends `SIGTERM` | 30 seconds, and the 5 are part of it | `SIGKILL` |
 | IIS | The pool stops, and ASP.NET Core learns it from IIS | 30 seconds (`shutdownTimeLimit`, or `STOP_TIMEOUT` with `service.conf`) | IIS ends the process |
-| A Windows service | The stop command of Windows | `update-service.ps1` waits 60 seconds. When the server itself restarts, Windows decides | The process is ended |
+| A Windows service | The stop command of Windows | `by-hand/windows/update.ps1` waits 60 seconds. When the server itself restarts, Windows decides | The process is ended |
 | A program on Windows with `service.conf` | Ctrl+C | 30 seconds (`STOP_TIMEOUT`) | The process and its children are ended |
 | A task on Windows, step by step | Nothing | 0 seconds | It is ended at once |
 

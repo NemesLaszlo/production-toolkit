@@ -23,6 +23,8 @@ What users notice, newest first. There are no releases: `main` is what counts, a
   change them. The first installation with a `service.conf`, and the guides step by step, close the folder: `/opt/my-app` on Linux, and the folder of the application on
   Windows. **An installed service is not changed.** `audit` and `production-check` say when a folder is open, and print the command that closes it. Look first
   whether another program, such as a web server or a backup, reads files in there.
+- Step by step on Windows, one [`update.ps1`](by-hand/windows/update.ps1) starts another version of a service, a scheduled task or a site in IIS. It finds out by itself what the name belongs to, and takes the
+  same values as `update-service.ps1`, `update-task.ps1` and `update-site.ps1`, which it replaces. A script of your own that calls one of them needs the new name.
 - The guides for [IIS](docs/by-hand/iis.md) and [Windows](docs/by-hand/windows-service.md) put the application on a second disk when there is one, in `D:\Apps`, and in IIS
   also the log of the site. A full disk then does not stop Windows. `C:\inetpub` stays where it is, because Microsoft does not support moving it.
 - **On Windows, each program that runs as a scheduled task gets a local account of its own.** Until today it was `LOCAL SERVICE`, which all programs share, so each could read the

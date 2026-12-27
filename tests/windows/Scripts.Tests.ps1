@@ -498,18 +498,18 @@ Describe 'By hand' {
 
     It 'a program is updated, and a broken version is taken back' {
         $before = Read-File "$folder\start.cmd"
-        Invoke-ByHand 'update-task.ps1' 'tool', '1.1.0', $address | Should -BeLike "*tool: from 1.0.0 to 1.1.0*tool 1.1.0 runs*To go back: & '*update-task.ps1' tool 1.0.0 $address"
+        Invoke-ByHand 'update.ps1' 'tool', '1.1.0', $address | Should -BeLike "*tool: from 1.0.0 to 1.1.0*tool 1.1.0 runs*To go back: & '*update.ps1' tool 1.0.0 $address"
         Get-Answer | Should -Be '1.1.0'
         # Nothing else in the file has changed, not even the ends of the lines.
         Read-File "$folder\start.cmd" | Should -BeExactly $before.Replace('VERSION=1.0.0', 'VERSION=1.1.0')
-        Invoke-ByHand 'update-task.ps1' @('tool', '1.2.0', $address, '3') 1 | Should -BeLike '*The change to 1.2.0 failed*does not answer (asked for 3 seconds)*Putting 1.1.0 back*1.1.0 runs again*'
+        Invoke-ByHand 'update.ps1' @('tool', '1.2.0', $address, '3') 1 | Should -BeLike '*The change to 1.2.0 failed*does not answer (asked for 3 seconds)*Putting 1.1.0 back*1.1.0 runs again*'
         Get-Answer | Should -Be '1.1.0'
         Test-Path "$folder\releases\update.lock" | Should -BeFalse
     }
 
     It 'a broken version is taken back also when nobody reads the output any more: <Lines>' -ForEach @{ Lines = 1 }, @{ Lines = 2 }, @{ Lines = 3 } {
         $before = Get-Process -Id (Get-Content "$stubs\tool.pid").Split(' ')[0]
-        $command = "& '$copy\by-hand\windows\update-task.ps1' tool 1.2.0 $address 3 6>&1 | Select-Object -First $Lines; exit `$LASTEXITCODE"
+        $command = "& '$copy\by-hand\windows\update.ps1' tool 1.2.0 $address 3 6>&1 | Select-Object -First $Lines; exit `$LASTEXITCODE"
         $result = Invoke-Code $command
         $result.Output | Should -BeLike 'tool: from 1.1.0 to 1.2.0*'
         Read-File "$folder\start.cmd" | Should -BeLike '*VERSION=1.1.0*'
@@ -522,7 +522,7 @@ Describe 'By hand' {
 
     It 'does not say that the old version runs again when a step of the way back failed' {
         Set-ItemProperty "$folder\start.cmd" IsReadOnly $true
-        try { $output = Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $address, '3') 1 } finally { Set-ItemProperty "$folder\start.cmd" IsReadOnly $false }
+        try { $output = Invoke-ByHand 'update.ps1' @('tool', '1.0.0', $address, '3') 1 } finally { Set-ItemProperty "$folder\start.cmd" IsReadOnly $false }
         $output | Should -BeLike '*The change to 1.0.0 failed*Putting 1.1.0 back*1.1.0 did not come back completely*can be 1.0.0*'
         $output | Should -Not -BeLike '*runs*'
         Wait-Version '1.1.0'
@@ -546,7 +546,7 @@ Describe 'By hand' {
     It 'the answer of another program does not count as a success' {
         $url = "http://127.0.0.1:$(Get-FreePort)/"
         $server = Start-WebServer $url
-        try { Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $url, '3') 1 | Should -BeLike '*answers, although tool is stopped*Putting 1.1.0 back*' } finally { $server.Listener.Close() }
+        try { Invoke-ByHand 'update.ps1' @('tool', '1.0.0', $url, '3') 1 | Should -BeLike '*answers, although tool is stopped*Putting 1.1.0 back*' } finally { $server.Listener.Close() }
         Wait-Version '1.1.0'
     }
 
@@ -555,19 +555,19 @@ Describe 'By hand' {
         @{ Because = 'the folder is empty'; Arguments = 'tool', 'empty0', 'URL'; Message = '*empty0 is empty*' }
         @{ Because = 'it runs already'; Arguments = 'tool', '1.1.0', 'URL'; Message = '*runs 1.1.0 already*' }
         @{ Because = 'it is no version'; Arguments = 'tool', '..\1.0.0', 'URL'; Message = '*is not a version*' }
-        @{ Because = 'there is no such task'; Arguments = 'other', '1.0.0', 'URL'; Message = '*There is no task other*' }
+        @{ Because = 'there is no such task'; Arguments = 'other', '1.0.0', 'URL'; Message = '*There is no service, no scheduled task and no site in IIS with the name other*' }
         @{ Because = 'it is no name'; Arguments = 'to*l', '1.0.0', 'URL'; Message = '*is not a name*' }
         @{ Because = 'it is no address'; Arguments = 'tool', '1.0.0', '127.0.0.1:8080'; Message = '*is not an address*' }
         @{ Because = 'the address is missing'; Arguments = 'tool', '1.0.0'; Message = '*is not an address*' }
         @{ Because = 'the time makes no sense'; Arguments = 'tool', '1.0.0', 'URL', '0'; Message = '*not a number of seconds*' }
     ) {
-        Invoke-ByHand 'update-task.ps1' ($Arguments -replace '^URL$', $address) 2 | Should -BeLike $Message
+        Invoke-ByHand 'update.ps1' ($Arguments -replace '^URL$', $address) 2 | Should -BeLike $Message
         Get-Answer | Should -Be '1.1.0'
     }
 
     It 'two updates do not run at the same time' {
         $stream = Get-Lock "$folder\releases\update.lock"
-        try { Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $address) 2 | Should -BeLike '*Another update of tool*' } finally {
+        try { Invoke-ByHand 'update.ps1' @('tool', '1.0.0', $address) 2 | Should -BeLike '*Another update of tool*' } finally {
             $stream.Dispose()
             Remove-Item "$folder\releases\update.lock"
         }
@@ -575,9 +575,8 @@ Describe 'By hand' {
     }
 
     It 'nobody but an administrator can use <Script>' -ForEach @(
-        @{ Script = 'update-task.ps1'; Arguments = 'tool', '1.0.0', 'http://127.0.0.1/' }
-        @{ Script = 'update-service.ps1'; Arguments = 'tool', '1.0.0', 'http://127.0.0.1/' }
-        @{ Script = 'update-site.ps1'; Arguments = 'web', '1.0.0', 'http://127.0.0.1/' }
+        @{ Script = 'update.ps1'; Arguments = 'tool', '1.0.0', 'http://127.0.0.1/' }
+        @{ Script = 'update.ps1'; Arguments = 'web', '1.0.0', 'http://127.0.0.1/' }
         @{ Script = 'stop-task.ps1'; Arguments = 'tool' }
         @{ Script = 'register-task.ps1'; Arguments = 'tool', 'FOLDER\start.cmd' }
         @{ Script = 'new-account.ps1'; Arguments = 'tool' }
@@ -593,7 +592,7 @@ Describe 'By hand' {
     It 'a version that others can change is refused' {
         $null = icacls.exe "$folder\releases\1.0.0" /grant '*S-1-5-32-545:(OI)(CI)M'
         try {
-            $output = Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $address) 2
+            $output = Invoke-ByHand 'update.ps1' @('tool', '1.0.0', $address) 2
             $output | Should -BeLike '*Other users can change what this service runs*1.0.0*'
             # This would also take the rights of the application away.
             $output | Should -Not -BeLike '*/inheritance:r*'
@@ -635,50 +634,54 @@ Describe 'By hand' {
         Write-Stub 'serve.service' ($path -f '1.0.0')
         $env:PORT = "$port"
         try {
-            Invoke-ByHand 'update-service.ps1' 'serve', '1.1.0', $address | Should -BeLike '*serve: from 1.0.0 to 1.1.0*serve 1.1.0 runs*'
+            Invoke-ByHand 'update.ps1' 'serve', '1.1.0', $address | Should -BeLike '*serve: from 1.0.0 to 1.1.0*serve 1.1.0 runs*'
             Get-Answer | Should -Be '1.1.0'
             Read-Stub 'serve.service' | Should -Be ($path -f '1.1.0')
-            Invoke-ByHand 'update-service.ps1' @('serve', '1.2.0', $address, '3') 1 | Should -BeLike '*Putting 1.1.0 back*1.1.0 runs again*'
+            Invoke-ByHand 'update.ps1' @('serve', '1.2.0', $address, '3') 1 | Should -BeLike '*Putting 1.1.0 back*1.1.0 runs again*'
             Get-Answer | Should -Be '1.1.0'
             Read-Stub 'serve.service' | Should -Be ($path -f '1.1.0')
             Rename-Item "$folder\releases\1.0.0\app.exe" 'new.exe'
-            Invoke-ByHand 'update-service.ps1' @('serve', '1.0.0', $address) 2 | Should -BeLike '*There is no program *1.0.0\app.exe*'
+            Invoke-ByHand 'update.ps1' @('serve', '1.0.0', $address) 2 | Should -BeLike '*There is no program *1.0.0\app.exe*'
             Rename-Item "$folder\releases\1.0.0\new.exe" 'app.exe'
         } finally {
             $env:PORT = $null
             Stop-StubProcess 'serve'
         }
-        Invoke-ByHand 'update-service.ps1' @('nothing', '1.0.0', $address) 2 | Should -BeLike '*There is no service nothing*'
+        Invoke-ByHand 'update.ps1' @('nothing', '1.0.0', $address) 2 | Should -BeLike '*There is no service, no scheduled task and no site in IIS with the name nothing*'
         foreach ($case in @(
                 @{ Path = 'C:\apps\tool\app.exe'; Message = '*needs a folder for each version*' }
                 @{ Path = "$folder\releases\1.0.0\app.exe"; Message = '*has a space and no quotes*' }
                 @{ Path = "`"$folder\releases\1.0.0\app.exe`" `"$folder\releases\1.1.0\x.dll`""; Message = '*needs a folder for each version*' }
             )) {
             Write-Stub 'serve.service' $case.Path
-            Invoke-ByHand 'update-service.ps1' @('serve', '1.2.0', $address) 2 | Should -BeLike $case.Message
+            Invoke-ByHand 'update.ps1' @('serve', '1.2.0', $address) 2 | Should -BeLike $case.Message
         }
     }
 
     It 'a site is updated, and a broken version is taken back' {
         $url = 'https://app.example.test/health'
         Write-Stub 'web' "$folder\releases\1.0.0"
-        Invoke-ByHand 'update-site.ps1' 'web', '1.1.0', $url | Should -BeLike '*web: from 1.0.0 to 1.1.0*web 1.1.0 runs*'
+        Invoke-ByHand 'update.ps1' 'web', '1.1.0', $url | Should -BeLike '*web: from 1.0.0 to 1.1.0*web 1.1.0 runs*'
         Read-Stub 'web' | Should -Be "$folder\releases\1.1.0"
-        Invoke-ByHand 'update-site.ps1' @('web', '1.2.0', $url, '3') 1 | Should -BeLike '*answers with the error 500*Putting 1.1.0 back*1.1.0 runs again*'
+        Invoke-ByHand 'update.ps1' @('web', '1.2.0', $url, '3') 1 | Should -BeLike '*answers with the error 500*Putting 1.1.0 back*1.1.0 runs again*'
         Read-Stub 'web' | Should -Be "$folder\releases\1.1.0"
         Test-Path "$stubs\stopped" | Should -BeFalse
-        Invoke-ByHand 'update-site.ps1' @('web', '1.0.0', 'https://other.example.test/health') 2 | Should -BeLike '*does not listen at https://other.example.test*'
-        Invoke-ByHand 'update-site.ps1' @('nothing', '1.0.0', $url) 2 | Should -BeLike '*There is no site nothing*'
-        Invoke-ByHand 'update-site.ps1' @('both', '1.0.0', $url) 2 | Should -BeLike '*pool shared also runs others*both/, other/*'
+        Invoke-ByHand 'update.ps1' @('web', '1.0.0', 'https://other.example.test/health') 2 | Should -BeLike '*does not listen at https://other.example.test*'
+        Invoke-ByHand 'update.ps1' @('nothing', '1.0.0', $url) 2 | Should -BeLike '*There is no service, no scheduled task and no site in IIS with the name nothing*'
+        Invoke-ByHand 'update.ps1' @('both', '1.0.0', $url) 2 | Should -BeLike '*pool shared also runs others*both/, other/*'
+        Write-Stub 'both.service' "$folder\releases\1.0.0\app.exe"
+        try { Invoke-ByHand 'update.ps1' @('both', '1.0.0', $url) 2 | Should -BeLike '*There is a service both and a site both*' } finally { Remove-Stub 'both.service' }
+        Write-Stub 'tool.service' "$folder\releases\1.0.0\app.exe"
+        try { Invoke-ByHand 'update.ps1' @('tool', '1.0.0', $address) 2 | Should -BeLike '*There is a service tool and a task tool*' } finally { Remove-Stub 'tool.service' }
         Write-Stub 'web' 'C:\inetpub\web'
-        Invoke-ByHand 'update-site.ps1' @('web', '1.0.0', $url) 2 | Should -BeLike '*needs a folder for each version*'
+        Invoke-ByHand 'update.ps1' @('web', '1.0.0', $url) 2 | Should -BeLike '*needs a folder for each version*'
     }
 
     It 'what was installed with service.conf is left to service.conf' {
         $null = New-Item -ItemType Directory "$apps\production-toolkit\web" -Force
         Set-Content "$apps\production-toolkit\web\service.json" '{}'
         try {
-            foreach ($call in @{ Script = 'update-site.ps1'; Arguments = 'web', '1.0.0', 'https://app.example.test/' }, @{ Script = 'set-pool-variable.ps1'; Arguments = 'web', 'A', 'b' }) {
+            foreach ($call in @{ Script = 'update.ps1'; Arguments = 'web', '1.0.0', 'https://app.example.test/' }, @{ Script = 'set-pool-variable.ps1'; Arguments = 'web', 'A', 'b' }) {
                 Invoke-ByHand $call.Script $call.Arguments 2 | Should -BeLike "*was installed with a service.conf*toolkit.ps1'*"
             }
         } finally { Remove-Item "$apps\production-toolkit\web" -Recurse }

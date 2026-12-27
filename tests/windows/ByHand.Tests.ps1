@@ -372,9 +372,9 @@ app.Run();
         Invoke-Step '11 Logs' 1 -MayFail | Should -BeLike '*this version is broken*'
         Assert-Updated '10 Update, and go back' $health 'version 1.1.0'
         # The way back is the same command, and a wrong address changes nothing.
-        & "$toolkit\by-hand\windows\update-site.ps1" my-app 1.0.0 https://other.example.com/health
+        & "$toolkit\by-hand\windows\update.ps1" my-app 1.0.0 https://other.example.com/health
         $LASTEXITCODE | Should -Be 2
-        & "$toolkit\by-hand\windows\update-site.ps1" my-app 1.0.0 https://app.example.com/health
+        & "$toolkit\by-hand\windows\update.ps1" my-app 1.0.0 https://app.example.com/health
         $LASTEXITCODE | Should -Be 0
         Get-Page 'https://app.example.com/health' | Should -Be 'version 1.0.0'
     }
@@ -585,7 +585,7 @@ require('http').createServer((request, response) => response.end(answer)).listen
         Invoke-Step '6 Logs' -MayFail | Should -BeLike '*my-app*'
         Assert-Updated '5 Update, and go back' { Get-Answer } 'version 1.1.0|NT SERVICE\my-app|*'
         (Get-CimInstance Win32_Service -Filter "Name='my-app'").PathName | Should -Be "`"$app\releases\1.1.0\MyApp.exe`""
-        & "$toolkit\by-hand\windows\update-service.ps1" my-app 1.0.0 "http://127.0.0.1:$port/health"
+        & "$toolkit\by-hand\windows\update.ps1" my-app 1.0.0 "http://127.0.0.1:$port/health"
         $LASTEXITCODE | Should -Be 0
         Get-Answer | Should -BeLike 'version 1.0.0|*'
     }
@@ -685,7 +685,7 @@ require('http').createServer((request, response) => response.end(answer)).listen
         # It stays up when the task starts again after a minute.
         Start-Sleep -Seconds 75
         Get-Answer | Should -BeLike 'version 1.1.0|*'
-        & "$toolkit\by-hand\windows\update-task.ps1" my-app 1.0.0 "http://127.0.0.1:$port/health"
+        & "$toolkit\by-hand\windows\update.ps1" my-app 1.0.0 "http://127.0.0.1:$port/health"
         $LASTEXITCODE | Should -Be 0
         Get-Answer | Should -BeLike 'version 1.0.0|*'
     }

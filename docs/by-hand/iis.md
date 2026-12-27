@@ -65,13 +65,13 @@ a new folder directly below `C:\` as it is: every user of the server can create 
 | File in `by-hand/windows` | What it does | Step |
 |---|---|---|
 | [`set-pool-variable.ps1`](../../by-hand/windows/set-pool-variable.ps1) | Gives the application a setting or a password, without showing it | 7 |
-| [`update-site.ps1`](../../by-hand/windows/update-site.ps1) | Starts another version, and goes back when it does not answer | 10 |
+| [`update.ps1`](../../by-hand/windows/update.ps1) | Starts another version, and goes back when it does not answer | 10 |
 | [`backup.ps1`](../../by-hand/windows/backup.ps1) | Copies the data to another server, and deletes old copies | 12 |
 | [`register-backup.ps1`](../../by-hand/windows/register-backup.ps1) | Creates the task that runs `backup.ps1` every night | 12 |
 | [`production-check.ps1`](../../by-hand/windows/production-check.ps1) | Shows what is still missing for production | 14 |
 
 You do not have to change these files. Each script checks everything first, says what it did, and can be run again.
-`Get-Help .\by-hand\windows\update-site.ps1 -Full` explains its values.
+`Get-Help .\by-hand\windows\update.ps1 -Full` explains its values.
 
 ## 2 Prepare IIS
 
@@ -409,10 +409,10 @@ It gets the rights of the folder `releases` by itself.
 Then change over:
 
 ```powershell
-.\by-hand\windows\update-site.ps1 my-app 1.1.0 https://app.example.com/health
+.\by-hand\windows\update.ps1 my-app 1.1.0 https://app.example.com/health
 ```
 
-![update-site.ps1 checks, stops the old version, starts the new one and asks it. When a check fails, nothing has changed. When the new version does not answer, the old one starts again](../diagrams/update-windows.png)
+![update.ps1 checks, stops the old version, starts the new one and asks it. When a check fails, nothing has changed. When the new version does not answer, the old one starts again](../diagrams/update-windows.png)
 
 Leave the window open until it is done, and do not cut off the output, such as with `| Select-Object -First 5`.
 It stops the pool, points the site to the new folder, starts the pool, and asks this address for up to a minute. **When the new version does not
@@ -425,7 +425,7 @@ To go back later, use the same command with the old number. The data does not go
 
 In a script of your own, `$LASTEXITCODE` is `0` when the version runs, `1` when it went back, and `2` when nothing was changed.
 
-### In detail: update-site.ps1
+### In detail: update.ps1
 
 1. **It checks first.** The folder of the version is there and not empty, only administrators can change it, the site listens at the address, and nothing else
    runs in its pool. Only one update runs at a time: the lock is the file `update.lock` in `releases`, and it is gone when the script ends, however it ends.
@@ -436,7 +436,7 @@ In a script of your own, `$LASTEXITCODE` is `0` when the version runs, `1` when 
    times, but not to another server, such as a page for signing in. One answer may take 5 seconds.
 5. **Without a good answer after 60 seconds, it goes back:** what the event log says, stop, the old folder, start, and it asks again. The same happens after Ctrl+C.
 
-A slow start needs more time. The number of seconds is the fourth value: `update-site.ps1 my-app 1.1.0 https://app.example.com/health 180`. And
+A slow start needs more time. The number of seconds is the fourth value: `update.ps1 my-app 1.1.0 https://app.example.com/health 180`. And
 `& $appcmd list vdir my-app/ /text:physicalPath` shows which version runs.
 
 ## 11 Logs

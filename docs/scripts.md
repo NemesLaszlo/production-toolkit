@@ -20,7 +20,7 @@ None of these needs a `service.conf`. Each script explains itself in its first l
 | Run a container | [`by-hand/docker/compose.yaml`](../by-hand/docker/compose.yaml), a file to copy | Nothing by itself |
 | Run a program on Windows | The files in [`by-hand/windows`](../by-hand/windows) | One task, service or site for each script |
 | Give a program on Windows an account of its own | [`new-account.ps1`](../by-hand/windows/new-account.ps1) | One local account, and its right to run a task |
-| Start a new version, and go back when it fails | `update.sh` in [`linux`](../by-hand/linux/update.sh) or [`docker`](../by-hand/docker/update.sh), and the scripts `update-...` in [`windows`](../by-hand/windows) | The version that runs |
+| Start a new version, and go back when it fails | `update.sh` in [`linux`](../by-hand/linux/update.sh) or [`docker`](../by-hand/docker/update.sh), and [`update.ps1`](../by-hand/windows/update.ps1) on Windows | The version that runs |
 | Back up, and restore | The backup files in the same folders | They write copies, and delete their own after some time. Only `restore.sh` replaces data, and it keeps the old data in an archive |
 | Find out what is missing for production | [`production-check.sh`](../by-hand/linux/production-check.sh) on Linux, also for Docker, and [`production-check.ps1`](../by-hand/windows/production-check.ps1) on Windows | Nothing |
 | Build an image | [`docker/build.sh`](../docker/build.sh), with a Dockerfile from [`docker/`](../docker/README.md) | An image on your computer. With `--push`, the registry too |

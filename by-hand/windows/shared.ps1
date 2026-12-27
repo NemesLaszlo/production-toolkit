@@ -35,16 +35,33 @@ function Test-ReportAddress([string]$Address) {
 
 # What install.ps1 has set up follows its service.conf. A change by hand would be gone at the next installation. $Command is what
 # toolkit.ps1 does in the place of the script.
-function Assert-ByHand([string]$Name, [string]$Command = "update $Name VERSION") {
+function Assert-ByHand([string]$Name, [string]$Command = "install $Name") {
     if (Test-Path -LiteralPath (Join-Path (Get-InstallFolder $Name) 'service.json')) {
         Stop-Check "$Name was installed with a service.conf. Use: $ToolkitCommand $Command"
     }
 }
 
-function Invoke-AppCmd([string[]]$Arguments) {
-    $result = Invoke-Tool $AppCmd $Arguments
-    if ($result.Code -ne 0) { throw "appcmd.exe $($Arguments -join ' ') failed: $("$($result.Output) $($result.Error)".Trim())" }
-    return $result.Output
+function Invoke-AppCmd([string[]]$Arguments) { return Invoke-RequiredTool $AppCmd $Arguments }
+
+function Get-ServiceEntry([string]$Name) { return Get-CimInstance Win32_Service -Filter "Name='$Name'" }
+
+# What has this name. Kind is service, site or task, and the value next to it says more.
+function Find-App([string]$Name) {
+    $service = Get-ServiceEntry $Name
+    # appcmd.exe ends with an error when it finds nothing.
+    $site = if (Test-Path -LiteralPath $AppCmd) { (Invoke-Tool $AppCmd @('list', 'site', "/name:$Name", '/text:id')).Output }
+    # A task that is not from register-task.ps1 only matters when nothing else has the name.
+    $start = try { Get-StartFile $Name } catch [InvalidOperationException] { if (-not $service -and -not $site) { throw } }
+    $found = @(
+        if ($service) { "a service $Name" }
+        if ($site) { "a site $Name" }
+        if ($start) { "a task $Name" }
+    )
+    if ($found.Count -gt 1) { Stop-Check "There is $($found -join ' and '), and this script cannot know which one you mean. Remove the one that nobody needs." }
+    if ($service) { return [pscustomobject]@{ Kind = 'service'; Service = $service } }
+    if ($site) { return [pscustomobject]@{ Kind = 'site'; SiteId = $site } }
+    if ($start) { return [pscustomobject]@{ Kind = 'task'; Start = $start } }
+    Stop-Check "There is no service, no scheduled task and no site in IIS with the name $Name. The guides: docs/by-hand/windows-service.md and docs/by-hand/iis.md"
 }
 
 # ---- A Windows service
@@ -169,85 +186,4 @@ function Get-CertificateEnd([string]$HostName, [string]$Server, [int]$Port) {
         $secure.AuthenticateAsClient($HostName, $null, [Security.Authentication.SslProtocols]::None, $false)
         return ([Security.Cryptography.X509Certificates.X509Certificate2]$secure.RemoteCertificate).NotAfter
     } finally { $client.Dispose() }
-}
-
-# ---- Update
-
-function Assert-Update([string]$Name, [string]$Version, [string]$Address, [int]$Seconds) {
-    Assert-AppName $Name
-    if (-not (Test-Version $Version)) { Stop-Check "'$Version' is not a version such as 1.4.0" }
-    $url = $null
-    if (-not [uri]::TryCreate($Address, [UriKind]::Absolute, [ref]$url) -or 'http', 'https' -notcontains $url.Scheme) {
-        Stop-Check "'$Address' is not an address such as http://127.0.0.1:8080/health"
-    }
-    if ($Seconds -lt 1 -or $Seconds -gt 9999) { Stop-Check "$Seconds is not a number of seconds between 1 and 9999." }
-    Assert-Administrator
-}
-
-# Changes over from one version to another, and back when nobody answers. $App says how, for each kind of application:
-#   Name, Old, Releases (the folder with a folder for each version)
-#   Plan: what Test-Answer needs to ask the address
-#   Stop, Start: script blocks. Set: gets the version. Log: shows why it does not answer.
-# $Script is the one that somebody has called. Returns the exit code: 0 the version runs, 1 it did not and the old one is back.
-function Invoke-Update($App, [string]$Version, [int]$Seconds, [string]$Script) {
-    $address = $App.Plan.HealthUrl
-    $folder = Join-Path $App.Releases $Version
-    if (-not (Test-Path -LiteralPath $folder -PathType Container)) { Stop-Check "There is no folder $folder. Copy the version there first." }
-    if (-not (Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1)) { Stop-Check "The folder $folder is empty." }
-    if ($App.Old -eq $Version) { Stop-Check "$($App.Name) runs $Version already." }
-    Assert-FolderSafety $folder
-
-    try { $lock = Open-Lock (Join-Path $App.Releases 'update.lock') } catch [IO.IOException] { Stop-Check "Another update of $($App.Name) is running." }
-
-    $wait = {
-        $end = [DateTime]::UtcNow.AddSeconds($Seconds)
-        do {
-            Start-Sleep -Seconds 1
-            $problem = Test-Answer $App.Plan
-        } while ($problem -and [DateTime]::UtcNow -lt $end)
-        $problem
-    }
-    $open = $false # an update that has begun and is not at its end
-    $began = [DateTime]::Now
-    try {
-        Write-Host "$($App.Name): from $($App.Old) to $Version"
-        try {
-            $open = $true
-            foreach ($line in & $App.Stop) { Write-Host $line }
-            # Otherwise an answer would say nothing about the new version.
-            if (-not (Test-Answer $App.Plan)) { throw "$address answers, although $($App.Name) is stopped. Does it belong to another program, or to one that was left over?" }
-            $null = & $App.Set $Version
-            $null = & $App.Start
-            $problem = & $wait
-            if ($problem) { throw "$problem (asked for $Seconds seconds)" }
-            $open = $false
-        } catch { Write-Host "ERROR: The change to $Version failed: $($_.Exception.Message)" }
-    } finally {
-        # Also after Ctrl+C
-        try {
-            if ($open) {
-                try {
-                    try { & $App.Log $began | ForEach-Object { Write-Host "  $_" } } catch { Write-Host "Its log could not be read: $($_.Exception.Message)" }
-                    Write-Host "Putting $($App.Old) back ..."
-                } finally {
-                    # In a "finally", and without a word until the end: when nobody reads the output any more, as after
-                    # "| Select-Object -First 5", Write-Host ends everything around it, and no "catch" gets that.
-                    # Each step on its own: the old version has to come back also when the broken one could not be stopped.
-                    $failed = @(foreach ($step in $App.Stop, { & $App.Set $App.Old }, $App.Start) {
-                            try { $null = & $step } catch { "ERROR: $($_.Exception.Message)" }
-                        })
-                    $problem = & $wait
-                    $global:LASTEXITCODE = 1 # for a caller that has cut the output: "exit" is never reached then
-                    foreach ($line in $failed) { Write-Host $line }
-                    if ($problem) { Write-Host "ERROR: $($App.Old) was started again, but does not work either: $problem" }
-                    elseif ($failed) { Write-Host "ERROR: $($App.Old) did not come back completely. $address answers, but that can be $Version." }
-                    else { Write-Host "$($App.Old) runs again." }
-                }
-            }
-        } finally { $lock.Dispose() }
-    }
-    if ($open) { return 1 }
-    Write-Host "$($App.Name) $Version runs."
-    Write-Host "To go back: $(Get-CommandText $Script) $($App.Name) $($App.Old) $address"
-    return 0
 }
