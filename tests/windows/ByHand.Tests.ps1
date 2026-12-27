@@ -1,6 +1,8 @@
 # Follows docs/by-hand/iis.md, windows-service.md and go-live-windows.md from the first step to the last: it takes the commands out of the
 # pages and runs them in one Windows PowerShell, as a reader would. It uses the names of the pages, installs features of IIS, the .NET
 # Hosting Bundle, URL Rewrite and Application Request Routing, turns the firewall on, creates two accounts and a virtual disk, and needs the .NET 10 SDK, Node.js, Python and Git. Run it on a machine for tests, such as a CI runner.
+# The pipeline runs the two tags on two machines at the same time. Each works alone:
+#   Invoke-Pester tests\windows\ByHand.Tests.ps1 -TagFilter ByHandIis     (or ByHandService)
 BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
@@ -228,7 +230,7 @@ AfterAll {
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Describe 'IIS by hand' {
+Describe 'IIS by hand' -Tag ByHandIis {
     BeforeAll {
         Assert-DotnetSdk
         $script:backup = '12 A backup every night'
@@ -467,7 +469,7 @@ app.Run();
     }
 }
 
-Describe 'Windows service by hand' {
+Describe 'Windows service by hand' -Tag ByHandService {
     BeforeAll {
         if (-not (Test-Path "$env:ProgramFiles\nodejs\node.exe")) { throw "These tests need Node.js in $env:ProgramFiles\nodejs. Install it with: winget install OpenJS.NodeJS.LTS" }
         $script:backup = 'A backup every night'
@@ -705,7 +707,7 @@ require('http').createServer((request, response) => response.end(answer)).listen
     }
 }
 
-Describe 'HTTPS in front of a program by hand' {
+Describe 'HTTPS in front of a program by hand' -Tag ByHandService {
     BeforeAll {
         $script:python = (Get-Command python.exe).Source
         $script:site = 'C:\inetpub\proxy-app.example.com'
@@ -802,7 +804,7 @@ Describe 'HTTPS in front of a program by hand' {
     }
 }
 
-Describe 'Go live on Windows' {
+Describe 'Go live on Windows' -Tag ByHandIis {
     BeforeAll {
         # What the reader has from the other page: a site made of files, with HTTPS. This server has no second disk.
         $script:app = Join-Path $env:ProgramFiles 'my-app'

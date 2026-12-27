@@ -74,15 +74,17 @@ jobs:
   windows:
     name: Windows (${{ matrix.part }}, ${{ matrix.shell == 'pwsh' && 'PowerShell 7' || 'PowerShell 5.1' }})
     runs-on: windows-2025
-    timeout-minutes: ${{ matrix.part == 'ByHand' && 25 || 15 }} # they take 14 and at most 9
+    timeout-minutes: ${{ startsWith(matrix.part, 'ByHand') && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix:
-        part: [Unit, Task, Job, Native, Docker, IIS, IisApp, ByHand]
+        part: [Unit, Task, Job, Native, Docker, IIS, IisApp, ByHandIis, ByHandService]
         shell: [powershell, pwsh]
         # The guides are written for Windows PowerShell.
         exclude:
-          - part: ByHand
+          - part: ByHandIis
+            shell: pwsh
+          - part: ByHandService
             shell: pwsh
     defaults:
       run:
@@ -104,7 +106,7 @@ jobs:
           if ($env:PART -eq 'Unit') { $config.Run.Path = 'tests/windows/Config.Tests.ps1', 'tests/windows/Run.Tests.ps1', 'tests/windows/Scripts.Tests.ps1' }
           elseif ($env:PART -eq 'IIS') { $config.Run.Path = 'tests/windows/Iis.Tests.ps1' }
           elseif ($env:PART -eq 'IisApp') { $config.Run.Path = 'tests/windows/IisApp.Tests.ps1' }
-          elseif ($env:PART -eq 'ByHand') { $config.Run.Path = 'tests/windows/ByHand.Tests.ps1' }
+          elseif ($env:PART -like 'ByHand*') { $config.Run.Path = 'tests/windows/ByHand.Tests.ps1'; $config.Filter.Tag = $env:PART }
           else { $config.Run.Path = 'tests/windows/Services.Tests.ps1'; $config.Filter.Tag = $env:PART }
           Invoke-Pester -Configuration $config
       # As in the README, from the first command to the last

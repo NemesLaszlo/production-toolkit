@@ -14,7 +14,7 @@ The tests install real services. Run them in containers or on a machine for test
 | `Invoke-Pester tests\windows\Services.Tests.ps1` | Windows as administrator, on a machine for tests. The tag `Docker` needs Windows containers |
 | `Invoke-Pester tests\windows\Iis.Tests.ps1` | Windows Server as administrator, on a machine for tests. Pester 6, Python 3 and Git, for its openssl. Installs IIS |
 | `Invoke-Pester tests\windows\IisApp.Tests.ps1` | The same machine. Pester 6 and the .NET 10 SDK. Installs IIS and the .NET Hosting Bundle |
-| `Invoke-Pester tests\windows\ByHand.Tests.ps1` | The same machine. Runs the commands of the guides for Windows in `docs/by-hand` |
+| `Invoke-Pester tests\windows\ByHand.Tests.ps1` | The same machine. Runs the commands of the guides for Windows in `docs/by-hand`. The tags are `ByHandIis` and `ByHandService` |
 | `bash tests/docker-images.sh` | Docker |
 | `bash tests/prepare-app.sh` | Docker. Runs the examples of [Prepare your application](docs/prepare-app.md) |
 | `bash tests/kubernetes-deploy.sh` | Bash |
