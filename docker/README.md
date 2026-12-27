@@ -85,4 +85,7 @@ repository, with the ecosystem `docker`. Dependabot only compares versions with 
 `1.30.10-alpine`, but `1.30.9-alpine3.24` gets nothing any more as soon as the image moves to Alpine 3.25. So the tags here name no
 number of the system.
 
+The tag of Maven also names a version of Java. Dependabot proposed one with Java 26, while the image that runs the application had 25, and
+a program built with 26 does not start there. Let it ignore `maven`, as `.github/dependabot.yml` does here, and change both `FROM` lines together.
+
 `tests/docker-images.sh` builds each Dockerfile with a small application, checks it, writes data and stops it.
