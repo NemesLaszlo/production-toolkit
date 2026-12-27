@@ -359,7 +359,8 @@ app.Run();
         & "$toolkit\by-hand\windows\set-pool-variable.ps1" my-app SIGN_IN yes
         Wait-Answer { Get-Page 'https://app.example.com/me' -Head } 'HTTP/* 401*'
         Get-Page 'https://app.example.com/me' -Head | Should -Match '(?m)^WWW-Authenticate: (Negotiate|NTLM)'
-        Get-PageAs 'https://app.example.com/me' ptk-visitor $visitorPassword | Should -Be "$env:COMPUTERNAME\ptk-visitor"
+        $visitor = New-Object pscredential 'ptk-visitor', (New-Object Net.NetworkCredential '', $visitorPassword).SecurePassword
+        Get-VisitorPage 'https://app.example.com/me' $visitor | Should -Be "$env:COMPUTERNAME\ptk-visitor"
         Get-Page 'https://app.example.com/health' | Should -Be 'version 1.0.0'
     }
 
