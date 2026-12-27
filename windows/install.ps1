@@ -115,10 +115,7 @@ function Register-Task($Plan, [string]$Sid, [pscredential]$Credential) {
         Settings = New-TaskSetting
     }
     if (Test-OwnAccount $Plan) {
-        # Task Scheduler keeps the password, and nobody else ever knows it.
-        $password = New-RandomPassword
-        Set-LocalUser -SID $Sid -Password $password
-        Register-PasswordTask $task "$env:COMPUTERNAME\$($Plan.Account)" $password
+        Register-OwnTask $task "$env:COMPUTERNAME\$($Plan.Account)" $Sid
         [IO.File]::WriteAllText($file, $made)
         return
     }
@@ -158,53 +155,32 @@ function Set-NativeService($Plan, [pscredential]$Credential) {
     if ($Plan.Environment) { $null = New-ItemProperty -LiteralPath $key -Name Environment -PropertyType MultiString -Value $Plan.Environment -Force }
     else { Remove-ItemProperty -LiteralPath $key -Name Environment -ErrorAction SilentlyContinue }
     $milliseconds = $Plan.RestartDelay * 1000
-    foreach ($arguments in @('failure', $Plan.Name, 'reset=', '86400', 'actions=', "restart/$milliseconds/restart/$milliseconds/restart/$milliseconds"),
-        @('failureflag', $Plan.Name, '1')) { # 1: an exit code other than 0 is a failure too, not only a crash
-        $result = Invoke-Tool "$System32\sc.exe" $arguments
-        if ($result.Code -ne 0) { throw "sc.exe $($arguments -join ' ') failed: $($result.Output)" }
-    }
-}
-
-# The same for a site in IIS. It always asks for something, because an application that cannot start leaves its pool running
-# and answers every request with an error.
-function Wait-Site($Plan) {
-    $end = [DateTime]::UtcNow.AddSeconds($Plan.HealthTimeout)
-    $url = "$(Get-SiteAddress $Plan)/"
-    $stable = 0
-    $reason = "it did not become ready within $($Plan.HealthTimeout) seconds"
-    while ([DateTime]::UtcNow -lt $end) {
-        Start-Sleep -Seconds 1
-        if ($Plan.HealthUrl) {
-            $problem = Test-Answer $Plan
-            if (-not $problem) { return }
-        } else {
-            $code = (Get-SiteAnswer $Plan $url).Code
-            $problem = if ($code -eq 0) { "$url does not answer" } elseif ($code -ge 500) { "$url answers with the error $code" }
-        }
-        # IIS gives up on a pool that has crashed five times within five minutes.
-        if ((Get-State $Plan) -eq 'stopped') { return 'the application crashed several times, and IIS stopped its application pool' }
-        if ($problem) {
-            $reason = $problem
-            $stable = 0
-            continue
-        }
-        $stable++
-        if ($stable -ge 5) { return }
-    }
-    return $reason
+    $null = Invoke-RequiredTool "$System32\sc.exe" @('failure', $Plan.Name, 'reset=', '86400', 'actions=', "restart/$milliseconds/restart/$milliseconds/restart/$milliseconds")
+    $null = Invoke-RequiredTool "$System32\sc.exe" @('failureflag', $Plan.Name, '1') # 1: an exit code other than 0 is a failure too, not only a crash
 }
 
 # Returns nothing when the service works, or the reason why it does not.
 function Wait-Ready($Plan) {
-    if ($Plan.Type -eq 'iis') { return Wait-Site $Plan }
+    $site = $Plan.Type -eq 'iis'
     $end = [DateTime]::UtcNow.AddSeconds($Plan.HealthTimeout)
-    $started = [IO.File]::GetLastWriteTimeUtc((Get-RequestFile $Plan.Name))
+    $started = if (-not $site) { [IO.File]::GetLastWriteTimeUtc((Get-RequestFile $Plan.Name)) }
     $seen = $false
+    $running = $site
     $stable = 0
     $reason = "it did not become ready within $($Plan.HealthTimeout) seconds"
     while ([DateTime]::UtcNow -lt $end) {
         Start-Sleep -Seconds 1
-        if ($Plan.Native) {
+        if ($site) {
+            # IIS gives up on a pool that has crashed five times within five minutes.
+            if ((Get-State $Plan) -eq 'stopped') { return 'the application crashed several times, and IIS stopped its application pool' }
+            # An application that cannot start leaves its pool running and answers every request with an error, so this always asks for something.
+            if (-not $Plan.HealthUrl) {
+                $url = "$(Get-SiteAddress $Plan)/"
+                $code = (Get-SiteAnswer $Plan $url).Code
+                $running = $code -gt 0 -and $code -lt 500
+                if (-not $running) { $reason = "$url $(if ($code) { "answers with the error $code" } else { 'does not answer' })" }
+            }
+        } elseif ($Plan.Native) {
             $status = "$((Get-Service -Name $Plan.Name).Status)"
             if ($status -eq 'Stopped') { return 'it stopped right after the start' }
             $running = $status -eq 'Running'
@@ -229,9 +205,10 @@ function Wait-Ready($Plan) {
         }
         if (-not $running) { $stable = 0; continue }
         if ($Plan.HealthUrl) {
-            $reason = "$($Plan.HealthUrl) did not answer within $($Plan.HealthTimeout) seconds"
-            if (Test-Answer $Plan) { continue }
-            return
+            $problem = Test-Answer $Plan
+            if (-not $problem) { return }
+            $reason = if ($site) { $problem } else { "$($Plan.HealthUrl) did not answer within $($Plan.HealthTimeout) seconds" }
+            continue
         }
         # Without a health check, five seconds without a crash have to be enough.
         $stable++

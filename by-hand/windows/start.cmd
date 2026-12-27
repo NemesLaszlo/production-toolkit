@@ -2,7 +2,7 @@
 rem Starts a program with the settings in settings.env, and writes its output into logs\output.log. A scheduled task runs this file.
 rem It belongs next to the folder releases. Change it only while the program is stopped. Guide: docs/by-hand/windows-service.md
 
-rem The version that runs. update-task.ps1 changes this line.
+rem The version that runs. update.ps1 changes this line.
 set VERSION=1.0.0
 
 rem A log of more than 10 MB is put aside at the next start, and the one that was put aside before is deleted.

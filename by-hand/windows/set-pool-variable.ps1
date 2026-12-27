@@ -49,10 +49,7 @@ try {
 
     $code = 1
     if ($PSVersionTable.PSVersion.Major -ne 5) {
-        # PowerShell 7 does not load the library of IIS reliably. Not as an argument, because every user can see those of a process.
-        $result = Invoke-Tool $PowerShellExe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, $Pool, $Name, '-FromEnvironment') @{
-            PTK_VALUE = $Value; PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
-        }
+        $result = Invoke-WindowsPowerShell $PSCommandPath @($Pool, $Name, '-FromEnvironment') @{ PTK_VALUE = $Value }
         Write-Host "$($result.Output) $($result.Error)".Trim()
         $code = $result.Code
     } else {

@@ -89,17 +89,16 @@ a new folder directly below `C:\` as it is: every user of the server can create 
 
 | File | What it does | For |
 |---|---|---|
-| [`update-service.ps1`](../../by-hand/windows/update-service.ps1) | Starts another version of a service, and goes back when it does not answer | A Windows service |
+| [`update.ps1`](../../by-hand/windows/update.ps1) | Starts another version, and goes back when it does not answer | Both |
 | [`start.cmd`](../../by-hand/windows/start.cmd) | Starts your program with its settings, and writes its log. **The only file that you change** | A scheduled task |
 | [`new-account.ps1`](../../by-hand/windows/new-account.ps1) | Creates the account that runs your program, and nothing else | A scheduled task |
 | [`register-task.ps1`](../../by-hand/windows/register-task.ps1) | Creates the task that runs `start.cmd` | A scheduled task |
 | [`stop-task.ps1`](../../by-hand/windows/stop-task.ps1) | Stops the program until you start it again | A scheduled task |
-| [`update-task.ps1`](../../by-hand/windows/update-task.ps1) | Starts another version of the program, and goes back when it does not answer | A scheduled task |
 | [`backup.ps1`](../../by-hand/windows/backup.ps1), [`register-backup.ps1`](../../by-hand/windows/register-backup.ps1) | Copy the data to another server, every night | Both |
 | [`production-check.ps1`](../../by-hand/windows/production-check.ps1) | Shows what is still missing for production | Both |
 | [`setup.ps1`](../../reverse-proxy/iis/setup.ps1), [`web.config`](../../reverse-proxy/iis/web.config) in `reverse-proxy/iis` | Put IIS with HTTPS in front of the program | Both |
 
-Each script checks everything first, says what it did, and can be run again. `Get-Help .\by-hand\windows\update-task.ps1 -Full` explains its
+Each script checks everything first, says what it did, and can be run again. `Get-Help .\by-hand\windows\update.ps1 -Full` explains its
 values.
 
 ## Copy your program to the server
@@ -278,10 +277,10 @@ Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse -Force
 Then change over:
 
 ```powershell
-.\by-hand\windows\update-service.ps1 my-app 1.1.0 http://127.0.0.1:8080/health
+.\by-hand\windows\update.ps1 my-app 1.1.0 http://127.0.0.1:8080/health
 ```
 
-![update-service.ps1 checks, stops the old version, starts the new one and asks it. When a check fails, nothing has changed. When the new version does not answer, the old one starts again](../diagrams/update-windows.png)
+![update.ps1 checks, stops the old version, starts the new one and asks it. When a check fails, nothing has changed. When the new version does not answer, the old one starts again](../diagrams/update-windows.png)
 
 Leave the window open until it is done, and do not cut off the output, such as with `| Select-Object -First 5`.
 It stops the service, writes the new folder into the path of its program, starts it, and asks this address for up to a minute. **When the new
@@ -293,7 +292,7 @@ To go back later, use the same command with the old number. The data does not go
 
 In a script of your own, `$LASTEXITCODE` is `0` when the version runs, `1` when it went back, and `2` when nothing was changed.
 
-### In detail: update-service.ps1
+### In detail: update.ps1 with a service
 
 1. **It checks first.** The folder of the version is there and has the program in it, only administrators can change it, and no other service needs this one.
    Only one update runs at a time: the lock is the file `update.lock` in `releases`, and it is gone when the script ends, however it ends.
@@ -304,7 +303,7 @@ In a script of your own, `$LASTEXITCODE` is `0` when the version runs, `1` when 
    needs no sign-in. One answer may take 5 seconds.
 5. **Without a good answer after 60 seconds, it goes back:** errors from the event log, stop, the old path, start, and it asks again. The same happens after Ctrl+C.
 
-A slow start needs more time. The number of seconds is the fourth value: `update-service.ps1 my-app 1.1.0 http://127.0.0.1:8080/health 180`.
+A slow start needs more time. The number of seconds is the fourth value: `update.ps1 my-app 1.1.0 http://127.0.0.1:8080/health 180`.
 
 ### 6 Logs
 
@@ -526,7 +525,7 @@ Copy-Item C:\Temp\publish\* "$app\releases\1.1.0" -Recurse -Force
 Then change over:
 
 ```powershell
-.\by-hand\windows\update-task.ps1 my-app 1.1.0 http://127.0.0.1:8080/health
+.\by-hand\windows\update.ps1 my-app 1.1.0 http://127.0.0.1:8080/health
 ```
 
 Leave the window open until it is done, and do not cut off the output, such as with `| Select-Object -First 5`.
@@ -539,9 +538,9 @@ To go back later, use the same command with the old number. The data does not go
 
 In a script of your own, `$LASTEXITCODE` is `0` when the version runs, `1` when it went back, and `2` when nothing was changed.
 
-### In detail: update-task.ps1
+### In detail: update.ps1 with a task
 
-It does the same as [`update-service.ps1`](#in-detail-update-serviceps1), with two differences: it changes the line `set VERSION=` in `start.cmd` and not the path of a
+It does the same as [with a service](#in-detail-updateps1-with-a-service), with two differences: it changes the line `set VERSION=` in `start.cmd` and not the path of a
 service, and it **does not wait for the program at the stop**. `taskkill.exe /T /F` ends the program and everything that it has started at once. So a request that runs at
 this moment is cut off, and a file that is being written can be incomplete. Write to a new file first, and rename it when it is complete.
 

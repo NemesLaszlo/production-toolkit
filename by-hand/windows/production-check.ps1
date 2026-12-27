@@ -291,19 +291,19 @@ try {
     if ($Port -and ($Port -notmatch '\A\d{1,5}\z' -or [int]$Port -lt 1 -or [int]$Port -gt 65535)) { Stop-Check "'$Port' is not a port such as 8080" }
     Assert-Administrator
     Assert-ByHand $Name "audit $Name"
-    $service = Get-CimInstance Win32_Service -Filter "Name='$Name'"
-    # appcmd.exe ends with an error when it finds nothing.
-    $site = if (Test-Path -LiteralPath $AppCmd) { (Invoke-Tool $AppCmd @('list', 'site', "/name:$Name", '/text:id')).Output }
-    if ($service -and $site) { Stop-Check "There is a service $Name and a site $Name, and this script cannot know which one you mean." }
-    $start = if (-not $service -and -not $site) { Get-StartFile $Name }
-    if (-not $service -and -not $site -and -not $start) {
-        Stop-Check "There is no service, no scheduled task and no site in IIS with the name $Name. The guides: docs/by-hand/windows-service.md and docs/by-hand/iis.md"
+    $found = Find-App $Name
+    $what, $folder = switch ($found.Kind) {
+        'service' { 'a Windows service', (Get-ServiceFolder $found.Service.PathName) }
+        'site' { 'a site in IIS', [Environment]::ExpandEnvironmentVariables((Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath')) }
+        'task' { 'a scheduled task', (Split-Path $found.Start -Parent) }
     }
-
-    Write-Host "$Name, $(if ($service) { 'a Windows service' } elseif ($site) { 'a site in IIS' } else { 'a scheduled task' })"
-    $folder = if ($service) { Get-ServiceFolder $service.PathName } elseif ($site) { [Environment]::ExpandEnvironmentVariables((Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath')) } else { Split-Path $start -Parent }
+    Write-Host "$Name, $what"
     $count = & {
-        if ($service) { Test-WindowsService $Name $service $folder $Port } elseif ($site) { Test-IisSite $Name $folder } else { Test-ProgramTask $Name $start $Port }
+        switch ($found.Kind) {
+            'service' { Test-WindowsService $Name $found.Service $folder $Port }
+            'site' { Test-IisSite $Name $folder }
+            'task' { Test-ProgramTask $Name $found.Start $Port }
+        }
         Write-Host ''
         Write-Host 'What visitors see'
         Test-Address $Address
@@ -312,7 +312,7 @@ try {
         Test-BackupTask $Name
         Write-Host ''
         Write-Host 'This server'
-        $logs = if ($site) { Get-SiteLogFolder $Name }
+        $logs = if ($found.Kind -eq 'site') { Get-SiteLogFolder $Name }
         Test-Server $folder, $logs
         Write-PersonPart
     } | Show-Finding

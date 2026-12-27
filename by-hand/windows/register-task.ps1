@@ -71,12 +71,7 @@ try {
         $stopped = "$((Get-ScheduledTask -TaskPath '\' -TaskName $Name).State)" -ne 'Disabled'
         Stop-Program $Name $old
     }
-    if ($user.Kind -eq 'local') {
-        # Task Scheduler needs the password once, and keeps it. Nobody else ever does, so it is a new one each time.
-        $password = New-RandomPassword
-        Set-LocalUser -SID $user.Sid -Password $password -ErrorAction Stop
-        Register-PasswordTask $task $user.Name $password
-    } else { $null = Register-ScheduledTask @task -Force }
+    if ($user.Kind -eq 'local') { Register-OwnTask $task $user.Name $user.Sid } else { $null = Register-ScheduledTask @task -Force }
     $stopped = $false
     Start-Program $Name
     $code = 0
