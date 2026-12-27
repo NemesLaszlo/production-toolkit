@@ -11,6 +11,8 @@ application in ASP.NET Core can also run [in IIS](iis.md).
 You do not have to write your program as a Windows service. The toolkit starts it with a scheduled task and looks after it.
 [How it works](../windows.md#how-it-works)
 
+![An ordinary program becomes a scheduled task, a program written as a Windows service becomes a service, a web application becomes a site in IIS](../diagrams/windows-types.png)
+
 ## 1 Get the toolkit
 
 Open PowerShell with "Run as administrator":

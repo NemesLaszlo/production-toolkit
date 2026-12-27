@@ -215,6 +215,8 @@ Prometheus collects the numbers of the cluster, and Alertmanager sends a mail wh
 apply only `alerts.yaml`, the last line of the commands below, and go on. It has the label `release: monitoring`. Ask which label your
 Prometheus looks for, and write that one in its place: without it, the alerts are ignored, and nobody tells you.
 
+![Prometheus watches your application, and Alertmanager sends a mail to a person. It also calls a place outside of the cluster every five minutes, which complains when the calls stop. One more check asks the application from outside](../diagrams/kubernetes-alerts.png)
+
 Copy the settings, and create a file for the password of the mail account that sends the messages:
 
 ```bash

@@ -10,6 +10,8 @@ What users notice, newest first. There are no releases: `main` is what counts, a
   sends a mail, and backups that call your monitoring after a success.
 - The Gateway in `kubernetes/gateway` runs two proxies on different nodes. With one, no application could be reached while its node restarted. Apply the
   folder again to get the second one.
+- Every guide for a deployment has a diagram now. New ones show what is on the server after the way step by step, the way to the first users, the alerts of a
+  cluster, and how an image is built and published. Ten older ones are correct again: IIS, the way without `service.conf` and the second proxy were missing in them.
 - The groups of the website have new names: "Deploy step by step", "Deploy with one command" and "Production in depth". All addresses are the same.
 - The [license](LICENSE) is PolyForm Shield 1.0.0, and no longer "all rights reserved". Everybody may use, copy and change the toolkit for free, also at
   work, but not to make a product that competes with it.

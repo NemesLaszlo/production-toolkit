@@ -11,6 +11,8 @@ registry: [Docker image](docker-image.md), steps 1 to 4. On Windows, run the scr
 
 The example is called `my-app` and listens on port 8080. All commands are run from the folder of the toolkit, on your computer.
 
+![Users reach the Gateway, the HTTPRoute leads to the Service and the Service to the pods. The chart also creates the objects around them](../diagrams/kubernetes.png)
+
 ## 1 Look where you are
 
 ```bash

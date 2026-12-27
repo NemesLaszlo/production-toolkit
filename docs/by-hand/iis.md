@@ -16,6 +16,8 @@ version 1.0.0 are in `C:\Temp\publish` on the server, and the certificate is `C:
 
 For a site made of files, read [this part](#a-site-made-of-files) first: it needs only half of the steps.
 
+![Users reach the site over HTTPS. The site leads to the folder of the version that runs, and the application pool runs it with an identity of its own. It writes only to the folder data, which is copied to another server every night](../diagrams/by-hand-iis.png)
+
 ## 1 Get the toolkit
 
 Run everything in **Windows PowerShell**, opened with "Run as administrator":

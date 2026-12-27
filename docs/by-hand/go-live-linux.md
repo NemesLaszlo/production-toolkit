@@ -8,6 +8,8 @@ It goes on where these pages end: [Deploy on Linux](linux.md) or [Deploy with Do
 
 **You need** `sudo`, a key for SSH, the console of your provider in case SSH fails, and a place for the monitoring that is not this server.
 
+![The page for your platform ends with an application that runs, has HTTPS and a backup. Go live has six steps: a safe server, a message when it is down, the backup comes back on another computer, the check, the first users, and what to do every month](../diagrams/go-live.png)
+
 ## 1 Make the server safe
 
 **Updates that install themselves.** Most servers are taken over through mistakes that were repaired long ago.

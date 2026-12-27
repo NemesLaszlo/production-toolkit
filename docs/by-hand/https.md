@@ -9,6 +9,8 @@ server. Ask whoever manages DNS. The toolkit is in `/opt/production-toolkit`, fr
 
 Apache already runs on this server? Then use it instead of nginx: [HTTPS with Apache](https-apache.md).
 
+![The browser reaches the reverse proxy over HTTPS. The proxy passes the request to the application on 127.0.0.1, and tells it the real name and address. The direct way to the application is closed](../diagrams/reverse-proxy.png)
+
 ## 1 Install nginx
 
 Ubuntu and Debian:

@@ -10,6 +10,8 @@ There is also a shorter way, in which one file, `service.conf`, describes everyt
 **You need** a server with systemd (Ubuntu, Debian, Rocky, AlmaLinux, RHEL) and `sudo`. The example is a .NET application called
 `my-app` on port 8080, and the files of version 1.0.0 are in `/tmp/publish` on the server.
 
+![systemd reads my-app.service and the passwords, and starts the version to which the link current leads. The program writes only to /var/lib/my-app, and a backup takes this folder to another place every night](../diagrams/by-hand-linux.png)
+
 ## 1 Get the toolkit
 
 ```bash
