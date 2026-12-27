@@ -335,6 +335,7 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
   <a class="brand" href="${BASE}"><svg width="31" height="36" viewBox="8 0 54 62" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="11" d="M14 61V27a21 21 0 1 1 21 21"/><circle cx="35" cy="27" r="8" fill="#ff5a2b"/></svg><span>${NAME}</span></a>
   <nav aria-label="Main">
     <a href="${url('new-project')}"${active(current?.address === 'new-project')}>Start a project</a>
+    <a href="${url('infrastructure')}"${active(current?.address === 'infrastructure')}>Plan the infrastructure</a>
     <a href="${url('first-app')}"${active(current?.group.title.startsWith('Deploy ') || current?.address === 'first-app')}>Deploy</a>
     <a href="${url('production')}"${active(current?.group.title === 'Production in depth')}>Production</a>
     <a href="${url('ai')}"${active(current?.group.title === 'AI features')}>AI features</a>
