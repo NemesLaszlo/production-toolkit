@@ -2,7 +2,7 @@
 # module that builds one .jar that runs on its own, nothing has to change. Otherwise, see CHANGE.
 # Then: docker/build.sh, which also checks the result.
 
-FROM maven:3.10.3-eclipse-temurin-25-noble AS build
+FROM maven:3-eclipse-temurin-26-noble AS build
 WORKDIR /src
 # Only the file that names the packages. As long as it stays the same, Docker takes the downloaded packages from its cache.
 # With several modules, copy the pom.xml of each one: COPY api/pom.xml api/
