@@ -337,6 +337,16 @@ Describe 'new.ps1' {
         [System.IO.File]::ReadAllText("$folder\service.conf") | Should -Not -Match '[^\x20-\x7e\n]'
     }
 
+    It 'closes the file with the passwords also in a folder that does not pass on its rights' {
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $null = New-Item -ItemType Directory $folder
+        (Invoke-Tool "$env:SystemRoot\System32\icacls.exe" @($folder, '/inheritance:r', '/grant:r', "*${me}:F")).Code | Should -Be 0
+        $result = Invoke-Script 'toolkit' 'new', 'my-app', '-Folder', $folder, '-Image', 'r:5000/me/my-app:1.2.3'
+        $result.Code | Should -Be 0 -Because "$($result.Output) $($result.Error)"
+        $readers = (Get-Acl "$folder\my-app.env").GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value | Sort-Object
+        $readers | Should -Be (@('S-1-5-18', 'S-1-5-32-544') + @(if (-not (Test-Administrator)) { $me }) | Sort-Object)
+    }
+
     It 'knows what runs <File>' -ForEach @(
         @{ File = 'app.dll'; Lines = 'COMMAND=dotnet.exe', 'ARGUMENT=app.dll', 'ENV=ASPNETCORE_URLS=http://127.0.0.1:8080' }
         @{ File = 'app.jar'; Lines = 'COMMAND=java.exe', 'ARGUMENT=-jar', 'ARGUMENT=app.jar', 'ENV=SERVER_PORT=8080', 'ENV=SERVER_ADDRESS=127.0.0.1' }

@@ -346,7 +346,11 @@ try {
             $rights = @('*S-1-5-32-544:F', '*S-1-5-18:F') + @(if ($Type -eq 'program') { '*S-1-5-19:R' }) # LOCAL SERVICE
             # Without administrator rights, the user could not even fill in the file any more.
             if (-not (Test-Administrator)) { $rights += "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):M" }
-            $result = Invoke-Tool (Join-Path $env:SystemRoot 'System32\icacls.exe') (@($secrets, '/inheritance:r', '/grant:r') + $rights)
+            # In a folder that does not pass on its rights, Windows writes those of whoever creates the file into the file itself.
+            # "/inheritance:r" leaves them there, so "/reset" comes first.
+            $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+            $result = Invoke-Tool $icacls @($secrets, '/reset')
+            if ($result.Code -eq 0) { $result = Invoke-Tool $icacls (@($secrets, '/inheritance:r', '/grant:r') + $rights) }
             if ($result.Code -ne 0) { Stop-Check "The rights of $secrets could not be set: $($result.Error)" }
         }
         Write-NewFile $file (Write-Config)
