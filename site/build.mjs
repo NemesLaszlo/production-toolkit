@@ -20,6 +20,7 @@ const groups = [
   { title: 'Start here', icon: 'flag', lead: 'What this toolkit does, and which guide fits your application.', pages: [
     ['README.md', 'overview', 'Overview', 'What you get, how it works'],
     ['docs/new-project.md', 'new-project', 'Start a new project', 'Seven steps, from the idea on'],
+    ['docs/infrastructure.md', 'infrastructure', 'Plan the infrastructure', 'At a client or hosted, databases, sign-in'],
     ['docs/prepare-app.md', 'prepare-app', 'Prepare your application', 'Health check, settings, logs'],
     ['docs/choosing.md', 'choosing', 'Which way to run it', 'Linux, Docker, IIS or Kubernetes'],
     ['docs/first-app.md', 'first-app', 'Deploy your first app', 'Where to start, in two minutes'],

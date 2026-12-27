@@ -46,7 +46,8 @@ Four more questions are cheap to answer now, and expensive later:
 | Your company has a Kubernetes cluster, and people who look after it | Kubernetes |
 | It must never be down, also not for an update | Kubernetes, or several servers |
 
-[Which way to run it](choosing.md) compares them in detail.
+[Which way to run it](choosing.md) compares them in detail. [Plan the infrastructure](infrastructure.md) shows in pictures what stands around the application: database, sign-in, files, and the
+difference between the network of a client and your own.
 
 **At the end you have:** a decision, and you know which guide you will follow in step 4.
 

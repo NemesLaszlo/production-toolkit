@@ -286,7 +286,7 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
         try {
             Remove-Installed $Plan
             $rest = Remove-OwnAccount $Plan
-            if ($rest) { Write-Host "  Windows can keep the profile of its account until the next restart. This deletes it then:`n    $(Get-ProfileCommand $rest)" }
+            if ($rest) { Write-Host "  The profile of its account is still there. Delete it with:`n    $rest" }
             Remove-InstallFolder $Plan.Name
             Write-Host 'It was removed again.'
             $result = 'failed, removed again'
@@ -304,7 +304,7 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
         Revoke-Access $Plan $Old
         Install-Plan $Old $Credential
         $rest = Remove-OwnAccount $Plan $Old
-        if ($rest) { Write-Host "  Windows can keep the profile of the account $($Plan.Account) until the next restart. This deletes it then:`n    $(Get-ProfileCommand $rest)" }
+        if ($rest) { Write-Host "  The profile of $($Plan.Account) is still there. Delete it with:`n    $rest" }
     } catch {
         Write-Host "  This did not work completely: $($_.Exception.Message)"
         $result = 'failed, and the previous version did not come back completely'
@@ -446,7 +446,7 @@ try {
         # Only now, because going back would have needed it.
         try {
             $rest = Remove-OwnAccount $old $plan
-            if ($rest) { Write-Host "The account $($old.Account) was removed. When you are sure, delete its profile after the next restart with:`n  $(Get-ProfileCommand $rest)" }
+            if ($rest) { Write-Host "The account $($old.Account) was removed. When you are sure, delete its profile with:`n  $rest" }
         } catch { Write-Warning "Nothing needs the account $($old.Account) any more, but it could not be removed: $($_.Exception.Message)" }
     }
     Write-History $plan 'installed'

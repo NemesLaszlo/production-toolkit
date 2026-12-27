@@ -80,7 +80,7 @@ function Initialize-OwnAccount($Plan) {
 
 # $Next is the version that runs from now on, or nothing. The rights go first: icacls.exe does not know the number of an account that is gone.
 # The profile of the account, a folder below C:\Users, stays: the program can have written something into it, and Windows can keep it open until the
-# next restart, also when nothing runs any more. Returns this folder when there is one.
+# next restart, also when nothing runs any more. Returns the command that deletes it, when there is one.
 function Remove-OwnAccount($Plan, $Next) {
     if (-not (Test-OwnAccount $Plan)) { return }
     $sid = Get-PlanSid $Plan
@@ -89,7 +89,6 @@ function Remove-OwnAccount($Plan, $Next) {
     Set-BatchRight $sid $false
     Remove-LocalUser -SID $sid
     $userProfile = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"
-    if ($userProfile -and (Test-Path -LiteralPath $userProfile.LocalPath)) { return $userProfile.LocalPath }
+    if (-not $userProfile -or -not (Test-Path -LiteralPath $userProfile.LocalPath)) { return }
+    return "Get-CimInstance Win32_UserProfile | Where-Object LocalPath -eq '$($userProfile.LocalPath)' | Remove-CimInstance   # after the next restart"
 }
-
-function Get-ProfileCommand([string]$Path) { return "Get-CimInstance Win32_UserProfile | Where-Object LocalPath -eq '$Path' | Remove-CimInstance" }
