@@ -34,9 +34,7 @@ function Test-Name([string]$Name) { return $Name -cmatch '^[a-z][a-z0-9-]{0,30}$
 # Whether a path is this folder or something in it.
 function Test-Inside([string]$Path, [string]$Folder) { return "$Path\".StartsWith("$Folder\", [StringComparison]::OrdinalIgnoreCase) }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Programs
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Programs
 
 # Joins arguments the way Windows programs take them apart again. PowerShell 5.1 loses quotes inside arguments.
 function ConvertTo-CommandLine([string[]]$Arguments) {
@@ -70,9 +68,7 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
     return [pscustomobject]@{ Code = $process.ExitCode; Output = $output.Trim(); Error = $errorText.Result.Trim() }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Installed services
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Installed services
 
 # Only administrators can write here: service.json is the plan, run.ps1 runs it, and request.txt holds "start" or "stop",
 # the last thing that an administrator asked for. The service account can write to logs\ and nowhere else. These scripts
@@ -342,9 +338,7 @@ function Get-State($Plan) {
     return $(if ($state) { $state.State } else { 'starting' })
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Who does what
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Who does what
 
 # Fails when somebody else holds the file. Windows lets go of it when this process ends, however it ends.
 function Open-Lock([string]$File) {

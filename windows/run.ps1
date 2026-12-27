@@ -205,7 +205,7 @@ function Invoke-Program($Plan, $Job, [int]$Starts) {
     return [pscustomobject]@{ Reason = $reason; ExitCode = $exitCode }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The script starts here
 
 if ($Plan.Schedule) {
     $Since = (Get-Process -Id $PID).StartTime.ToUniversalTime()

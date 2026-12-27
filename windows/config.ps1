@@ -333,9 +333,7 @@ function Test-SamePlan($Installed, $Now) {
     return $true
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Finding service.conf
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Finding service.conf
 
 function Assert-Name([string]$Name) {
     if (-not (Test-Name $Name)) { Stop-Check "'$Name' is not a name: 1 to 31 lower-case letters, digits or hyphens, starting with a letter." }
@@ -365,9 +363,7 @@ function Find-ServiceConfig([string]$Text) {
     return $file
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Another version
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Another version
 
 # A pipeline hands over what somebody has sent, so nothing but a version gets past this. "latest" has no digit.
 function Test-Version([string]$Version) { return $Version -cmatch '\A(?=[^0-9]*[0-9])[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z' }

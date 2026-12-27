@@ -37,9 +37,7 @@ param(
 . (Join-Path $PSScriptRoot 'config.ps1')
 . (Join-Path $PSScriptRoot 'checks.ps1')
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Installation
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Installation
 
 function Invoke-AccessTool([string[]]$Arguments) {
     $result = Invoke-Tool "$System32\icacls.exe" $Arguments
@@ -364,7 +362,7 @@ function Show-Result($Plan) {
     Write-Host "  Production:  $(Join-Path $PSScriptRoot 'audit.ps1') -Name $name     what is still missing"
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The script starts here
 
 $lock = $null
 try {

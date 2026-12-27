@@ -34,9 +34,7 @@ function Get-Option($Plan, [string]$Docker, [string]$Compose) {
     return "Add to the service in the Compose file: $Compose"
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# The service
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The service
 
 function Test-Installation($Plan, [bool]$WindowsContainers) {
     try {
@@ -220,7 +218,7 @@ function Test-Backup($Plan) {
     elseif (-not $Plan.Schedule) { Write-Look "There is no job named $($Plan.Name)-backup" "If $($Plan.Name) keeps data, and nothing else copies it: docs/operations.md#backups" }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The script starts here
 
 try {
     Assert-Administrator

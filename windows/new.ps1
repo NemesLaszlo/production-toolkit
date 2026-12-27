@@ -59,9 +59,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'config.ps1')
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Questions and answers
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Questions and answers
 
 function Read-Answer([string]$Question, [string]$Default) {
     try { $answer = Read-Host $(if ($Default) { "$Question [$Default]" } else { $Question }) } catch { $answer = $null }
@@ -150,9 +148,7 @@ function Get-LocalPath([string]$Path, [string]$Folder) {
     return './' + (($Path -replace '\\', '/') -replace '^(\./)+' -replace '/+$')
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# service.conf
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- service.conf
 
 function Write-DataVariable([string]$Path) {
     '# Where the application finds this folder. Another name is fine, if your code reads another one.'
@@ -359,7 +355,7 @@ function Write-NewFile([string]$File, [string[]]$Lines) {
     try { $writer.Write(($Lines -join "`n") + "`n") } finally { $writer.Dispose() }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The script starts here
 
 try {
     if (-not $Name) { Stop-Check "Give the service a name: $ToolkitCommand new my-app" }

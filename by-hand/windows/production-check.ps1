@@ -27,9 +27,7 @@ Where a service or a task listens on this server, such as 8080. A site in IIS do
 [CmdletBinding()]
 param([string]$Name, [string]$Address, [string]$Port)
 
-# ----------------------------------------------------------------------------------------------------------------------
-# What all three have in common
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- What all three have in common
 
 # Whether somebody else can change what runs here
 function Test-Folder([string[]]$Paths) {
@@ -81,9 +79,7 @@ function Test-ProgramPort([int[]]$Ports) {
     Test-Port $Ports 'Let it listen on 127.0.0.1 only: docs/by-hand/windows-service.md, "Settings and passwords"'
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# A Windows service
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- A Windows service
 
 # The folder of the application: above its versions, or the one of its program
 function Get-ServiceFolder([string]$Path) {
@@ -140,9 +136,7 @@ function Test-WindowsService([string]$Name, $Service, [string]$Folder, [string]$
         })
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# A scheduled task of register-task.ps1
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- A scheduled task of register-task.ps1
 
 function Test-ProgramTask([string]$Name, [string]$File, [string]$Port) {
     $folder = Split-Path $File -Parent
@@ -180,9 +174,7 @@ function Test-ProgramTask([string]$Name, [string]$File, [string]$Port) {
     Test-ProgramPort @(if ($Port) { $Port })
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# A site in IIS
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- A site in IIS
 
 function Test-IisSite([string]$Name, [string]$Folder) {
     $guide = 'docs/by-hand/iis.md'
@@ -226,9 +218,7 @@ function Test-IisSite([string]$Name, [string]$Folder) {
     }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# What visitors see
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- What visitors see
 
 # Best effort: not every certificate says where its list of revoked ones is, and not every server reaches this list.
 function Invoke-Curl([string[]]$Arguments) {
@@ -265,9 +255,7 @@ function Test-Address([string]$Address) {
         'See: docs/by-hand/iis.md, step 9, or docs/by-hand/windows-service.md#3-create-the-site'
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# The backup
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The backup
 
 function Test-BackupTask([string]$Name) {
     $job = "$Name-backup"
@@ -289,7 +277,7 @@ function Test-BackupTask([string]$Name) {
     else { Write-Look "Nobody gets a message when $job does not run any more" 'See: docs/by-hand/go-live-windows.md, step 2' }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- The script starts here
 
 try {
     # In here, because a file that is missing means "it could not check" too, and never "something to fix".

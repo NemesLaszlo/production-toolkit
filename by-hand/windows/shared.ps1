@@ -46,9 +46,7 @@ function Invoke-AppCmd([string[]]$Arguments) {
     return $result.Output
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# A Windows service
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- A Windows service
 
 # The version in the command line of a service. It can be in the program and in each of its arguments, with or without quotes, behind
 # a folder "releases". Nothing when there is none, or more than one.
@@ -63,9 +61,7 @@ function Get-ServiceProgram([string]$Path) { return $(if ($Path -match '\A"([^"]
 # Windows tries C:\Program.exe first when the path C:\Program Files\... has no quotes.
 function Test-MissingQuote([string]$Path) { return $Path -notmatch '\A"[^"]+"' -and $Path -match '\A[^"]*? [^"]*?\.exe' }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# A program that a scheduled task runs with start.cmd
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- A program that a scheduled task runs with start.cmd
 
 # The task of register-task.ps1, or nothing. Returns the path of its start.cmd.
 function Get-StartFile([string]$Name) {
@@ -204,9 +200,7 @@ function Start-Program([string]$Name) {
     Start-ScheduledTask -TaskPath '\' -TaskName $Name
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# A certificate
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- A certificate
 
 # When the certificate ends that a server shows for a name. Fails when Windows does not accept it. $Server can be this computer.
 function Get-CertificateEnd([string]$HostName, [string]$Server, [int]$Port) {
@@ -222,9 +216,7 @@ function Get-CertificateEnd([string]$HostName, [string]$Server, [int]$Port) {
     } finally { $client.Dispose() }
 }
 
-# ----------------------------------------------------------------------------------------------------------------------
-# Update
-# ----------------------------------------------------------------------------------------------------------------------
+# ---- Update
 
 function Assert-Update([string]$Name, [string]$Version, [string]$Address, [int]$Seconds) {
     Assert-AppName $Name
