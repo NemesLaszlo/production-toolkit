@@ -13,7 +13,8 @@ difficult about a server is then solved while nobody is waiting for you. After t
 
 ## 1 Write down what "done" means
 
-**What you do:** fill in one page, before you write code. Copy [the template](../agents/templates/spec.md) into your project, or write your own. It answers three questions:
+**What you do:** fill in one page, before you write code. Copy [the template](../agents/templates/spec.md) into your project, or write your own. It
+answers three questions:
 
 - Who needs this, and what can they do afterwards that they cannot do today?
 - How will you see that it works? One check for each point, such as "a user without the right gets an error".
@@ -54,7 +55,8 @@ Four more questions are cheap to answer now, and expensive later:
 **What you do:** build one single thing that a user can do, from the screen to the database: one page, one button, one table. It does not
 have to be useful yet.
 
-**Why:** when this small version works, all parts of your application are connected, and it is something that you can put online. After that, you only add to it.
+**Why:** when this small version works, all parts of your application are connected, and it is something that you can put online. After that, you only
+add to it.
 
 **Prepare it for a server while it is small.** An application on a server needs six things that it does not need on your own computer. One of them is an
 address, `/health`, that tells other programs whether it works. [Prepare your application](prepare-app.md) explains all six, with a complete example for
@@ -70,12 +72,8 @@ Put the code into Git from the first day, and the passwords never.
 **What you do:** follow one guide from top to bottom, with your small version. [Deploy your first app](first-app.md) leads you to the
 right one. You need a server, and a name such as `app.example.com` that points to it.
 
-There are two ways, and both end with the same kind of service:
-
-| | You do | Good when |
-|---|---|---|
-| **Step by step** | One small step after the other, and you see what each one does | It is your first server |
-| **With one command** | You describe the application in one file, and a command does the rest | You have several applications or servers |
+There are [two ways](first-app.md#1-where-should-it-run-and-how-do-you-want-to-work), and both end with the same kind of service. For your first
+server, go step by step.
 
 **Why now, and not at the end:** the first deployment always brings surprises. Now they cost you an hour. A day before the start, they cost much more.
 
@@ -90,8 +88,9 @@ to the old version when an update does not work.
 - [ ] There is a backup every night, in another place, and you have restored it once.
 - [ ] You get a message when the application is down.
 
-The pages [Go live on Linux](by-hand/go-live-linux.md) and [Go live on Windows](by-hand/go-live-windows.md) lead you through it, and end with a check that shows
-what is still missing. For Kubernetes, it is in [the last three steps of its guide](by-hand/kubernetes.md#8-get-a-message-when-something-is-down).
+The pages [Go live on Linux](by-hand/go-live-linux.md) and [Go live on Windows](by-hand/go-live-windows.md) lead you through it, and end with a check
+that shows what is still missing. For Kubernetes, it is in
+[the last three steps of its guide](by-hand/kubernetes.md#8-get-a-message-when-something-is-down).
 
 **Why:** a server can break tonight. After this step, you hear about it before your users do, and you do not lose their data.
 
@@ -99,13 +98,20 @@ what is still missing. For Kubernetes, it is in [the last three steps of its gui
 
 ## 6 Let a pipeline do the updates
 
-**What you do:** until now, you build and copy each version yourself. A **pipeline** does this for you. It is a service, such as GitHub Actions, that runs your tests after
-every change, builds a version, and brings it to the server.
+**What you do:** until now, you build and copy each version yourself. A **pipeline** does this for you. It is a service, such as GitHub Actions, that
+runs your tests after every change, builds a version, and brings it to the server.
 
 **Why:** it never forgets a step, and every version takes exactly the same way.
 
-[Operations](operations.md) shows how to connect it. The scripts for the server are in [`pipeline/`](../pipeline). They accept only the number of a version, and no other command.
-So somebody who steals the key of your pipeline cannot do what they want on your server.
+**You described the application in `service.conf`?** The scripts for the server are in [`pipeline/`](../pipeline), and
+[Operations](operations.md#update) shows how to connect them. They accept only the number of a version, and no other command. So somebody who steals
+the key of your pipeline cannot do what they want on your server.
+
+**You went step by step?** These scripts need a `service.conf`, so do not take them. Let the pipeline do what you did yourself: copy the files of the
+new version to the server, and run the script for the update in your guide over SSH, on Linux `update.sh`. When the new version does not answer, the
+script goes back and ends with an error, which the pipeline shows. The key of this pipeline can do more on your server, so
+[limit what it may do](by-hand/go-live-linux.md#when-this-is-not-enough). On Kubernetes, the pipeline runs [`deploy.sh`](by-hand/kubernetes.md), as
+you do.
 
 With one application and few updates, you can leave this step for later.
 
@@ -130,8 +136,8 @@ which files you can copy. Add this after step 5, to an application that already 
 
 ## Optional: coding agents
 
-Do agents such as Claude Code or Codex write a part of your code? Then give them a file `AGENTS.md` from the start, with the commands that build and test your
-project, and the rules that nobody can guess. Half a page is enough. [Coding agents](ai/coding-agents.md) shows how to go on from there.
+Do agents such as Claude Code or Codex write a part of your code? Then give them a file `AGENTS.md` from the start, with the commands that build and
+test your project, and the rules that nobody can guess. Half a page is enough. [Coding agents](ai/coding-agents.md) shows how to go on from there.
 
 ## Files to start from
 

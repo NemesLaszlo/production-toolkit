@@ -137,10 +137,12 @@ It prints what is fine, what to fix and how, and what only a person can tell. Wh
 
 Data grows, and a full disk of Windows stops the whole server. When there is a second disk, such as `D:`, put your applications there. First create a
 folder for all of them, once for each server. A new disk lets every user create and change files, so close this folder for everybody except
-administrators and the system. The two numbers are these two in every language of Windows:
+administrators and the system. The two numbers in the command stand for them in every language of Windows. The second line makes the administrators the
+owner, because somebody could have created this folder before, and an owner can give the rights back:
 
 ```powershell
 $null = New-Item -ItemType Directory D:\Apps -Force
+icacls.exe D:\Apps /setowner '*S-1-5-32-544'
 icacls.exe D:\Apps /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
 ```
 

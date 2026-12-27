@@ -6,6 +6,10 @@ wrong. Two questions lead you to the right page. Then follow that page from top 
 **Before you begin:** is your application [prepared for a server](prepare-app.md)? The guides ask an address of it, `/health`, whether it works, and give
 it its settings from outside. That page explains both, with code to copy.
 
+This is what you have at the end, here on a Linux server. Three pages set it up. On the other platforms, some parts have other names:
+
+![Users type app.example.com, and DNS turns the name into the address of your server. The firewall lets in ports 80 and 443, and SSH for you. nginx does HTTPS and passes the requests to your program on 127.0.0.1:8080, which systemd starts as its own user. The program uses a data folder and a database, and a backup job copies them every night to a place that is not on this server. Monitoring asks from outside, and writes to you. Three pages set this up: Deploy on Linux the program, its user, systemd, the data folder and the backup, HTTPS with nginx the name and the certificate, and Go live on Linux the firewall, the monitoring and the restore](diagrams/linux-way.png)
+
 ## 1 Where should it run, and how do you want to work?
 
 There are two ways, and both end with the same kind of service. **Step by step:** you take a ready file or a small script for each step, and
@@ -27,14 +31,32 @@ When a guide says "on the server", type the command there. For HTTPS, you also n
 |---|---|---|
 | A Linux server, and a program (.NET, Node.js, Python, Java, Go, ...) | [Deploy on Linux](by-hand/linux.md) | [Linux service](deploy/linux-service.md) |
 | A Docker image, or an application that should become one | [Deploy with Docker](by-hand/docker.md) | [Docker image](deploy/docker-image.md) |
-| A Windows server with IIS, and a web application | [Deploy to IIS](by-hand/iis.md) | [Windows with IIS](deploy/iis.md) |
-| A Windows server, and any other program | [Deploy on Windows](by-hand/windows-service.md) | [Windows service](deploy/windows-service.md) |
+| A Windows server with IIS, and an ASP.NET Core application or a site made of files | [Deploy to IIS](by-hand/iis.md) | [Windows with IIS](deploy/iis.md) |
+| A Windows server, and any other program, also Node.js, Java and Python | [Deploy on Windows](by-hand/windows-service.md) | [Windows service](deploy/windows-service.md) |
 | A Kubernetes cluster | [Deploy to Kubernetes](by-hand/kubernetes.md) | [Kubernetes](deploy/kubernetes.md), with a `values.yaml` |
 
 **Not sure where?** One server and one application: take Docker on Linux. [Which way to run it](choosing.md) compares them.
 
 **Not sure how?** For the first application, go step by step: afterwards you know what is on your server. With several applications or
 servers, `service.conf` saves work. [Which script does what](scripts.md) shows both ways side by side.
+
+### Your own account on the server
+
+Some companies give you only the user `root`, who may do everything. The guides need an account of your own that may use `sudo`, which runs one
+command as root. Later, [Go live on Linux](by-hand/go-live-linux.md) closes SSH for `root`. Do you sign in with a name such as `ubuntu` or `debian`?
+Then you have this already. Otherwise, sign in with `ssh root@203.0.113.10`, and choose your name in the place of `you`:
+
+```text
+useradd --create-home --shell /bin/bash you
+passwd you                                  # sudo asks for this password
+usermod -aG sudo you                        # on Rocky, AlmaLinux and RHEL: wheel in the place of sudo
+install -d -m 700 -o you -g you /home/you/.ssh
+install -m 600 -o you -g you ~/.ssh/authorized_keys /home/you/.ssh/          # the new account accepts the same key
+restorecon -R /home/you/.ssh                # only on Rocky, AlmaLinux and RHEL
+```
+
+Is there no `sudo` on this Debian? `apt-get install -y sudo` gets it. **It worked when** `ssh you@203.0.113.10` lets you in from a second window, and
+`sudo whoami` prints `root` there. Leave the first window open until then.
 
 ## 2 What you do on every platform
 

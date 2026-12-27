@@ -32,10 +32,20 @@ opens it and looks only at the number that every answer on the web has, the stat
 | `200` | "I work" |
 | `503`, or no answer at all | "I do not work at the moment" |
 
+To begin with, this is one line of code:
+
+| | Add this line |
+|---|---|
+| Node.js with Express | `app.get('/health', (request, response) => response.send('ok'));` |
+| ASP.NET Core | `app.MapGet("/health", () => "ok").AllowAnonymous();` |
+
+Start your application, and open the address in the browser, such as `http://localhost:8080/health`. You see `ok`. **This is enough for the first
+deployment.** The rest of this step is for later, when you want to know more than "it runs".
+
 **Why is it not enough that the program runs?** Because a program can run and still be of no use. It may still be starting, or the password of
 the database is wrong and every page shows an error. From outside, only a question and an answer show that.
 
-![Four programs ask your application at /health. An update goes back to the old version when no answer comes, Docker marks the container as unhealthy, Kubernetes sends no users or starts a new copy, and the monitoring sends you a message](diagrams/health-check.png)
+![Two questions to your application. An update, your monitoring and Kubernetes ask /health/ready: can you work for a user now? It answers 200 with the database, and 503 without. Kubernetes and Docker ask /health: do you run? It answers 200 as soon as the program runs. Without a good answer, an update starts the old version again, the monitoring sends you a message, Kubernetes sends no users to a copy that is not ready and starts one again that does not run, and Docker marks the container as unhealthy](diagrams/health-check.png)
 
 ### Start with one address, then add a second
 
@@ -43,15 +53,15 @@ Sooner or later, one question becomes two:
 
 | Address | The question | What it looks at | Who should ask it |
 |---|---|---|---|
-| `/health` | Are you alive? | Nothing else. It only answers | Whatever **starts the application again**: `livenessPath` in Kubernetes |
-| `/health/ready` | Can you work for a user now? | Also what the application cannot work without, mostly the database | The update, your monitoring, and `readinessPath` in Kubernetes |
+| `/health` | Are you alive? | Nothing else. It only answers | Whatever **starts the application again** when no answer comes, such as Kubernetes |
+| `/health/ready` | Can you work for a user now? | Also what the application cannot work without, mostly the database | The update, and your monitoring |
 
 Why two? Imagine that the database is away for a minute. With one address that also asks the database, Kubernetes would start all copies of your
 application again. That does not repair the database, and everybody waits even longer. With two, the copies stay, and work again as soon as the
 database is back.
 
-The guides write `/health` in every command. When you have both addresses, write `/health/ready` for the update and for the monitoring. One exception: with Docker, the update asks
-the `HEALTHCHECK` that is written in the Dockerfile, which is `/health`.
+The guides write `/health` in every command. When you have both addresses, write `/health/ready` for the update and for the monitoring. One exception:
+with Docker, the update asks the `HEALTHCHECK` that is written in the Dockerfile, which is `/health`.
 
 ### Rules for these addresses
 
@@ -68,7 +78,7 @@ better than nothing.
 
 | Who asks | How | A good answer | When there is none |
 |---|---|---|---|
-| `update.sh`, step by step | `curl --fail`, every second for up to 60 seconds. One answer may take 5 seconds | A status below 400. It does not follow a redirect, so a `302` to a sign-in page counts as good | The link `current` leads to the old version again, and the service restarts. Exit code 1 |
+| `update.sh`, step by step | `curl --fail`, every second for up to 60 seconds. One answer may take 5 seconds | A status below 400. It does not follow a redirect, so a `302` to a sign-in page counts as good | The link `current` points to the old version again, and the service restarts. Exit code 1 |
 | `install` and `update` with `service.conf` | The same with `HEALTH_URL`, for `HEALTH_TIMEOUT` seconds (60). It follows redirects | A status below 400 at the end | The version from before comes back. Exit code 1 |
 | Docker, with the Dockerfiles in [`docker/`](../docker) | `HEALTHCHECK`, every 30 seconds. One answer may take 5 seconds. During the start it asks every 2 seconds, for up to 60 seconds (Java: 90) | `200` | After 3 failures in a row, the state is `unhealthy`. Docker alone does **not** restart the container. An update looks at this state, and goes back |
 | Kubernetes, `readinessPath` | Every 10 seconds. One answer may take 3 seconds | A status from 200 to 399 | After 3 failures, this pod gets no requests until it answers again. An update does not go on before the new pod is ready |
@@ -82,8 +92,9 @@ docker inspect -f '{{json .State.Health}}' CONTAINER       # the last five answe
 kubectl describe pod -n my-app                             # "Readiness probe failed: ..." is at the end
 ```
 
-Give the check of the database a time limit that is shorter than the one of whoever asks. In the examples it is 2 seconds, because Kubernetes waits for 3. And let
-it use the connections that your application has open already, as in the example for Node.js. A new connection for each question is slower.
+Give the check of the database a time limit that is shorter than the one of whoever asks. In the examples it is 2 seconds, because Kubernetes waits
+for 3. And let it use the connections that your application has open already, as in the example for Node.js. A new connection for each question is
+slower.
 
 ## 2 Settings and passwords come from outside
 
@@ -111,15 +122,16 @@ the guides show where.
 | A Windows service | The registry. Every user of the server can read it | A file `secrets.json`, which only administrators and the account of the service can read |
 | A task on Windows, step by step | `settings.env` | The same file. Only administrators and the account of the task can read it |
 
-On a Linux server, the variables of a running program are in `/proc/PID/environ`. Only root and the user of the program can open it. This is one more reason
-for [a user of its own for each application](security.md#one-user-for-each-application).
+On a Linux server, the variables of a running program are in `/proc/PID/environ`. Only root and the user of the program can open it. This is one more
+reason for [a user of its own for each application](security.md#one-user-for-each-application).
 
 Stricter than a variable is a file for each password. ASP.NET Core reads a folder with such files with `AddKeyPerFile`, and Spring Boot with
 `spring.config.import=configtree:/run/secrets/`.
 
-**The exit code 78** in the examples comes from an old list, `sysexits.h`, where it means "the configuration is wrong". On Linux, the service then stays down, and does not
-try the same mistake again every five seconds. Step by step, this is the line `RestartPreventExitStatus=78`, and with a `service.conf` the key `NO_RESTART_EXIT_CODE`. On Windows, only a
-`service.conf` knows this number. Docker and Kubernetes do not, and try again. Spring Boot ends with 1 when a setting is missing.
+**The exit code 78** in the examples comes from an old list, `sysexits.h`, where it means "the configuration is wrong". On Linux, the service then
+stays down, and does not try the same mistake again every five seconds. Step by step, this is the line `RestartPreventExitStatus=78`, and with a
+`service.conf` the key `NO_RESTART_EXIT_CODE`. On Windows, only a `service.conf` knows this number. Docker and Kubernetes do not, and try again.
+Spring Boot ends with 1 when a setting is missing.
 
 ## 3 It listens where you tell it to
 
@@ -133,6 +145,11 @@ A web application waits for visitors at an address and a port of the computer. T
 So let both come from the settings, with `127.0.0.1` and `8080` as the values when nobody says anything else. The guides use the port 8080
 everywhere. A second application on the same server takes another one, such as 8081.
 
+**Tell your application that nginx, Apache or IIS stands in front of it.** Otherwise, all visitors seem to come from `127.0.0.1` and over HTTP, links
+begin with `http://`, and a sign-in can end in endless redirects. In Express, this is the line `app.set('trust proxy', 'loopback');`. In ASP.NET Core,
+it is the variable `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` on the server. An ASP.NET Core application that runs in IIS itself needs nothing.
+[Other frameworks, and containers](by-hand/https.md#4-tell-your-application)
+
 ### In detail: who can reach a port
 
 This shows it on the server. `127.0.0.1:8080` is closed to the outside. `0.0.0.0:8080` and `*:8080` are open:
@@ -143,24 +160,24 @@ sudo ss -ltnp 'sport = :8080'
 
 In PowerShell, it is `Get-NetTCPConnection -LocalPort 8080 -State Listen`. Three things surprise many people:
 
-- **Docker goes around the firewall.** A port that you publish as `8080:8080` is open to the network, also when `ufw` says no, because Docker writes its own rules. Write
-  `127.0.0.1:8080:8080`. [More about ports](docker.md#ports)
-- **Behind a proxy, all visitors seem to come from `127.0.0.1`**, and over HTTP. nginx sends the real values along, in the headers `X-Forwarded-For` and `X-Forwarded-Proto`. Your framework
-  uses them only when you tell it to. [How to do this](by-hand/https.md#4-tell-your-application)
-- **In IIS, the address and the port belong to the site**, and not to the application. IIS hands the requests over by itself, and `HOST` and `PORT` count for nothing there.
+- **Docker goes around the firewall.** A port that you publish as `8080:8080` is open to the network, also when `ufw` says no, because Docker writes
+  its own rules. Write `127.0.0.1:8080:8080`. [More about ports](docker.md#ports)
+- **In IIS, the address and the port belong to the site**, and not to the application. IIS hands the requests over by itself, and `HOST` and `PORT`
+  count for nothing there.
 - **Ports below 1024 need extra rights on Linux.** Your application does not need such a port, because the proxy has 80 and 443.
 
 ## 4 Messages go to the screen
 
-Write them with `console.log`, `print` or the logger of your framework, and do not write a log file yourself. The program that starts your
-application collects them: systemd on Linux, Docker, or Kubernetes. It adds the time. With the settings in
-our guides, it also deletes old messages, so that they do not fill the disk. On Windows, this is different for each kind of program, see below. The guides show the command that reads them.
+Write them with `console.log`, `print` or the logger of your framework, and do not write a log file yourself. The program that starts your application
+collects them: systemd on Linux, Docker, or Kubernetes. It adds the time. With the settings in our guides, it also deletes old messages, so that they
+do not fill the disk. On Windows, this is different for each kind of program, see below. The guides show the command that reads them.
 
 Do not write passwords, tokens or the personal data of your users into the log. Many people can read it.
 
 ### In detail: from the screen into the log
 
-"The screen" is the standard output (`stdout`) and the standard error output (`stderr`) of a program. systemd leads both into its journal, and Docker into the log of the container.
+"The screen" is the standard output (`stdout`) and the standard error output (`stderr`) of a program. systemd leads both into its journal, and Docker
+into the log of the container.
 
 On Windows, it depends on what runs your program:
 
@@ -170,10 +187,12 @@ On Windows, it depends on what runs your program:
 | A task, step by step | `start.cmd` writes them into a file, and puts the file aside at the next start. It deletes nothing in between |
 | A site in IIS, or a Windows service | Nobody collects the screen. ASP.NET Core writes warnings and errors into the event log by itself. For another program, use a logger that writes there |
 
-
-- **One line for each event.** The journal and Docker make one entry from each line, so a message with ten lines becomes ten entries. When a tool will search in your logs, write each line as JSON.
-- **Python keeps its output back** when it does not write to a terminal. After a crash, the last lines are missing. The variable `PYTHONUNBUFFERED=1` changes this, and the Dockerfile for Python sets it.
-- **A number for each request.** Write it into every line that belongs to this request. When many users are there at the same time, you can still see what belongs together.
+- **One line for each event.** The journal and Docker make one entry from each line, so a message with ten lines becomes ten entries. When a tool will
+  search in your logs, write each line as JSON.
+- **Python keeps its output back** when it does not write to a terminal. After a crash, the last lines are missing. The variable `PYTHONUNBUFFERED=1`
+  changes this, and the Dockerfile for Python sets it.
+- **A number for each request.** Write it into every line that belongs to this request. When many users are there at the same time, you can still see
+  what belongs together.
 
 ## 5 Data goes into one folder
 
@@ -196,8 +215,8 @@ Ctrl+C does nearly the same (`SIGINT`). Windows has other ways for this, which a
 
 ![After SIGTERM, a good application takes no new requests, finishes the open ones, closes the database and ends with code 0. One that ignores the signal goes on, and is killed with SIGKILL after 30 seconds, with code 137](diagrams/stop-signal.png)
 
-It has 30 seconds for this in our guides. Docker alone gives it only 10. After that, it is ended by force. The web servers of .NET, Spring Boot and Uvicorn do this by
-themselves. In Node.js, you write it yourself, as in the example.
+It has 30 seconds for this in our guides. Docker alone gives it only 10. After that, it is ended by force. The web servers of .NET, Spring Boot and
+Uvicorn do this by themselves. In Node.js, you write it yourself, as in the example.
 
 ### In detail: from the signal to the end
 
@@ -212,14 +231,19 @@ themselves. In Node.js, you write it yourself, as in the example.
 | A program on Windows with `service.conf` | Ctrl+C | 30 seconds (`STOP_TIMEOUT`) | The process and its children are ended |
 | A task on Windows, step by step | Nothing | 0 seconds | It is ended at once |
 
-- **Why does Kubernetes wait first?** It stops a pod and takes it out of the Service at the same moment, so for a short time new requests still arrive. An application that closes at once would answer them with an error. The key for the whole time in `values.yaml` is `terminationGracePeriodSeconds`.
-- **The first process in a container has to be your application**, because only this one gets the signal. With `CMD npm start`, the first process is a shell or npm, and the signal may end there. The Dockerfiles
-  of the toolkit use the form with brackets for this reason: `ENTRYPOINT ["node", "server.js"]`. In a script that starts your application, write `exec` in front of the last command.
-- **Some work takes longer than 30 seconds.** Put it into [a job](ai/model-calls.md#longer-than-a-few-seconds-a-job) that is stored in the database and can start again.
-- **.NET and Java may end with the code 143** after an ordinary stop. This is 128 plus 15, the number of `SIGTERM`. The service file in the guide has `SuccessExitStatus=143`, so that systemd does not call it a failure.
+- **Why does Kubernetes wait first?** It stops a pod and takes it out of the Service at the same moment, so for a short time new requests still
+  arrive. An application that closes at once would answer them with an error. The key for the whole time in `values.yaml` is
+  `terminationGracePeriodSeconds`.
+- **The first process in a container has to be your application**, because only this one gets the signal. With `CMD npm start`, the first process is a
+  shell or npm, and the signal may end there. The Dockerfiles of the toolkit use the form with brackets for this reason:
+  `ENTRYPOINT ["node", "server.js"]`. In a script that starts your application, write `exec` in front of the last command.
+- **Some work takes longer than 30 seconds.** Put it into [a job](ai/model-calls.md#longer-than-a-few-seconds-a-job) that is stored in the database
+  and can start again.
+- **.NET and Java may end with the code 143** after an ordinary stop. This is 128 plus 15, the number of `SIGTERM`. The service file in the guide has
+  `SuccessExitStatus=143`, so that systemd does not call it a failure.
 
-- **Windows has no `SIGTERM`.** Node.js gets `SIGINT` there, and .NET stops in the same way as on Linux. A task that you set up step by step is ended at once, without a question. So a program with
-  requests that must not break off belongs into IIS, into a Windows service, or gets a `service.conf`.
+- **Windows has no `SIGTERM`.** Node.js gets `SIGINT` there, and .NET stops in the same way as on Linux. A task that you set up step by step is ended
+  at once, without a question. So a program with requests that must not break off belongs into IIS, into a Windows service, or gets a `service.conf`.
 
 On Linux and macOS, this shows how long your application needs, and with which code it ends:
 
@@ -251,6 +275,7 @@ const database = new Pool({ connectionString: DATABASE_URL, connectionTimeoutMil
 database.on('error', (error) => console.error('The database is away:', error.message)); // without this line, the program would end
 
 const app = express();
+app.set('trust proxy', 'loopback'); // 3 A proxy on this server says who the visitor is
 app.get('/', (request, response) => response.send('Hello'));
 
 // 1 Are you alive?
@@ -359,7 +384,7 @@ var dataFolder = builder.Configuration["DATA_FOLDER"] ?? "./data"; // 5
 builder.Services.AddSingleton(NpgsqlDataSource.Create(connection));
 
 // 1 What the application cannot work without. With Entity Framework: .AddDbContextCheck<MyDbContext>(tags: ["ready"])
-builder.Services.AddHealthChecks().AddCheck<DatabaseCheck>("database", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
+builder.Services.AddHealthChecks().AddCheck<DatabaseCheck>("database", tags: ["ready"], timeout: TimeSpan.FromSeconds(2));
 
 var app = builder.Build();
 app.MapGet("/", () => "Hello");
@@ -385,7 +410,8 @@ class DatabaseCheck(NpgsqlDataSource database) : IHealthCheck
 }
 ```
 
-The address and the port (3) come from the variable `ASPNETCORE_URLS`, for example `http://127.0.0.1:8080`.
+The address and the port (3) come from the variable `ASPNETCORE_URLS`, for example `http://127.0.0.1:8080`. Behind a proxy, set also
+`ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`.
 
 ### Java with Spring Boot
 
@@ -417,7 +443,14 @@ Before you go to a server, look at all of it once. In a terminal, start your app
 DATABASE_URL=postgres://user:password@localhost:5432/mydb PORT=8080 node server.js
 ```
 
-In PowerShell, a setting is a line of its own before it: `$env:PORT = '8080'`.
+In PowerShell, each setting is a line of its own. This is the example for .NET. `--no-launch-profile` is important: without it, `dotnet run` takes the
+address from the file `launchSettings.json` of your project, and not from your setting:
+
+```powershell
+$env:ConnectionStrings__Default = 'Host=localhost;Username=user;Password=password;Database=mydb'
+$env:ASPNETCORE_URLS = 'http://127.0.0.1:8080'
+dotnet run --no-launch-profile
+```
 
 Then, in a second terminal:
 
@@ -429,7 +462,7 @@ curl -i http://127.0.0.1:8080/health/ready
 - [ ] Both answers begin with `HTTP/1.1 200`.
 - [ ] Stop the database. `/health` still says `200`, and `/health/ready` says `503`.
 - [ ] Start the database again. `/health/ready` says `200`, without a restart of your application.
-- [ ] Start it without `DATABASE_URL`. It ends, and names the missing setting.
+- [ ] Start it without the address of the database. It ends, and names the missing setting.
 - [ ] Press Ctrl+C. It ends within some seconds, by itself.
 
 Does your application run as several copies, in Kubernetes or on several servers? Then two more things matter. A user may reach another copy

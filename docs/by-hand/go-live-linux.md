@@ -1,7 +1,10 @@
 # Go live on Linux
 
 Your application runs, has HTTPS and a backup. This page brings it from there to the first users: a safe server, a message when something is
-down, a backup that has come back once, and a check that shows what is still missing. About an hour.
+down, a backup that has come back once, and a check that shows what is still missing. About an hour. The picture shows all parts, and which page sets up
+which one. This is the third page:
+
+![Users type app.example.com, and DNS turns the name into the address of your server. The firewall lets in ports 80 and 443, and SSH for you. nginx does HTTPS and passes the requests to your program on 127.0.0.1:8080, which systemd starts as its own user. The program uses a data folder and a database, and a backup job copies them every night to a place that is not on this server. Monitoring asks from outside, and writes to you. Three pages set this up: Deploy on Linux the program, its user, systemd, the data folder and the backup, HTTPS with nginx the name and the certificate, and Go live on Linux the firewall, the monitoring and the restore](../diagrams/linux-way.png)
 
 It goes on where these pages end: [Deploy on Linux](linux.md) or [Deploy with Docker](docker.md), and then HTTPS with [nginx](https.md) or
 [Apache](https-apache.md). It is for the way without a `service.conf`. With one, `sudo ./toolkit.sh audit my-app` does the check of step 4, and
@@ -67,8 +70,8 @@ ssh-copy-id you@app.example.com            # adds the public one. Windows does n
 ssh -o PasswordAuthentication=no you@app.example.com           # has to let you in: this uses only the key
 ```
 
-Before you run the next block, sign in once with your key, with an account of your own
-that may use `sudo`. Otherwise you lock yourself out.
+Before you run the next block, sign in once with your key, with an account of your own that may use `sudo`. Otherwise you lock yourself out. You have
+only used `root` until now? [Create your own account](../first-app.md#your-own-account-on-the-server) first.
 
 ```bash
 printf '%s\n' 'PermitRootLogin no' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' |
@@ -119,7 +122,8 @@ sudo systemctl stop my-app              # with Docker: cd /opt/my-app && sudo do
 sudo systemctl start my-app             # with Docker: sudo docker compose start
 ```
 
-An intruder deletes the logs, and a broken server keeps them to itself. When you need them later, let an agent send the journal to another computer.
+**The log is only on this server.** When the server is broken, you cannot read it, and somebody who breaks in can delete it. If you need it also then,
+let an agent send it to another computer.
 
 ## 3 Bring the backup back on another computer
 
@@ -136,20 +140,44 @@ restic snapshots
 restic restore latest --target ./restored
 ```
 
-Now set up the application there with these files, as in the guide, and measure the time. This is how long you are down when the server is gone.
+Now set up the application there with these files, and measure the time. This is how long you are down when the server is gone.
 
-- **A Linux service:** the data is in `restored/var/lib/my-app`, the passwords are in `restored/opt/my-app`, and the unit is in
-  `restored/etc/systemd/system`. **The program itself is not in the backup.** Build the same version again, or keep the files of each version in
-  another place. Follow [Deploy on Linux](linux.md) with it. After its step 4, before you
-  start the service, copy the data back. The first line creates the folder, because it does not exist before the first start:
+**The copy must not work with real data.** `my-app.env` still has the address of the real database, and the passwords with which the application sends
+mail to your customers. So change this file before the first start.
 
-  ```text
-  sudo install -d -m 750 -o my-app -g my-app /var/lib/my-app
-  sudo cp -r restored/var/lib/my-app/. /var/lib/my-app/
-  sudo chown -R my-app:my-app /var/lib/my-app
-  ```
+**A Linux service.** The program itself is not in the backup. Build the same version again, or keep the files of each version in another place. Then:
 
-- **Docker:** copy `restored/opt/my-app` to `/opt/my-app`, start it, and give the newest file in `restored/var/backups/my-app` to `restore.sh`.
+1. Follow [Deploy on Linux](linux.md) to the end of step 2.
+2. Bring the passwords and the unit back. In the editor, write the address of a database for this test, and take out the passwords for mail, payments
+   and other services:
+
+   ```text
+   sudo install -m 600 restored/opt/my-app/my-app.env /opt/my-app/my-app.env
+   sudoedit /opt/my-app/my-app.env
+   sudo install -m 644 restored/etc/systemd/system/my-app.service /etc/systemd/system/
+   ```
+
+3. Bring the data back. The first line creates the folder, because it does not exist before the first start:
+
+   ```text
+   sudo install -d -m 750 -o my-app -g my-app /var/lib/my-app
+   sudo cp -r restored/var/lib/my-app/. /var/lib/my-app/
+   sudo chown -R my-app:my-app /var/lib/my-app
+   ```
+
+4. Is there a file `database.dump` in it? Create a user and an empty database with the same names as before, as in
+   [Your database](linux.md#your-database), and fill it:
+
+   ```text
+   sudo cat restored/var/lib/my-app/database.dump | sudo -u postgres pg_restore --clean --if-exists --dbname=my_database
+   ```
+
+5. Go on with [step 5](linux.md#5-start-it), which starts it.
+
+**Docker.** Copy `restored/opt/my-app` to `/opt/my-app`, change `my-app.env` in the same way, start it, and give the newest file in
+`restored/var/backups/my-app` to `restore.sh`.
+
+**It worked when** you see your data in the application. Then delete the copy and the folder `restored`, with the passwords in them.
 
 **Protect the backup from this server.** Somebody who takes it over finds the keys in `restic.env`. Let the storage refuse to delete for some
 weeks (object lock), or keep old versions.

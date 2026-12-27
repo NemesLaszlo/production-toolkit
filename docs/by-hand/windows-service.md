@@ -20,29 +20,49 @@ The example is called `my-app` and listens on port 8080 of this server. Use your
 | A server | Windows Server, or Windows 10 or 11, from your company or as a virtual machine in a cloud. You work on it with **Remote Desktop**, a program of Windows that shows the screen of the server on your own, with an account that is an administrator there |
 | The runtime of your language | The program that runs yours, such as Node.js, Java or Python. Install it on the server, **for all users**. A .NET program that was published with everything included needs none, and Go and Rust need none either |
 | For HTTPS: a name and a certificate | [The part about HTTPS](#https) says what they are and where you get them |
-
-**Bring the files to the server.** Build the program on your computer. For .NET, this is one command.
-[What to build for other languages](../deploy/windows-service.md#2-copy-your-program-to-the-server):
-
-```text
-dotnet publish -c Release -r win-x64 --self-contained -o publish
-```
-
-In Remote Desktop, create the folder `C:\Temp` on the server. Copy the folder `publish` on your computer with Ctrl+C, and paste it there with Ctrl+V. When your
-company does not allow copying like this, use a network share or your pipeline. `C:\Temp` is only for the way: every user of the server can read it, so delete
-`C:\Temp\publish` when you are done.
+| A database, when your application uses one | One that this server can reach, such as SQL Server in your company or a managed database of a cloud, with its address, a user and a password. This page installs none |
 
 Windows starts a program without anybody signed in, in one of two ways. Your program decides which one:
 
 | Your program | Way |
 |---|---|
-| Was written as a Windows service, for example with `AddWindowsService()` in .NET | [A Windows service](#a-program-that-was-written-as-a-windows-service) |
+| Was written as a Windows service. In .NET, that takes [a few lines](#build-it-and-bring-it-to-the-server) | [A Windows service](#a-program-that-was-written-as-a-windows-service) |
 | Anything else: Node.js, Java, Python, an ordinary `.exe` | [A scheduled task](#any-other-program) |
 
 The service manager is the part of Windows that starts and stops services. It sends them messages such as "stop", and a program has to be written for
 that. Any other program ends in error 1053. So Task Scheduler runs it, which can start every program, and does it together with the server.
 
 ![IIS takes the requests over HTTPS and passes them to your program on port 8080. A program written as a Windows service is started by Windows, and any other program by a scheduled task. Both run it with an account for it alone, which can read the program and writes only to the folder data and its log. All of it is in one folder on a second disk, which other users cannot open](../diagrams/by-hand-windows.png)
+
+## Build it, and bring it to the server
+
+**Is your program in .NET? Then add these lines first.** They turn it into a Windows service, and let it read the file with its passwords. On your own
+computer, nothing changes. In the folder of your project:
+
+```text
+dotnet add package Microsoft.Extensions.Hosting.WindowsServices --version '10.0.*'
+```
+
+`10.0` is the version of .NET that your application uses. Without `--version`, you get the package of the newest .NET. In `Program.cs`, the first line
+is there already:
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddWindowsService();                                   // Windows can start and stop it
+var secrets = Environment.GetEnvironmentVariable("SECRETS_FILE");       // the passwords. Step 3 of the service creates this file
+if (secrets is not null) builder.Configuration.AddJsonFile(secrets);
+```
+
+**Build the program on your computer.** For .NET, this is one command.
+[What to build for other languages](../deploy/windows-service.md#2-copy-your-program-to-the-server):
+
+```text
+dotnet publish -c Release -r win-x64 --self-contained -o publish
+```
+
+In Remote Desktop, create the folder `C:\Temp` on the server. Copy the folder `publish` on your computer with Ctrl+C, and paste it there with Ctrl+V.
+When your company does not allow copying like this, use a network share or your pipeline. `C:\Temp` is only for the way: every user of the server can
+read it, so delete `C:\Temp\publish` when you are done.
 
 ## Get the toolkit
 
@@ -87,11 +107,13 @@ values.
 For both ways. [How to build it](../deploy/windows-service.md#2-copy-your-program-to-the-server)
 
 **On a second disk, first create a folder for all applications.** Once for each server. A new disk lets every user of the server read everything on
-it and create files, so this folder is closed for everybody except administrators and the system. The two numbers are these two, the same in every
-language of Windows:
+it and create files, so this folder is closed for everybody except administrators and the system. The two numbers in the command stand for them. The
+numbers are the same in every language of Windows, and the names are not. The second line makes the administrators the owner, because somebody could
+have created this folder before, and an owner can give the rights back:
 
 ```powershell
 $null = New-Item -ItemType Directory D:\Apps -Force
+icacls.exe D:\Apps /setowner '*S-1-5-32-544'
 icacls.exe D:\Apps /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
 ```
 
@@ -175,13 +197,15 @@ icacls.exe "$app\data" /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5
 Settings become environment variables of this service, all of them in one command:
 
 ```powershell
-$settings = 'ASPNETCORE_URLS=http://127.0.0.1:8080', "DATA_FOLDER=$app\data", "SECRETS_FILE=$app\secrets.json"
+$settings = 'ASPNETCORE_URLS=http://127.0.0.1:8080', 'ASPNETCORE_FORWARDEDHEADERS_ENABLED=true', "DATA_FOLDER=$app\data", "SECRETS_FILE=$app\secrets.json"
 $null = New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\my-app -Name Environment -PropertyType MultiString -Value $settings -Force
 ```
 
 - `127.0.0.1` is the address of the server for itself, so nobody else reaches the program there. A reverse proxy, a web server that takes the visitors over
   HTTPS and passes them on, makes it public. See [below](#https).
-- **No passwords here.** Every user of the server can read this place. They go into a file that only the service can read:
+- `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` lets ASP.NET Core believe this proxy, which says who the visitor is, and that they came over HTTPS.
+- **No passwords here.** Every user of the server can read this place. They go into a file that only the service can read, and into your password
+  manager, because the backup of this page does not have them:
 
 ```powershell
 $file = "$app\secrets.json"
@@ -193,12 +217,7 @@ icacls.exe $file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' 'NT SER
 notepad.exe "$app\secrets.json"
 ```
 
-The program has to load this file. In .NET, that is one line:
-
-```csharp
-builder.Configuration.AddJsonFile(Environment.GetEnvironmentVariable("SECRETS_FILE")!);
-```
-
+The program reads this file with the lines from [above](#build-it-and-bring-it-to-the-server).
 The working folder of a service is `C:\Windows\System32`. Let the program find its own files with `AppContext.BaseDirectory`.
 
 ### 4 Start it, also after a crash
@@ -382,7 +401,8 @@ if (-not (Test-Path $file)) { Set-Content $file 'PORT=8080', 'HOST=127.0.0.1', "
 icacls.exe $file /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' "${account}:R"
 ```
 
-Now add the passwords. Letters with accents do not arrive as they are:
+Now add the passwords, and keep a copy in your password manager, because the backup of this page does not have them. Letters with accents do not
+arrive as they are:
 
 ```powershell
 notepad.exe "$app\settings.env"
@@ -412,7 +432,7 @@ larger than 10 MB at a start, it becomes `output.old.log`. Two lines depend on y
 |---|---|
 | Java | `"C:\Program Files\...\bin\java.exe" -jar my-app.jar` |
 | Python | `"C:\Program Files\Python313\python.exe" -u main.py` |
-| .NET | `"C:\Program Files\dotnet\dotnet.exe" MyApp.dll`, and `ASPNETCORE_URLS=http://127.0.0.1:8080` in `settings.env` |
+| .NET | `"C:\Program Files\dotnet\dotnet.exe" MyApp.dll`, and in `settings.env` the lines `ASPNETCORE_URLS=http://127.0.0.1:8080` and `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` |
 | An `.exe` | `.\MyApp.exe` |
 
 Leave `>> "%~dp0logs\output.log" 2>&1` at the end as it is.
@@ -637,8 +657,8 @@ On **another** computer, `https://app.example.com` opens in a browser, and nobod
 Test-NetConnection app.example.com -Port 8080 | Select-Object TcpTestSucceeded      # False
 ```
 
-Your program has to be told that it is behind a proxy, or it sees every visitor as `127.0.0.1` and writes links with `http://`:
-[What the application must know](../reverse-proxy.md#what-the-application-must-know).
+Does your program see every visitor as `127.0.0.1`, or write links with `http://`? Then it does not know yet that it is behind a proxy. In ASP.NET
+Core, this is the variable of step 3. For others: [What the application must know](../reverse-proxy.md#what-the-application-must-know).
 
 ### 5 Later: only HTTPS
 
@@ -690,11 +710,15 @@ Unregister-ScheduledTask -TaskName my-app-logs -Confirm:$false
 
 The settings for the whole server stay, because other sites can need them, and so do the modules and the certificate.
 
-## A job at night
+## A backup every night
 
-For something that runs once and ends. This one copies the folder `data` to another server, as a file for each day. Fourteen are kept, and old
-ones are deleted only when the new one is complete. The script belongs next to the application, where only administrators can change it. Run
-it once by hand:
+**You need a share**: a folder on another server that this one reaches over the network, such as `\\backup.example.com\my-app`. Both servers have to
+be in the same Windows domain, because the task signs in there with the account of this computer. **You have no domain?** Then use restic, which sends
+an encrypted copy to a storage such as S3: [Backup and restore](../production/windows.md#8-backup-and-restore). That job has a small `service.conf` of
+its own. Your application needs none for it.
+
+A script copies the folder `data` to the share, as a file for each day. Fourteen are kept, and old ones are deleted only when the new one is complete.
+It belongs next to the application, where only administrators can change it. Run it once by hand:
 
 ```powershell
 Copy-Item .\by-hand\windows\backup.ps1 $app
@@ -758,16 +782,16 @@ when something is down, a restore on another computer, and a check that shows wh
 | You see | Do this |
 |---|---|
 | Error 1053 at `Start-Service` | The program was not written as a Windows service. Take [the scheduled task](#any-other-program) |
-| Error 5, "Access is denied", at `Start-Service` | The account cannot read the folder of the version. Repeat step 2, and look at `ReturnValue` in step 1 |
+| Error 5, "Access is denied", at `Start-Service` | The account cannot read the folder of the version. Repeat [step 2 of the service](#2-give-it-its-rights), and look at `ReturnValue` in its step 1 |
 | `No mapping between account names and security IDs` | The service does not exist yet, or has another name |
-| The task ends at once | `logs\output.log` says why. No log? Then its account cannot write to `logs`: repeat step 1 |
-| The task does not start at all, and Task Scheduler shows the result `0x80070569` | Its account may not "Log on as a batch job". Run `new-account.ps1` again. When that does not help, a group policy sets this right: step 1 |
+| The task ends at once | `logs\output.log` says why. No log? Then its account cannot write to `logs`: repeat [step 1 of the task](#1-its-account-folders-and-rights) |
+| The task does not start at all, and Task Scheduler shows the result `0x80070569` | Its account may not "Log on as a batch job". Run `new-account.ps1` again. When that does not help, a group policy sets this right: [step 1 of the task](#1-its-account-folders-and-rights) |
 | A path such as `\releases` in an error, or `Cannot bind argument to parameter 'Path'` | `$app` is empty, because the window is a new one. Run the two lines of [Get the toolkit](#get-the-toolkit) again, and the one with `$account` |
 | `is not recognized as an internal or external command` in the log | The path of the runtime in `start.cmd` is wrong. `where.exe node` prints it |
 | Address already in use, `EADDRINUSE` | Something else has the port: `Get-Process -Id (Get-NetTCPConnection -LocalPort 8080).OwningProcess` |
 | 502.3 at `https://` | The program does not answer. Does `curl.exe http://127.0.0.1:8080` work on the server? |
 | 500.50 or 500.52 at `https://` | IIS may not replace the headers. Run `setup.ps1` of [HTTPS](#https) again |
-| 500.19 at `https://` | A module of step 1 is missing |
+| 500.19 at `https://` | A module is missing: [step 1 of HTTPS](#1-install-iis-and-two-modules) |
 | Works by hand, but not as a service | It runs without your drives, variables and rights: [Accounts](../windows.md#accounts) |
 
 **What was tested:** a test runs the commands of this page on Windows Server 2025, with a small service in .NET Framework, a program in Node.js, and

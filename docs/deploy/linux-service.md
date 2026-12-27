@@ -66,8 +66,8 @@ sudo ./toolkit.sh new my-app --program releases/1.0.0/MyApp.dll --port 8080 --he
 
 - `--health` is the [health check](../prepare-app.md#1-an-address-that-says-whether-it-works), an address that answers without a sign-in when the
   application works. Without it, `/` is used.
-- `--data` is the [only folder that the program can write to](../prepare-app.md#5-data-goes-into-one-folder), here `/opt/my-app/data`. Leave it out
-  when it writes no files.
+- `--data` is the [folder for its data](../prepare-app.md#5-data-goes-into-one-folder), here `/opt/my-app/data`. Leave it out when it writes no files.
+  The program can write to this folder and to `/var/lib/my-app`, which every service gets, and to no other.
 - Only `sudo ./toolkit.sh new my-app` asks for everything instead.
 
 The result is `/opt/my-app/service.conf`. These are its lines without the comments:
@@ -81,6 +81,7 @@ COMMAND=dotnet
 ARGUMENT=MyApp.dll
 ENV=ASPNETCORE_URLS=http://127.0.0.1:8080
 WRITABLE_PATH=./data
+ENV=DATA_FOLDER=/opt/my-app/data
 ENV_FILE=./my-app.env
 HEALTH_URL=http://127.0.0.1:8080/health
 HEALTH_TIMEOUT=60
@@ -89,9 +90,7 @@ STOP_TIMEOUT=30
 
 `./` is the folder of `service.conf`. Settings go into more `ENV` lines. [All keys](../configuration.md)
 
-**Your application has to know its data folder.** It starts in the folder of its version, where it cannot write. When it reads the place from
-`DATA_FOLDER`, as in [the examples](../prepare-app.md#a-complete-example), it needs this line, with the whole path: `ENV=DATA_FOLDER=/opt/my-app/data`.
-`new --data` writes it for you. Your code reads another name? Then change the name in this line.
+`DATA_FOLDER` tells your application where its data folder is. Your code reads another name? Then change the name in this line.
 
 **Passwords** go into `/opt/my-app/my-app.env`, which only root can read, one `NAME=value` in each line. Do not put settings
 into the folder of the version: the next one does not have them.
@@ -134,7 +133,7 @@ my-app is running and starts with the system.
 **Who can read what.** Every application gets an account of its own, here `my-app`, and its folder is closed for everybody else: other users
 of the server, and other applications, cannot read its program and the files next to it. So look into it with `sudo`. The files belong to
 root, and the program can only read them. That is on purpose: the owner of a file can always change it, and somebody who breaks into the
-application could then replace the program. It can write only to its data folder.
+application could then replace the program.
 
 **The settings are not secret.** `install` writes the values of `ENV`, `ARGUMENT` and `COMMAND` into `/etc/systemd/system/my-app.service`, and every
 user of the server can read this file. So passwords belong into `my-app.env`, the file in `ENV_FILE`. systemd reads it as root, and hands the values

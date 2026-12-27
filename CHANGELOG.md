@@ -11,6 +11,11 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 - The Dockerfiles set `DATA_FOLDER=/data`, and for Node.js and Java `HOST=0.0.0.0`, for applications that read these variables. Copied ones stay as they are.
 - Step by step on Linux, the service does not start a program again that ends with the exit code 78, which means that a setting is wrong. To get this in a service that runs already, add
   `RestartPreventExitStatus=78` to it.
+- The guide for Linux shows where the database comes from, how to install the runtime for the whole system, and what Node.js needs on the server. [First app](docs/first-app.md)
+  shows how to create your own account when a server only has `root`, and [Go live on Linux](docs/by-hand/go-live-linux.md) how to bring back the passwords and the database,
+  without the copy working with real data.
+- The guides for Windows have the lines that .NET needs before the build, say that the backup needs a share in the same domain, and let administrators own the folder for
+  applications on a second disk.
 - The guides for Linux, Docker, Kubernetes and HTTPS explain more: where a server and a name come from, how your files get onto the server, what each word means, and what happens inside. With new diagrams.
 - **Only the application's own user can read its program now.** Until today, every user of the server could read the files of a program, although nobody could
   change them. The first installation with a `service.conf`, and the guides step by step, close the folder: `/opt/my-app` on Linux, and the folder of the application on
@@ -21,6 +26,8 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 - Step by step on Windows, a program that runs as a scheduled task gets a local account of its own, with the new `new-account.ps1`. `LOCAL SERVICE`, which programs share, still works.
 - `new` with a data folder also writes `ENV=DATA_FOLDER=...`, so the application knows where the folder is.
 - Windows: a program that runs is not shown as stopped any more, when somebody looked at its state at the moment it started.
+- [Deploy to IIS](docs/by-hand/iis.md) says what each feature of IIS is for, and has the way to sign in with a Windows account: the feature, the site, the code, the
+  domain, the browsers, and what goes wrong.
 - `audit` and `production-check` look at every disk that the application uses, and not only at the one of the system.
 - The way step by step now ends in production, without `service.conf`: [Go live on Linux](docs/by-hand/go-live-linux.md), also for Docker,
   [Go live on Windows](docs/by-hand/go-live-windows.md), and new steps in [Deploy to Kubernetes](docs/by-hand/kubernetes.md). New are `production-check.sh` and

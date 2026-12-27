@@ -23,6 +23,7 @@ Install-WindowsFeature Web-Server, Web-Default-Doc, Web-Static-Content, Web-Http
 ```
 
 In PowerShell 7, run this line in `powershell.exe`. When something is missing later, `check` prints the command for it.
+[What each feature is for, and when you need more](../by-hand/iis.md#in-detail-the-features)
 
 For ASP.NET Core, install the **.NET Hosting Bundle** of your version **after** IIS. It is on the
 [download page of .NET](https://dotnet.microsoft.com/download/dotnet), in the row "ASP.NET Core Runtime". Then restart IIS, so that it
@@ -186,10 +187,12 @@ It prints what is fine, what to fix and how, and what only a person can tell. Wh
 
 Data and logs grow, and a full disk of Windows stops the whole server. When there is a second disk, such as `D:`, put your applications there. First
 create a folder for all of them, once for each server. A new disk lets every user create and change files, so close this folder for everybody except
-administrators and the system. The two numbers are these two in every language of Windows:
+administrators and the system. The two numbers in the command stand for them in every language of Windows. The second line makes the administrators the
+owner, because somebody could have created this folder before, and an owner can give the rights back:
 
 ```powershell
 $null = New-Item -ItemType Directory D:\Apps -Force
+icacls.exe D:\Apps /setowner '*S-1-5-32-544'
 icacls.exe D:\Apps /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
 ```
 
@@ -230,6 +233,9 @@ $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
 
 Leave anonymous access on, and let the application decide which pages need a sign-in. `HEALTH_URL` must answer without one. An installation or
 an update keeps this setting. Your users need no right on the folder of the application: IIS reads it as the pool.
+
+The code, the name in the domain and the browsers need a line each as well:
+[Sign in with a Windows account](../by-hand/iis.md#sign-in-with-a-windows-account), steps 3 to 5.
 
 ## When it does not start
 

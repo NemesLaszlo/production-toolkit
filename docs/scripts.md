@@ -5,14 +5,8 @@ what it does, when you use it, and what it changes.
 
 ![The folders in the order in which you use them. On your computer, docker/ makes an image out of your code, and a registry stores it. On the server you choose one of two ways: by-hand/ with one file or script for each step, or toolkit.sh and toolkit.ps1 with service.conf, which call the scripts in linux/ and windows/. Both end with your service, which runs without the toolkit. In a cluster, kubernetes/ installs the chart in helm/. Then come reverse-proxy/ for HTTPS, production-check and audit, and pipeline/. ai/ and agents/ are parts for your code](diagrams/toolkit-map.png)
 
-There are two ways to work with it. Both end with the same kind of service:
-
-| | Step by step | With one command |
-|---|---|---|
-| **What you do** | You take one file or script for each step, and see what it does | You describe the application in `service.conf`, and one command does all steps |
-| **Good when** | It is your first service, or you want to decide about every line | You have several applications or servers, or a pipeline does the updates |
-| **You use** | [`by-hand/`](../by-hand), [`docker/`](../docker), [`reverse-proxy/`](../reverse-proxy) | `toolkit.sh` on Linux, `toolkit.ps1` on Windows |
-| **Guides** | [Linux](by-hand/linux.md), [Docker](by-hand/docker.md), [Kubernetes](by-hand/kubernetes.md), HTTPS with [nginx](by-hand/https.md) or [Apache](by-hand/https-apache.md), [IIS](by-hand/iis.md), [Windows](by-hand/windows-service.md). Then go live on [Linux](by-hand/go-live-linux.md) or [Windows](by-hand/go-live-windows.md) | [Linux](deploy/linux-service.md), [Docker](deploy/docker-image.md), [Kubernetes](deploy/kubernetes.md), [IIS](deploy/iis.md), [Windows service](deploy/windows-service.md) |
+There are [two ways](first-app.md#1-where-should-it-run-and-how-do-you-want-to-work) to work with it: step by step, or with one command and a
+`service.conf`. Both end with the same kind of service.
 
 Choose one way for each application. The commands of the second way do not know a service that you have set up by hand, and leave it alone.
 

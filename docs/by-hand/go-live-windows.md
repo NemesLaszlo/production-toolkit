@@ -188,7 +188,8 @@ restore is a second installation: follow [Deploy to IIS](iis.md) on the other co
 
 **The copy must not work with real data.** Give it a database of its own, and passwords that do not send mail to customers.
 
-1. Follow [Deploy on Windows](windows-service.md) or [Deploy to IIS](iis.md) on the other computer, up to the step that starts the application.
+1. Follow [Deploy on Windows](windows-service.md) or [Deploy to IIS](iis.md) on the other computer, up to the step that
+   starts the application. This is step 8 for IIS, step 4 for a Windows service, and step 4 for a scheduled task.
 2. Before that step, bring the data back. The file holds the folder `data`, so it goes into the folder above:
 
 ```powershell

@@ -1,9 +1,10 @@
 # Deploy to IIS
 
-IIS is the web server of Windows. It takes the requests of your visitors, and hands them to your application or sends them files. This page brings
-an ASP.NET Core application, or a site made of files, into IIS: with HTTPS, an account of its own, a folder for each version, and a way back. You
-do every step yourself and see what it does. Most steps are commands. For the longer ones, there are small scripts in the folder
-[`by-hand/windows`](../../by-hand/windows). About an hour.
+IIS is the web server of Windows. It takes the requests of your visitors, and hands them to your application or sends them files. This page brings an
+ASP.NET Core application, or a site made of files, into IIS: with HTTPS, an account of its own, a folder for each version, and a way back. You do
+every step yourself and see what it does. Most steps are commands. For the longer ones, there are small scripts in the folder
+[`by-hand/windows`](../../by-hand/windows). About an hour. Is it in Node.js, Java or Python? Then take [Deploy on Windows](windows-service.md), where
+IIS stands in front of your program.
 
 This page and the next one, [Go live on Windows](go-live-windows.md), together lead to production: here the application gets its account, HTTPS
 and a backup, and there the server becomes safe, somebody gets a message when something is down, and a check shows what is missing.
@@ -22,6 +23,7 @@ The example is called `my-app`, and people open it at `app.example.com`. Use you
 | A server | Windows Server 2019 or later, from your company or as a virtual machine in a cloud. You work on it with **Remote Desktop**, a program of Windows that shows the screen of the server on your own, with an account that is an administrator there |
 | A name | Where you bought `example.com`, or from whoever manages DNS in your company: an entry of the type `A` for `app.example.com`, with the IP address of the server. DNS is the phone book that turns a name into this address. On your own computer, `Resolve-DnsName app.example.com` shows whether it is there |
 | A certificate for this name | A file that proves to browsers that this server is `app.example.com`. HTTPS does not work without one. Your company or a seller of certificates gives you a `.pfx` file: it holds the certificate and its private key, and has a password. Let's Encrypt has free ones, but they end after some weeks, and this page does not renew them by itself |
+| A database, when your application uses one | One that this server can reach, such as SQL Server in your company or a managed database of a cloud, with its address, a user and a password. This page installs none |
 
 **Bring the files to the server.** Build the application on your computer. `publish` is then a folder with everything that the server needs, also the
 `web.config` that tells IIS how to start it:
@@ -114,6 +116,35 @@ To try all of this on Windows 10 or 11, the first command is another one:
 Enable-WindowsOptionalFeature -Online -All -FeatureName IIS-WebServerRole, IIS-DefaultDocument, IIS-StaticContent, IIS-HttpErrors, IIS-HttpLogging, IIS-ApplicationInit, IIS-WebSockets, IIS-ManagementConsole
 ```
 
+### In detail: the features
+
+IIS consists of single features, so that a server only has what it needs. The command above installs these. The last column is where you find them
+when you click through "Add Roles and Features" in the Server Manager:
+
+| Feature | What it is for | In the Server Manager, below "Web Server" |
+|---|---|---|
+| `Web-Server` | IIS itself | The role "Web Server (IIS)" |
+| `Web-Static-Content`, `Web-Default-Doc` | Sends files such as pictures, and finds `index.html` when somebody opens `/`. A site made of files needs both | Common HTTP Features |
+| `Web-Http-Errors` | Pages of your own for errors. The `web.config` for a [site made of files](#a-site-made-of-files) needs it | Common HTTP Features |
+| `Web-Http-Logging` | Writes [the log of the requests](#11-logs) | Health and Diagnostics |
+| `Web-AppInit` | Starts the application together with IIS, and not when the first visitor comes. Its full name is Application Initialization | Application Development |
+| `Web-WebSockets` | Connections that stay open, for messages from the server to the browser. SignalR and Blazor Server use them | Application Development |
+| `Web-Mgmt-Console` | IIS Manager, the window in which you can look at all of this | Management Tools |
+
+**These are not in the command, because most applications do not need them:**
+
+| When | What to add |
+|---|---|
+| Users sign in with their Windows account, without typing a password | `Web-Windows-Auth`, below "Security". [Sign in with a Windows account](#sign-in-with-a-windows-account) |
+| Your application has a sign-in page of its own, or sends users to Microsoft, Google or another provider | Nothing. Your application does this itself, and IIS lets everybody through to it |
+| The `web.config` has a part `<rewrite>` | [URL Rewrite](https://www.iis.net/downloads/microsoft/url-rewrite) of Microsoft. It is a download, and not a feature of Windows |
+
+This shows what is installed:
+
+```text
+Get-WindowsFeature Web-* | Where-Object Installed | Format-Table Name, DisplayName
+```
+
 ## 3 Import the certificate
 
 It asks for the password of the file:
@@ -132,11 +163,13 @@ of the team. Delete `C:\Temp\app.pfx`: it holds the private key.
 The files are in `C:\Temp\publish` now. They get a place where nobody but administrators can change them.
 
 **On a second disk, first create a folder for all applications.** Once for each server. A new disk lets every user of the server read everything on
-it and create files, so this folder is closed for everybody except administrators and the system. The two numbers are these two, the same in every
-language of Windows:
+it and create files, so this folder is closed for everybody except administrators and the system. The two numbers in the command stand for them. The
+numbers are the same in every language of Windows, and the names are not. The second line makes the administrators the owner, because somebody could
+have created this folder before, and an owner can give the rights back:
 
 ```powershell
 $null = New-Item -ItemType Directory D:\Apps -Force
+icacls.exe D:\Apps /setowner '*S-1-5-32-544'
 icacls.exe D:\Apps /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'
 ```
 
@@ -368,7 +401,7 @@ Then change over:
 ![update-site.ps1 checks, stops the old version, starts the new one and asks it. When a check fails, nothing has changed. When the new version does not answer, the old one starts again](../diagrams/update-windows.png)
 
 Leave the window open until it is done, and do not cut off the output, such as with `| Select-Object -First 5`.
-It stops the pool, leads the site to the new folder, starts the pool, and asks this address for up to a minute. **When the new version does not
+It stops the pool, points the site to the new folder, starts the pool, and asks this address for up to a minute. **When the new version does not
 answer, the old one comes back by itself**, and you see what the event log says about it. Visitors get the error 503 for some seconds. The
 address has to answer without a sign-in, and it should fail when the application cannot work, for example without its database. Does your application have
 [two addresses](../prepare-app.md#start-with-one-address-then-add-a-second)? Then take `/health/ready` here.
@@ -435,6 +468,11 @@ before it can write to the event log? Start it once by hand in the folder of its
 
 ## 12 A backup every night
 
+**You need a share**: a folder on another server that this one reaches over the network, such as `\\backup.example.com\my-app`. Both servers have to
+be in the same Windows domain, because the task signs in there with the account of this computer. **You have no domain?** Then use restic, which sends
+an encrypted copy to a storage such as S3: [Backup and restore](../production/windows.md#8-backup-and-restore). That job has a small `service.conf` of
+its own. Your application needs none for it.
+
 The folder `data` goes to another server, as a file for each day. Fourteen are kept, and old ones are deleted only when the new one is
 complete. The script belongs next to the application, where only administrators can change it. Run it once by hand:
 
@@ -494,6 +532,103 @@ Delete `C:\Temp\publish`, and `C:\Temp\app.pfx` when it is still there: every us
 The application runs, comes back after a crash, and has HTTPS and a backup. For real users, the rest is on the next page: a safe server, a message
 when something is down, a restore on another computer, and a check that shows what is still missing. Go on with
 **[Go live on Windows](go-live-windows.md)**.
+
+## Sign in with a Windows account
+
+Do this only when your users have accounts in the Windows domain of your company, and should be signed in without typing a password. A domain is a
+network of Windows computers in which one server, the domain controller, knows all users and computers. This way to sign in is called Windows
+Authentication. It is for the network of a company. On the internet, Microsoft advises against it.
+
+![The browser asks for a page, and IIS answers 401. The browser gets a ticket for app.example.com from the domain controller and sends it along. IIS checks it, and the application gets the name of the user, never a password](../diagrams/windows-sign-in.png)
+
+**You need** a server that is a member of the domain, and HTTPS from step 9.
+
+**1. Install the feature**, once for each server. In PowerShell 7, run this line in `powershell.exe`:
+
+```powershell
+Install-WindowsFeature Web-Windows-Auth
+```
+
+**2. Switch it on for this site only.** `$appcmd` comes from [step 1](#1-get-the-toolkit):
+
+```powershell
+& $appcmd set config my-app -section:system.webServer/security/authentication/windowsAuthentication /enabled:true /commit:apphost
+```
+
+Leave Anonymous Authentication on as well, although the name sounds wrong. It lets requests through to your application, and your application then
+says which pages need a sign-in. Without it, `/health` would need one too, and an update could not ask it.
+
+**3. Tell your application.** Add the package of Microsoft, with the version of .NET that your application uses. Without the number,
+you get the package for the newest .NET, which does not fit an older one:
+
+```text
+dotnet add package Microsoft.AspNetCore.Authentication.Negotiate --version '10.0.*'
+```
+
+Then add this to `Program.cs`. `/me` is only a page to try it, which shows who you are:
+
+```csharp
+// before builder.Build()
+builder.Services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
+builder.Services.AddAuthorization();
+// after builder.Build()
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapGet("/me", (HttpContext context) => context.User.Identity!.Name).RequireAuthorization();
+```
+
+At the top of the file, it needs `using Microsoft.AspNetCore.Authentication.Negotiate;`. Write `[Authorize]` above each page and
+controller that needs a sign-in, or `.RequireAuthorization()` behind an address, as here. Everybody can open the others. Then publish and
+[update](#10-update-and-go-back) as always.
+
+**4. Make the name of the site known to the domain.** The browser asks the domain controller for a ticket, a proof of who the user is, which only this
+server can read. For that, the domain controller has to know that `app.example.com` is this server. Somebody with the rights for it, usually an
+administrator of the domain, runs this once. `SERVER01` is the name of your server:
+
+```text
+setspn.exe -S HTTP/app.example.com SERVER01
+```
+
+**5. Let the browsers send the account.** Edge and Chrome do this only for sites that they count as a part of the company network. A name with dots,
+such as `app.example.com`, often does not count. Whoever manages the computers of your company adds it in a group policy: to the zone "Local
+intranet", or to the policy `AuthServerAllowlist`.
+
+**It worked when** a colleague opens `https://app.example.com/me` on a computer of the company and sees their own account, such as `EXAMPLE\anna`,
+without a question.
+
+Your users need no right on the folder of the application. IIS reads it as the account of the pool, whoever signs in.
+
+### In detail: Kerberos, NTLM, and what goes wrong
+
+- **There are two ways to prove who you are.** Kerberos uses the ticket of the domain controller. NTLM is older and weaker, and Microsoft is removing
+  it from Windows step by step. Without the command of step 4, the domain controller does not know the name, and the browser may fall back to NTLM.
+- **Why `SERVER01`, and not the account of the pool?** IIS checks the tickets in the kernel of Windows, as the server itself. That is the default.
+  When the same name is registered for two accounts, Kerberos fails. `setspn.exe -S` looks for this first. `setspn.exe -Q HTTP/app.example.com` shows
+  who has the name.
+- **It works over HTTP/1.1 only.** The browser goes back to it by itself for these requests.
+- **A load balancer or proxy in front has to pass on** the headers `WWW-Authenticate` and `Authorization`, and must not share one connection to the
+  server between several users.
+
+| You see | Do this |
+|---|---|
+| The browser asks for a name and a password | The site does not count as a part of the company network. Step 5 |
+| It asks again and again, and only in a browser **on the server itself** | Windows refuses to sign in to itself with another name. Try it from another computer |
+| HTTP 400, "Request Too Long", for some users only | They are in many groups, and their ticket is larger than what Windows accepts. See below |
+| HTTP 500, "No authenticationScheme was specified" | The first line of step 3 is missing in the application |
+
+Windows accepts 16 KB for each header and for all of them together. These values are enough for the largest ticket of Windows with its own settings,
+which is 48,000 bytes and grows by a third on the way. They count for all sites, and larger ones make it easier to attack the server, so change them
+only when users have this problem. Then restart the server:
+
+```text
+$http = 'HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters'
+New-ItemProperty $http -Name MaxFieldLength -PropertyType DWord -Value 65534 -Force
+New-ItemProperty $http -Name MaxRequestBytes -PropertyType DWord -Value 131072 -Force
+```
+
+[Windows Authentication](https://learn.microsoft.com/aspnet/core/security/authentication/windowsauth) and
+[the error 400](https://learn.microsoft.com/troubleshoot/developer/webapps/iis/www-authentication-authorization/http-bad-request-response-kerberos) at
+Microsoft.
 
 ## A site made of files
 
@@ -561,5 +696,6 @@ keeps an empty entry `<location path="my-app">`, which does nothing.
 | Uploads end with 413 or 404.13 | IIS allows 30 MB. Set `requestLimits maxAllowedContentLength` in the `web.config` of your project |
 
 **What was tested:** a test runs the commands of this page on Windows Server 2025, with a small application, apart from those that only show something
-in the parts "In detail". It does not cover Windows 10 and
-11, a restart of the server, a certificate of a real company, and a share on another server.
+in the parts "In detail". It does not cover Windows 10 and 11, a restart of the server, a certificate of a real company, and a share on another
+server. Signing in with a Windows account was tested with an account of the server and NTLM. Steps 4 and 5 of it, and the values for large tickets,
+were not, because they need a domain.

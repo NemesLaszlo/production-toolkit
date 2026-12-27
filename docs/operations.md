@@ -78,7 +78,7 @@ anyway, since a running `.exe` cannot be overwritten.
 A service is easy to run when the application plays along. [Prepare your application](prepare-app.md) explains each of these points with code for
 Node.js, Python, .NET and Java:
 
-![Four programs ask your application at /health. An update goes back to the old version when no answer comes, Docker marks the container as unhealthy, Kubernetes sends no users or starts a new copy, and the monitoring sends you a message](diagrams/health-check.png)
+![Two questions to your application. An update, your monitoring and Kubernetes ask /health/ready: can you work for a user now? It answers 200 with the database, and 503 without. Kubernetes and Docker ask /health: do you run? It answers 200 as soon as the program runs. Without a good answer, an update starts the old version again, the monitoring sends you a message, Kubernetes sends no users to a copy that is not ready and starts one again that does not run, and Docker marks the container as unhealthy](diagrams/health-check.png)
 
 | It should | Because |
 |---|---|

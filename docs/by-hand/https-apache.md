@@ -56,6 +56,12 @@ as soon as there is one virtual host for port 80, Apache gives it all requests. 
 </VirtualHost>
 ```
 
+**Does your cloud have a firewall of its own?** Many have one in front of the server, often called a security group. Open the ports 80 and 443 there
+too, for everybody.
+
+**It worked when** `http://app.example.com` shows the default page of Apache, or the site that was there before, in a browser on your own computer. Do
+not go on before you see it: Let's Encrypt takes the same way in step 2.
+
 ## 2 Get a certificate
 
 A certificate proves to a browser that this server may use the name. It has two parts: the certificate itself, which everybody may see, and a private
@@ -71,9 +77,13 @@ sudo install -m 600 fullchain.pem privkey.pem /etc/ssl/my-app/
 
 ![certbot on your server asks Let's Encrypt for a certificate. Let's Encrypt looks in DNS where the name leads, asks a question at port 80 of this server, and sends the certificate. certbot writes fullchain.pem and privkey.pem into /etc/letsencrypt/live, and nginx or Apache shows the certificate to every browser. certbot looks twice a day, renews it in time, and lets the web server read the new one](../diagrams/certificate.png)
 
-**For a name on the internet**, Let's Encrypt gives you one without cost, and a timer renews it. The server has to be reachable on port 80.
-Install `certbot` and `python3-certbot-apache` with `apt-get`, or on Rocky and AlmaLinux with `dnf` after `sudo dnf install -y epel-release`.
-Then, before step 3:
+**For a name on the internet**, Let's Encrypt gives you one without cost, and a timer renews it. The server has to be reachable on port 80. Install
+`certbot` and `python3-certbot-apache` with `apt-get`, or on Rocky and AlmaLinux with `dnf` after `sudo dnf install -y epel-release`. certbot asks for
+a mail address, which you can leave out with Enter, and whether you accept the terms of Let's Encrypt: answer `Y`. When it asks whether it may give
+your address to somebody else, `N` is fine. **It worked when** it says `Successfully received certificate`, with the paths of the two files for step
+3.
+
+Do this before step 3.
 
 Ubuntu and Debian:
 
@@ -129,15 +139,16 @@ has the setting for each framework, and says where to write a variable.
 
 ## 5 Look from outside
 
-**It worked when** HTTP leads to HTTPS, the application answers, old TLS is refused, and port 8080 is closed. Run this on **another**
-computer with Linux:
+Do this on **your own computer**, and not on the server. On Windows, write `curl.exe` in the place of `curl`:
 
-```bash
-curl -sI http://app.example.com | grep -i location                      # https://app.example.com/
-curl -sI https://app.example.com | head -1                              # 200, or what your application answers
-curl -s --ciphers DEFAULT@SECLEVEL=0 --tls-max 1.1 https://app.example.com || echo "refused, good"
-curl -s --max-time 5 http://app.example.com:8080 || echo "closed, good"
+```text
+curl -i http://app.example.com/health
+curl -i https://app.example.com/health
+curl --max-time 5 http://app.example.com:8080/health
 ```
+
+**It worked when** the first one begins with `301` and has a line `Location: https://...`, the second one begins with `200`, and the third one fails,
+because nobody gets around Apache. `https://app.example.com` now opens in a browser, without a warning.
 
 With Let's Encrypt, try the renewal once on the server: `sudo certbot renew --dry-run`. `systemctl list-timers` has to show a timer for
 certbot. When there is none: `sudo systemctl enable --now certbot-renew.timer`. A certificate of your company does not renew
@@ -145,6 +156,18 @@ itself: write its end into the calendar of the team. For the next one, repeat th
 
 **The next page:** [Go live on Linux](go-live-linux.md). Did you install the application with a `service.conf`? Then go on with the backup instead:
 [for a program](../production/linux.md#8-backup-and-restore), or [for a container](../production/docker.md#6-backup).
+
+### In detail: the same with old TLS
+
+TLS is the encryption of HTTPS. Its versions 1.0 and 1.1 are not safe any more, and the configuration refuses them. The third line shows it.
+The commands are for another computer with Linux:
+
+```bash
+curl -sI http://app.example.com | grep -i location                      # https://app.example.com/
+curl -sI https://app.example.com | head -1                              # 200, or what your application answers
+curl -s --ciphers DEFAULT@SECLEVEL=0 --tls-max 1.1 https://app.example.com || echo "refused, good"
+curl -s --max-time 5 http://app.example.com:8080 || echo "closed, good"
+```
 
 ## 6 Later: only HTTPS
 

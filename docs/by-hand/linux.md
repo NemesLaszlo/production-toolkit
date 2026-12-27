@@ -11,14 +11,16 @@ There is also a shorter way, in which one file, `service.conf`, describes everyt
 **You need**
 
 - an application that is [prepared for a server](../prepare-app.md),
-- a server with systemd (Ubuntu, Debian, Rocky, AlmaLinux, RHEL), and an account on it that may use `sudo`,
+- a server with systemd (Ubuntu, Debian, Rocky, AlmaLinux, RHEL), and an account on it that may use `sudo`. You only have `root`?
+  [Create your own account](../first-app.md#your-own-account-on-the-server) first,
 - `git` and `curl` on the server: `sudo apt-get install -y git curl`, or with `dnf` on Rocky, AlmaLinux and RHEL,
-- the runtime of your language on the server, installed for the whole system: the ASP.NET Core runtime, Node.js, Java or Python. Go, Rust and .NET
-  programs with everything included need none.
+- the runtime of your language on the server, the program that runs yours: the ASP.NET Core runtime, Node.js, Java or Python.
+  [How to install it for the whole system](#in-detail-the-runtime). Go, Rust and .NET programs with everything included need none,
+- a database, when your application uses one. [Your database](#your-database) shows how to get it.
 
 The example is a .NET application called `my-app` on port 8080.
 
-![systemd reads my-app.service and the passwords, and starts the version to which the link current leads, as the user my-app. This user can read the program but not change it, and writes only to /var/lib/my-app. Other users can open neither of them. A backup takes this folder to another place every night](../diagrams/by-hand-linux.png)
+![Users come over HTTPS to nginx or Apache, which passes them to the version that runs. systemd reads my-app.service and the passwords, and starts the version to which the link current points, as the user my-app. This user can read the program but not change it, and writes only to /var/lib/my-app. Other users can open neither of them. A backup takes this folder to another place every night](../diagrams/by-hand-linux.png)
 
 ## Before step 1: build it, and copy it to the server
 
@@ -36,7 +38,45 @@ scp -r publish you@SERVER:/tmp/publish
 
 The picture shows the second version, 1.1.0, as in step 6. The first one, 1.0.0, takes the same way.
 
+**Node.js** has nothing to build. Put your files into `publish`, together with `package.json` and `package-lock.json`, but without `node_modules`: some
+packages have parts that fit only to one system. After `scp`, install the packages on the server, for every version again. Step 2 then copies them
+together with your program:
+
+```text
+ssh you@SERVER 'cd /tmp/publish && npm ci --omit=dev'
+```
+
+### In detail: the runtime
+
+The service cannot open your home folder. nvm and SDKMAN install into it, so do not use them here. `command -v node` has to print a path such as
+`/usr/bin/node`.
+
+| | How to install it |
+|---|---|
+| .NET | The package `aspnetcore-runtime-10.0`. [Where your system gets it from](https://learn.microsoft.com/dotnet/core/install/linux) |
+| Node.js | The version of your system is often old: Debian 13 has 20, which gets no more updates. The packages of [NodeSource](https://github.com/nodesource/distributions) are newer. The commands are below |
+| Java | `default-jre-headless` on Ubuntu and Debian, `java-21-openjdk-headless` on the others |
+| Python | It is there already. Ubuntu and Debian also need `python3-venv` |
+
+This installs Node.js 24. The script adds the package source of NodeSource, and runs as root, so look at it first. On Rocky, AlmaLinux and RHEL, the
+address begins with `https://rpm.nodesource.com`, and the last line is `sudo dnf install -y nodejs`:
+
+```text
+curl -fsSL -o nodesource.sh https://deb.nodesource.com/setup_24.x
+less nodesource.sh
+sudo bash nodesource.sh
+sudo apt-get install -y nodejs
+```
+
+`npm ci` installs exactly the versions in `package-lock.json`. A package can run a script of its own while it is installed. In `/tmp/publish`, this
+script has your rights, and not those of root. When you have to do it in the folder of the version, only root gets in:
+`sudo sh -c 'cd /opt/my-app/releases/1.0.0 && npm ci --omit=dev'`.
+
 ## 1 Get the toolkit
+
+**From here on, you type everything on the server**, after `ssh you@SERVER`. `sudoedit` opens a file in an editor. Mostly it is `nano`: Ctrl+O and
+Enter save, Ctrl+X leaves. When there is no help at the bottom of the window, it is `vi`: press `i` to write, then Esc. `:wq` and Enter save and
+leave, `:q!` and Enter leave without saving.
 
 ```bash
 sudo git clone https://github.com/NemesLaszlo/production-toolkit.git /opt/production-toolkit
@@ -62,7 +102,7 @@ A name has up to 31 lower-case letters, digits and hyphens, and starts with a le
 
 The program gets an account that nobody can sign in with. **Give every application one of its own**, also when ten of them run on the
 same server: whoever breaks into one of them then cannot read the program, the data and the passwords of the others. Each version gets a
-folder of its own, and the link `current` leads to the one that runs:
+folder of its own, and the link `current` points to the one that runs:
 
 ```bash
 sudo useradd --system --user-group --no-create-home --home-dir /var/lib/my-app --shell /usr/sbin/nologin my-app
@@ -72,6 +112,14 @@ sudo cp -r /tmp/publish/. /opt/my-app/releases/1.0.0/
 sudo chown -R root:root /opt/my-app/releases/1.0.0
 sudo chmod -R u=rwX,go=rX /opt/my-app/releases/1.0.0
 sudo ln -sfn releases/1.0.0 /opt/my-app/current
+```
+
+**It worked when** the first line shows `current -> releases/1.0.0`, the second one your files, and the third one, without `sudo`, "Permission denied":
+
+```text
+sudo ls -l /opt/my-app
+sudo ls /opt/my-app/current/
+ls /opt/my-app
 ```
 
 ![Two applications on one server, each with a user of its own. A user reads its program, writes its data, and cannot open the files of the other application. When somebody breaks into one, its data and passwords are in danger, and the other application stays safe](../diagrams/own-user.png)
@@ -93,6 +141,67 @@ files, so it loses nothing. You change them with `sudo`, at an update.
 `/opt/my-app`, and that folder is closed for everybody except root and `my-app`. A new version is behind the same door, without
 another command.
 
+### In detail: the commands
+
+| In the command | Means |
+|---|---|
+| `useradd --system --user-group` | An account for a program, with a group of the same name. It has no password |
+| `--no-create-home`, `--shell /usr/sbin/nologin` | It gets no home folder, and nobody can sign in with it |
+| `install -d -m 750 -o root -g my-app` | Creates a folder with these rights. It belongs to `root`, and to the group `my-app` |
+| `750` | Three numbers for the owner, the group and all others. 7 is read, write and open, 5 is read and open, 0 is nothing |
+| `chown -R root:root` | Everything in the folder belongs to root |
+| `chmod -R u=rwX,go=rX` | root can change the files, and everybody who gets there can read them. The large `X` lets people open folders, and does not make every file a program |
+| `ln -sfn releases/1.0.0 /opt/my-app/current` | Creates the link `current`, or changes it when there is one |
+
+## Your database
+
+Does your application use none? Go on with step 3. Otherwise, there are two good places for it:
+
+- **A managed database of your cloud.** The company runs it, updates it and makes backups. Create one with PostgreSQL, and let only this server
+  connect to it. You get an address, a user and a password.
+- **PostgreSQL on this server.** It costs nothing more, and only programs on this server reach it. The updates come with those of the system, and the
+  backup is your work.
+
+For the second one, on Ubuntu and Debian. `createuser` asks for a password that you make up. Take only letters and digits, because other characters have
+a meaning in an address. `openssl rand -hex 24` makes a good one:
+
+```text
+sudo apt-get install -y postgresql
+sudo -u postgres createuser --pwprompt my_app              # the user of your application in the database
+sudo -u postgres createdb --owner=my_app my_database
+```
+
+Rocky, AlmaLinux and RHEL need [some lines more](#in-detail-postgresql-on-rocky-almalinux-and-rhel).
+
+**It worked when** `psql -h 127.0.0.1 -U my_app my_database` asks for the password and lets you in. `\q` leaves it. In step 3, your application gets
+one of these lines. With a managed database, the address of your cloud stands in the place of `127.0.0.1`:
+
+| Your application | The line in `my-app.env` |
+|---|---|
+| Node.js, Python | `DATABASE_URL=postgres://my_app:PASSWORD@127.0.0.1:5432/my_database` |
+| .NET | `ConnectionStrings__Default=Host=127.0.0.1;Username=my_app;Password=PASSWORD;Database=my_database` |
+
+**The database is still empty.** Its tables come from your migrations, the files in your project that describe them. Many applications run them when they
+start. If yours does not, run them before step 5. For the backup, add [one line in step 7](#7-a-backup-every-night), because a database is not in the
+data folder.
+
+### In detail: PostgreSQL on Rocky, AlmaLinux and RHEL
+
+The package creates no database files, and does not start. And it does not accept passwords at first: in `pg_hba.conf`, the list of who may sign in
+and how, the word `ident` asks for the name of the Linux user. The error is then "Ident authentication failed for user". `scram-sha-256` asks for the
+password:
+
+```text
+sudo dnf install -y postgresql-server
+sudo postgresql-setup --initdb
+sudo sed -i '/^host/s/ident$/scram-sha-256/' /var/lib/pgsql/data/pg_hba.conf
+sudo systemctl enable --now postgresql
+sudo -u postgres psql -c "alter system set password_encryption = 'scram-sha-256'"      # only version 9 needs this line and the next
+sudo systemctl reload postgresql
+```
+
+Then go on with `createuser`.
+
 ## 3 Write the passwords
 
 They get a file that only root can read. systemd hands them to the program as variables:
@@ -103,8 +212,8 @@ sudo chmod 600 /opt/my-app/my-app.env
 sudoedit /opt/my-app/my-app.env          # one NAME=value in each line, without spaces around the =
 ```
 
-Write what your application reads, for example `DATABASE_URL=...`. It has no passwords? Create the file anyway, and leave it empty: without it, the
-service does not start.
+Write what your application reads, such as the line of [your database](#your-database), and keep a copy in your password manager. It has no passwords?
+Create the file anyway, and leave it empty: without it, the service does not start.
 
 ## 4 Copy the service, and change it
 
@@ -146,16 +255,13 @@ The rest can stay: it comes back after a crash, has 30 seconds to [finish its wo
 |---|---|
 | `WorkingDirectory=/opt/my-app/current` | Goes through the link at every start. That is why an update only has to change the link and restart the service |
 | `EnvironmentFile=` | Reads the passwords as root, and gives them to the program as variables. The program itself cannot open the file |
-| `Restart=always`, `RestartSec=5` | Starts the program again five seconds after it has ended, whatever its exit code was |
+| `Restart=always`, `RestartSec=5` | Starts the program again five seconds after it has ended, also when it ended without an error. The only exception is the exit code 78, below |
 | `StartLimitIntervalSec=0` | Tries again for as long as it takes. Without this line, systemd gives up after five quick failures |
 | `TimeoutStopSec=30` | Sends the signal `SIGTERM` at a stop. A program that still runs after 30 seconds is ended with `SIGKILL` |
 | `SuccessExitStatus=143` | 143 is 128 + 15, the number of `SIGTERM`. .NET and Java end like this after an ordinary stop, so it is no error |
 | `RestartPreventExitStatus=78` | 78 means that a setting is wrong or missing. systemd then does not start the program again, so the message is the last line of the log. [How your program ends like this](../prepare-app.md#a-complete-example) |
 | `StateDirectory=my-app`, `StateDirectoryMode=0750` | Creates `/var/lib/my-app` for the account at the start. Other users cannot open it |
 | `ProtectSystem=strict` and all lines below it | The sandbox: a list of rights that the program does not get. [Each line, why it is there, and what to do when it is in the way](../hardening.md#programs-on-linux) |
-
-Your program ends with the exit code 78 when a setting is wrong? Then trying again does not help. Add `RestartPreventExitStatus=78` below `RestartSec=5`,
-and systemd leaves it stopped.
 
 ```text
 systemctl cat my-app                              # the file that systemd uses
@@ -186,8 +292,8 @@ service file: `sudo systemctl daemon-reload` before it.
 
 ## 6 Update, and go back
 
-Build the new version, and copy it to `/tmp/publish` with the same three commands as [before step
-1](#before-step-1-build-it-and-copy-it-to-the-server). Then give it a folder of its own while the old one still runs:
+Build the new version, and copy it to `/tmp/publish` with the same commands as
+[before step 1](#before-step-1-build-it-and-copy-it-to-the-server). Then give it a folder of its own while the old one still runs:
 
 ```bash
 sudo mkdir -p /opt/my-app/releases/1.1.0
@@ -202,10 +308,11 @@ Then change over:
 sudo /opt/production-toolkit/by-hand/linux/update.sh my-app 1.1.0 http://127.0.0.1:8080/health
 ```
 
-It leads the link `current` to the new folder, restarts the service and waits up to a minute for an answer. When there is none, it shows the log,
-leads the link back, and starts the old version again.
+It changes the link `current` so that it points to the new folder, restarts the service, and waits up to a minute for an answer. When there is none, it
+shows the log, points the link to the old folder, and starts the old version again. Does your application have
+[two addresses](../prepare-app.md#start-with-one-address-then-add-a-second)? Then take `/health/ready` here.
 
-![update.sh has four steps. It checks whether the folder is there, whether only root can change it, and whether no other update runs. It leads the link current to 1.1.0. It restarts the service: SIGTERM to 1.0.0, then 1.1.0 starts. It asks /health every second for up to a minute. When a check fails, nothing has changed, and the exit code is 2. With an answer, 1.1.0 runs, and the exit code is 0. Without one, it shows the log, leads current to 1.0.0 again and restarts, and the exit code is 1](../diagrams/update-by-hand.png)
+![update.sh has four steps. It checks whether the folder is there, whether only root can change it, and whether no other update runs. It changes the link current so that it points to 1.1.0. It restarts the service: SIGTERM to 1.0.0, then 1.1.0 starts. It asks /health every second for up to a minute. When a check fails, nothing has changed, and the exit code is 2. With an answer, 1.1.0 runs, and the exit code is 0. Without one, it shows the log, points current to 1.0.0 again and restarts, and the exit code is 1](../diagrams/update-by-hand.png)
 
 To go back later, run the same line with the old number. The data does not go back with it:
 [What a rollback cannot do](../operations.md#what-a-rollback-cannot-do). Keep the last three versions, and delete older ones.
@@ -228,21 +335,20 @@ when the new version runs, 1 when the old one is back, and 2 when nothing was ch
 
 A backup on the same server is lost together with it. This one goes to another place.
 
-**You need a storage that is not on this server**, for example an S3 bucket of a cloud provider, with an access key for it. Create it first. In
-`restic.env` you then write three things: the address of the storage, the access key, and a long password that you make up yourself.
-[restic](https://restic.net), the backup program, encrypts everything with this password before it leaves the server. The line with `restic init` below
-prepares the empty storage. It is needed only once, and without it every backup fails.
-
-The [example](../../examples/files-backup/restic.env.example) shows the lines of `restic.env`. Write the values without quotes:
+**You need a storage that is not on this server**, for example an S3 bucket of a cloud provider, with an access key for it. Create it first.
+[restic](https://restic.net), the backup program, encrypts everything before it leaves the server. The commands below copy an example of its settings,
+`restic.env`, and open it. Fill in three things, without quotes: the address of the storage, the access key, and a long password that you make up:
 
 ```bash
 sudo apt-get install -y restic                    # RHEL family: sudo dnf install -y epel-release, then restic with dnf
 sudo mkdir -p /etc/my-app-backup
 sudo chmod 700 /etc/my-app-backup
-sudo touch /etc/my-app-backup/restic.env
-sudo chmod 600 /etc/my-app-backup/restic.env
+sudo test -e /etc/my-app-backup/restic.env ||      # an existing one stays as it is
+  sudo install -m 600 /opt/production-toolkit/examples/files-backup/restic.env.example /etc/my-app-backup/restic.env
 sudoedit /etc/my-app-backup/restic.env
 ```
+
+Then start the backup. `restic init` prepares the empty storage. It is needed only once, and without it every backup fails:
 
 ```bash
 sudo install -m 644 /opt/production-toolkit/by-hand/linux/my-app-backup.* /etc/systemd/system/
@@ -293,6 +399,8 @@ Until now, only the server itself reaches the application. Two pages are left:
 2. **[Go live on Linux](go-live-linux.md)**: a safe server, a message when it is down, the restore of the backup, and `production-check.sh`, which
    shows what is still missing.
 
+![Users type app.example.com, and DNS turns the name into the address of your server. The firewall lets in ports 80 and 443, and SSH for you. nginx does HTTPS and passes the requests to your program on 127.0.0.1:8080, which systemd starts as its own user. The program uses a data folder and a database, and a backup job copies them every night to a place that is not on this server. Monitoring asks from outside, and writes to you. Three pages set this up: Deploy on Linux the program, its user, systemd, the data folder and the backup, HTTPS with nginx the name and the certificate, and Go live on Linux the firewall, the monitoring and the restore](../diagrams/linux-way.png)
+
 ## 9 Remove it
 
 The data stays in `/var/lib/my-app`, and the passwords and versions in `/opt/my-app`:
@@ -313,7 +421,7 @@ When you are sure that nobody needs the rest: delete these two folders, `/etc/my
 | You see | Do this |
 |---|---|
 | `status=203/EXEC` | The program in `ExecStart` is not there, or not executable. `sudo chmod +x` helps for a program of your own. nvm and SDKMAN install into a home folder, which the service cannot see: install the runtime for the whole system |
-| `status=200/CHDIR` | `current` leads to a folder that does not exist: `sudo ls -l /opt/my-app`. Or the account cannot open it: `sudo chgrp my-app /opt/my-app`, then `sudo chmod 750 /opt/my-app` and `sudo chmod 755 /opt/my-app/releases` |
+| `status=200/CHDIR` | `current` points to a folder that does not exist: `sudo ls -l /opt/my-app`. Or the account cannot open it: `sudo chgrp my-app /opt/my-app`, then `sudo chmod 750 /opt/my-app` and `sudo chmod 755 /opt/my-app/releases` |
 | "Permission denied" when you look into `/opt/my-app` | That is how it should be: the folder is closed for ordinary users. Use `sudo`, for example `sudo ls /opt/my-app/releases` |
 | `status=217/USER` | The account is missing: step 2 |
 | "Read-only file system" or "Permission denied" | The program writes somewhere else. Let it write to `/var/lib/my-app`, [the folder in `DATA_FOLDER`](../prepare-app.md#5-data-goes-into-one-folder), or add `ReadWritePaths=/opt/my-app/logs` and give the folder to the account: `sudo chown my-app /opt/my-app/logs` |

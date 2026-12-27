@@ -20,16 +20,15 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 | Add AI to an application: answers from your own documents (RAG), matching, document workflows | [AI in an application](docs/ai/README.md) |
 | Let coding agents work in a repository | [Coding agents](docs/ai/coding-agents.md) |
 
+[![Your application in the middle. Users come through a proxy to its address and port. Settings and passwords come in at the start. systemd, Docker or Kubernetes starts and stops it. The log goes out to you, the data goes into one folder that the backup copies, and the update and the monitoring ask whether it works](docs/diagrams/app-and-server.png)](docs/prepare-app.md)
+
 ## Two ways, the same result
 
-Your application starts with the server, comes back after a crash, runs with few rights, and an update that fails goes back to the old version.
+Your application starts with the server, comes back after a crash, runs with few rights, and an update that fails goes back to the old version. You
+get there **step by step**, with a ready file or a small script for each step, or **with one command**, which reads a `service.conf`.
+[Which way fits you](docs/first-app.md#1-where-should-it-run-and-how-do-you-want-to-work)
 
-**Step by step.** You take a ready file or a small script for each step, and see what happens. On Linux, for example: create a
-user for the application, copy the systemd unit [`my-app.service`](by-hand/linux/my-app.service), change the lines for your program, and start it.
-Later, [`update.sh`](by-hand/linux/update.sh) brings a new version. At the end,
-[`production-check.sh`](by-hand/linux/production-check.sh) shows what is still missing for production.
-
-**With one command.** You describe the application in `service.conf`, and one command does all steps:
+The way with one command looks like this:
 
 ```bash
 sudo ./toolkit.sh new my-app             # asks a few questions and writes /opt/my-app/service.conf
@@ -58,8 +57,8 @@ folder `/data` of the container when the container is replaced. `HEALTH_URL` is 
 | Linux, as a systemd service | [Deploy on Linux](docs/by-hand/linux.md) | [Linux service](docs/deploy/linux-service.md) |
 | Docker | [Deploy with Docker](docs/by-hand/docker.md) | [Docker image](docs/deploy/docker-image.md) |
 | Kubernetes | [Deploy to Kubernetes](docs/by-hand/kubernetes.md) | [Kubernetes](docs/deploy/kubernetes.md) |
-| Windows Server with IIS | [Deploy to IIS](docs/by-hand/iis.md) | [Windows with IIS](docs/deploy/iis.md) |
-| Windows Server, any other program | [Deploy on Windows](docs/by-hand/windows-service.md) | [Windows service](docs/deploy/windows-service.md) |
+| Windows Server with IIS, for ASP.NET Core and sites made of files | [Deploy to IIS](docs/by-hand/iis.md) | [Windows with IIS](docs/deploy/iis.md) |
+| Windows Server, any other program, also Node.js, Java and Python | [Deploy on Windows](docs/by-hand/windows-service.md) | [Windows service](docs/deploy/windows-service.md) |
 
 **What is each file for?** [Which script does what](docs/scripts.md) names all of them, and what they change.
 

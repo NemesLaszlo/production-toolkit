@@ -12,7 +12,7 @@ together for that.
 | Account of a program | Its own system account, no login | `LOCAL SERVICE`, or `NT SERVICE\<name>` for a native service |
 | May write to | `/var/lib/<name>` and each `WRITABLE_PATH` | Each `WRITABLE_PATH` |
 | Cannot change its own program and settings | Yes | Yes |
-| Other users and other applications cannot read its program | Yes, from the first installation on | The same |
+| Other users and other applications cannot read its program | Yes, for a program in a folder with the name of the service. The first installation closes it, and prints a `NOTE` when it cannot | The same for a program and for an ASP.NET Core application in IIS, without the `NOTE` |
 | Further limits | [The sandbox of systemd](hardening.md#programs-on-linux) | None |
 | Containers | `no-new-privileges`, a note when the image runs as root | The same |
 

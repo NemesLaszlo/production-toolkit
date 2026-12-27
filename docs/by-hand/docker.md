@@ -178,22 +178,21 @@ lists all of them, and `sudo docker volume inspect my-app_data` shows where its 
 
 ## 7 The copy in another place
 
-**You need a storage that is not on this server**, for example an S3 bucket of a cloud provider, with an access key for it. Create it first. In
-`restic.env` you then write three things: the address of the storage, the access key, and a long password that you make up yourself.
-[restic](https://restic.net), the backup program, encrypts everything with this password before it leaves the server. The line with `restic init` below
-prepares the empty storage. It is needed only once, and without it every backup fails.
-
-It saves the copies of step 6, `compose.yaml` and the passwords. The [example](../../examples/files-backup/restic.env.example) shows the lines of
-`restic.env`. Write the values without quotes:
+**You need a storage that is not on this server**, for example an S3 bucket of a cloud provider, with an access key for it. Create it first.
+[restic](https://restic.net), the backup program, saves the copies of step 6, `compose.yaml` and the passwords, and encrypts everything before it
+leaves the server. The commands below copy an example of its settings, `restic.env`, and open it. Fill in three things, without quotes: the address of
+the storage, the access key, and a long password that you make up:
 
 ```bash
 sudo apt-get install -y restic                    # RHEL family: sudo dnf install -y epel-release, then restic with dnf
 sudo mkdir -p /etc/my-app-offsite
 sudo chmod 700 /etc/my-app-offsite
-sudo touch /etc/my-app-offsite/restic.env
-sudo chmod 600 /etc/my-app-offsite/restic.env
+sudo test -e /etc/my-app-offsite/restic.env ||      # an existing one stays as it is
+  sudo install -m 600 /opt/production-toolkit/examples/files-backup/restic.env.example /etc/my-app-offsite/restic.env
 sudoedit /etc/my-app-offsite/restic.env
 ```
+
+Then start it. `restic init` prepares the empty storage. It is needed only once, and without it every backup fails:
 
 ```bash
 sudo install -m 644 /opt/production-toolkit/by-hand/docker/my-app-offsite.* /etc/systemd/system/
