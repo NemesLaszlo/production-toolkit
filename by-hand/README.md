@@ -7,6 +7,7 @@ marked with `CHANGE`, and start it. Each script does one thing, checks everythin
 |---|---|
 | [`linux/`](linux) | [Linux service by hand](../docs/by-hand/linux.md): a systemd service, its update, a backup every night |
 | [`docker/`](docker) | [Docker by hand](../docs/by-hand/docker.md): a Compose file, its update, backup and restore |
+| [`kubernetes/`](kubernetes) | [Kubernetes by hand](../docs/by-hand/kubernetes.md): the settings for several copies with HTTPS. The chart is in [`helm/`](../helm), and what the cluster needs in [`kubernetes/`](../kubernetes) |
 | [`windows/`](windows) | [IIS by hand](../docs/by-hand/iis.md) and [Windows service by hand](../docs/by-hand/windows-service.md) |
 
 HTTPS: [nginx](../docs/by-hand/https.md) or [Apache](../docs/by-hand/https-apache.md) on Linux, and [IIS](../docs/by-hand/windows-service.md#https) on Windows.

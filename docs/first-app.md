@@ -14,7 +14,7 @@ see what happens. **With one file:** you describe the application in `service.co
 | A Docker image, or an application that should become one | [Docker by hand](by-hand/docker.md) | [Docker image](deploy/docker-image.md) |
 | A Windows server with IIS, and a web application | [IIS by hand](by-hand/iis.md) | [Windows with IIS](deploy/iis.md) |
 | A Windows server, and any other program | [Windows service by hand](by-hand/windows-service.md) | [Windows service](deploy/windows-service.md) |
-| A Kubernetes cluster | [With `helm` or `kubectl`](deploy/kubernetes.md#without-the-script) | [Kubernetes](deploy/kubernetes.md), with a `values.yaml` |
+| A Kubernetes cluster | [Kubernetes by hand](by-hand/kubernetes.md) | [Kubernetes](deploy/kubernetes.md), with a `values.yaml` |
 
 **Not sure where?** One server and one application: take Docker on Linux. [Which way to run it](choosing.md) compares them.
 

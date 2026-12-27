@@ -79,6 +79,7 @@ done
 for file in helm/examples/*/values.yaml; do
     lint_and_render "example-$(basename "$(dirname "$file")")" -f "$file"
 done
+lint_and_render by-hand -f by-hand/kubernetes/values.yaml
 for environment in staging production; do
     lint_and_render "example-$environment" -f helm/examples/production/common.yaml \
         -f "helm/examples/production/$environment.yaml" --set image.tag=1.2.3

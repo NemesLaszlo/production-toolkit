@@ -50,7 +50,7 @@ HEALTH_URL=http://127.0.0.1:8080/health
 |---|---|---|
 | Linux, as a systemd service | [Linux service by hand](docs/by-hand/linux.md) | [Linux service](docs/deploy/linux-service.md) |
 | Docker | [Docker by hand](docs/by-hand/docker.md) | [Docker image](docs/deploy/docker-image.md) |
-| Kubernetes | [With `helm` or `kubectl`](docs/deploy/kubernetes.md#without-the-script) | [Kubernetes](docs/deploy/kubernetes.md) |
+| Kubernetes | [Kubernetes by hand](docs/by-hand/kubernetes.md) | [Kubernetes](docs/deploy/kubernetes.md) |
 | Windows Server with IIS | [IIS by hand](docs/by-hand/iis.md) | [Windows with IIS](docs/deploy/iis.md) |
 | Windows Server, any other program | [Windows service by hand](docs/by-hand/windows-service.md) | [Windows service](docs/deploy/windows-service.md) |
 
@@ -194,7 +194,7 @@ project as a Git submodule, or keep it once on the server.
 | | |
 |---|---|
 | **[Which script does what](docs/scripts.md)** | Every file of the toolkit, when you need it, and what it changes |
-| **Step by step, by hand** | [Linux service](docs/by-hand/linux.md) · [Docker](docs/by-hand/docker.md) · HTTPS with [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md) · [IIS](docs/by-hand/iis.md) · [Windows service](docs/by-hand/windows-service.md) |
+| **Step by step, by hand** | [Linux service](docs/by-hand/linux.md) · [Docker](docs/by-hand/docker.md) · [Kubernetes](docs/by-hand/kubernetes.md) · HTTPS with [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md) · [IIS](docs/by-hand/iis.md) · [Windows service](docs/by-hand/windows-service.md) |
 | **With one file, `service.conf`** | [Linux service](docs/deploy/linux-service.md) · [Docker image](docs/deploy/docker-image.md) · [Kubernetes](docs/deploy/kubernetes.md) · [Windows with IIS](docs/deploy/iis.md) · [Windows service](docs/deploy/windows-service.md) |
 | **[Start a new project](docs/new-project.md)** | From the idea to production, with what to copy in each step |
 | **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |

@@ -2,6 +2,11 @@
 
 What users notice, newest first. There are no releases: `main` is what counts, and a server takes a fixed commit.
 
+## 2026-12-27
+
+- [Kubernetes by hand](docs/by-hand/kubernetes.md): the chart and the files for the cluster step by step, with a `values.yaml` for production in
+  [`by-hand/kubernetes`](by-hand/kubernetes/values.yaml). A test follows the page in a cluster, up to a request over HTTPS.
+
 ## 2026-12-26
 
 - [Deploy your first app](docs/first-app.md): one short page for each platform, from your files to a running application.

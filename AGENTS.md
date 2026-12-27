@@ -96,7 +96,7 @@ Invoke-ScriptAnalyzer -Path . -Recurse -Settings PSScriptAnalyzerSettings.psd1
 Invoke-Pester tests\windows\Config.Tests.ps1, tests\windows\Run.Tests.ps1, tests\windows\Scripts.Tests.ps1
 ```
 
-`tests/windows/Services.Tests.ps1`, `tests/windows/Iis.Tests.ps1`, `tests/windows/IisApp.Tests.ps1`, `tests/windows/ByHand.Tests.ps1` and `tests/helm-install.sh` change the machine or a cluster. Leave them to the
+`tests/windows/Services.Tests.ps1`, `tests/windows/Iis.Tests.ps1`, `tests/windows/IisApp.Tests.ps1`, `tests/windows/ByHand.Tests.ps1`, `tests/helm-install.sh` and `tests/by-hand-kubernetes.sh` change the machine or a cluster. Leave them to the
 pipeline, or to a machine for tests.
 
 ### Environment and tests
