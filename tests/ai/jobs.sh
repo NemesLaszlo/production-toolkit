@@ -22,7 +22,7 @@ file=ai/jobs/$kind.sql
 name=ptk-jobs-$kind-$$
 password="Test-$RANDOM-$RANDOM-aB"
 work=$(mktemp -d)
-trap 'docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+trap 'docker rm -fv "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 if [ "$kind" = postgresql ]; then
     docker run -d --rm --name "$name" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$password" postgres:19.0-alpine > /dev/null

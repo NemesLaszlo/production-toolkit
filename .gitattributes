@@ -1,3 +1,5 @@
 # Every text file is stored and checked out with LF, on Windows too: a shell script with CRLF does not run.
 * text=auto eol=lf
 *.png binary
+# The languages that GitHub shows are those of the toolkit, without its tests.
+tests/** -linguist-detectable
