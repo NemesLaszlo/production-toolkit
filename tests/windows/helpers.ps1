@@ -114,30 +114,19 @@ function Get-Page([string]$Url, [switch]$Head) {
     if ($Head) { $options += '--dump-header', '-', '--output', 'NUL' }
     return (Invoke-Tool "$env:SystemRoot\System32\curl.exe" ($options + $Url)).Output
 }
-# The same with the account of a user, as a browser in the network of a company does it. Not with curl.exe, which cannot use NTLM any more. In
-# PowerShell 7, because .NET Framework cannot send a name to this server that DNS does not know. Without a credential, it is the account that runs the tests.
+# The same with the account of a user, as a browser in the network of a company does it. curl.exe cannot use NTLM any more. The name goes into
+# the header, because .NET asks DNS for a name in the address when somebody signs in. Windows PowerShell cannot do that, so it is always PowerShell 7.
 function Get-VisitorPage([string]$Url, [pscredential]$Credential) {
-    $login = if ($Credential) { $Credential.GetNetworkCredential() } else { [Net.NetworkCredential]::new() }
     $code = @'
-$ErrorActionPreference = 'Stop'
-Add-Type @"
-using System.Net; using System.Net.Http; using System.Net.Sockets;
-public static class PtkBrowser {
-    public static string Get(string url, string user, string password) {
-        var handler = new SocketsHttpHandler { Credentials = user == "" ? CredentialCache.DefaultCredentials : new NetworkCredential(user, password) };
-        handler.SslOptions.RemoteCertificateValidationCallback = delegate { return true; };
-        handler.ConnectCallback = async (context, stop) => {
-            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
-            await socket.ConnectAsync("127.0.0.1", context.DnsEndPoint.Port, stop);
-            return new NetworkStream(socket, true);
-        };
-        using (var client = new HttpClient(handler)) { return client.GetStringAsync(url).GetAwaiter().GetResult(); }
-    }
-}
-"@
-[PtkBrowser]::Get($env:PTK_URL, "$env:PTK_USER", "$env:PTK_PASSWORD")
+$login = [pscredential]::new($env:PTK_USER, (ConvertTo-SecureString $env:PTK_PASSWORD -AsPlainText))
+(Invoke-WebRequest $env:PTK_URL -Headers @{ Host = $env:PTK_HOST } -Credential $login -SkipCertificateCheck -TimeoutSec 30).Content
 '@
-    $result = Invoke-Tool 'pwsh.exe' @('-NoProfile', '-NonInteractive', '-Command', $code) @{ PTK_URL = $Url; PTK_USER = $login.UserName; PTK_PASSWORD = $login.Password }
+    $name = ([uri]$Url).Host
+    $variables = @{
+        PTK_URL = $Url.Replace("//$name", '//127.0.0.1'); PTK_HOST = $name
+        PTK_USER = $Credential.UserName; PTK_PASSWORD = $Credential.GetNetworkCredential().Password
+    }
+    $result = Invoke-Tool 'pwsh.exe' @('-NoProfile', '-NonInteractive', '-Command', $code) $variables
     return "$($result.Output)$($result.Error)"
 }
 # Windows refuses a sign-in from the server itself with a name that is not its own. This allows one name, or none again.

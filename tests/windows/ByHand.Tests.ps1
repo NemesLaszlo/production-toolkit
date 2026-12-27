@@ -650,7 +650,8 @@ require('http').createServer((request, response) => response.end(answer)).listen
     }
 
     It 'moves a task from LOCAL SERVICE to an account of its own' {
-        # What the page did before there were accounts for one program
+        # What the page did before there were accounts for one program: only LOCAL SERVICE has rights.
+        $null = icacls.exe $app /remove:g "$env:COMPUTERNAME\my-app" /T /Q
         $null = icacls.exe $app /grant '*S-1-5-19:(OI)(CI)RX'
         foreach ($path in "$app\data", "$app\logs") { $null = icacls.exe $path /grant '*S-1-5-19:(OI)(CI)M' }
         $null = icacls.exe "$app\settings.env" /grant '*S-1-5-19:R'
