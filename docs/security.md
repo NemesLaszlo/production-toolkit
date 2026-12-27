@@ -9,7 +9,7 @@ together for that.
 
 | | Linux | Windows |
 |---|---|---|
-| Account of a program | Its own system account, no login | `LOCAL SERVICE`, or `NT SERVICE\<name>` for a native service |
+| Account of a program | Its own system account, no login | Its own local account in no group, whose password nobody knows, or `NT SERVICE\<name>` for a native service |
 | May write to | `/var/lib/<name>` and each `WRITABLE_PATH` | Each `WRITABLE_PATH` |
 | Cannot change its own program and settings | Yes | Yes |
 | Other users and other applications cannot read its program | Yes, for a program in a folder with the name of the service. The first installation closes it, and prints a `NOTE` when it cannot | The same for a program and for an ASP.NET Core application in IIS, without the `NOTE` |

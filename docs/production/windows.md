@@ -126,9 +126,9 @@ its installation. Three lines matter most:
 - **It writes only to `./data`.** The installer gives its account no other right to write.
 - **It has a `HEALTH_URL`.** Without one, the installer cannot tell a working version from one that only started.
 
-**The account.** Without `ACCOUNT` it is `LOCAL SERVICE`, which has few rights but is shared by all services that use it. When
-more than one application runs on the server, or when it needs a file share or SQL Server, give each one a **group managed
-service account**. Nobody knows its password, and Windows changes it. A domain administrator creates it once:
+**The account.** Without `ACCOUNT`, the installer creates a local account that only this application uses, with a password that nobody knows. That is enough
+for an application that stays on this server. For a file share, or for SQL Server without a password, it needs an account that the
+domain knows: a **group managed service account**. Nobody knows its password either, and Windows changes it. A domain administrator creates it once:
 
 ```powershell
 New-ADServiceAccount -Name my-app -DNSHostName my-app.example.com -PrincipalsAllowedToRetrieveManagedPassword 'SERVER01$'
@@ -153,17 +153,17 @@ cd 'C:\Program Files\ToolkitScripts'
 
 Better than any password is none: with a managed account, SQL Server and file shares know the application by its account.
 What is left goes into `my-app.env`, one `NAME=value` in each line, without quotes. `new` has created this file so that only
-administrators, SYSTEM and LOCAL SERVICE can read it:
+administrators and SYSTEM can read it. The installer adds the account that it creates for the application:
 
 ```powershell
 $file = 'C:\Program Files\my-app\my-app.env'
 notepad $file
 ```
 
-With an account of its own, put that one in the place of LOCAL SERVICE. The numbers are the same in every language of Windows:
+An account that you have named in `ACCOUNT` gets this right from you:
 
 ```powershell
-icacls $file /inheritance:r /remove '*S-1-5-19' /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' 'EXAMPLE\my-app$:R'
+icacls $file /grant 'EXAMPLE\my-app$:R'
 ```
 
 By default, every user of the server can read the files below `C:\Program Files`. The first installation closes the folder of your application for

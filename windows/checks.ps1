@@ -98,10 +98,10 @@ function Get-CloseArgument([string]$Folder) {
 function Get-SecretReader($Plan) {
     if (-not $Plan.SecretFile -or -not (Test-Path -LiteralPath $Plan.SecretFile)) { return }
     # The installer reads it for IIS and Docker, so their account does not need it.
-    $sid = if ($Plan.Type -eq 'program') { Get-AccountSid $Plan.Account } else { 'S-1-5-18' }
+    $sid = if ($Plan.Type -eq 'program') { Get-PlanSid $Plan } else { 'S-1-5-18' }
     $readers = @(Get-ForeignSid $Plan.SecretFile $ReadRights @($sid))
     if (-not $readers) { return }
-    $account = if ($sid -eq 'S-1-5-18') { '' } else { " `"*${sid}:R`"" }
+    $account = if (-not $sid -or $sid -eq 'S-1-5-18') { '' } else { " `"*${sid}:R`"" }
     # /inheritance:r only takes away what comes from the folder above. A right on the file itself has to be named.
     $remove = @($readers | ForEach-Object { "`"*$_`"" }) -join ' '
     $commands = @("icacls `"$($Plan.SecretFile)`" /inheritance:r /remove:g $remove /grant:r `"*S-1-5-32-544:F`" `"*S-1-5-18:F`"$account")
@@ -138,10 +138,11 @@ function Test-CanRead([string]$File, [string]$Sid) {
     return $allowed
 }
 
-# A program reads ENV_FILE itself, with its own account. The file from "new" is closed for everybody but LOCAL SERVICE, so
-# another ACCOUNT would only fail at its start. The installer opens the folder, but that does not reach a file that is closed.
+# A program reads ENV_FILE itself, with its account. The file from "new" is closed for everybody but administrators. An account of our own
+# gets its right from the installer. One that ACCOUNT names would only fail at its start: what the installer does to the folder does not
+# reach a file that is closed.
 function Assert-SecretAccess($Plan) {
-    if ($Plan.Type -ne 'program' -or -not $Plan.SecretFile) { return }
+    if ($Plan.Type -ne 'program' -or -not $Plan.SecretFile -or (Test-OwnAccount $Plan)) { return }
     $sid = Get-AccountSid $Plan.Account
     if ($sid -eq 'S-1-5-18') { return }
     $path = $Plan.SecretFile
@@ -169,9 +170,47 @@ function Assert-NoLink($Plan) {
     }
 }
 
+function Import-AccountCode { if (-not ('PtkAccounts' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'accounts.cs') } }
+
+# A plan from before this key existed has LOCAL SERVICE.
+function Test-OwnAccount($Plan) { return [bool](Get-PlanValue $Plan 'OwnAccount' $false) }
+
+# The description of the account. One without it belongs to somebody else.
+function Get-OwnMarker([string]$Name) { return "toolkit service: $Name" }
+
+function Get-OwnUser($Plan) {
+    return Get-LocalUser -Name $Plan.Account -ErrorAction SilentlyContinue | Where-Object { $_.Description -ceq (Get-OwnMarker $Plan.Name) }
+}
+
+# The number of the account of a service. Nothing for one of our own that is not there yet.
+function Get-PlanSid($Plan) {
+    if (Test-OwnAccount $Plan) { return "$(Get-OwnUser $Plan | ForEach-Object { $_.SID })" }
+    return Get-AccountSid $Plan.Account
+}
+
+function Assert-OwnAccount($Plan) {
+    # 4 and 5 are the two kinds of a domain controller.
+    if ((Get-CimInstance Win32_ComputerSystem).DomainRole -ge 4) {
+        Stop-Check "This is a domain controller, which has no accounts of its own. Name a managed account: ACCOUNT=DOMAIN\$($Plan.Name)`$, see docs/windows.md#accounts"
+    }
+    try { Import-AccountCode } catch {
+        Stop-Check "This computer does not allow compiled code in PowerShell, and the installer needs it for the account of the service. Create one yourself, and name it with ACCOUNT. $($_.Exception.Message)"
+    }
+    $user = Get-OwnUser $Plan
+    if ($user -and -not $user.Enabled) { Stop-Check "Somebody has switched off the account $($Plan.Account). To use it again: Enable-LocalUser '$($user.Name)'" }
+    if ($user) { return }
+    # Names such as "system" and "users" belong to Windows, and are only found alone. A user of the domain with the name does no harm.
+    foreach ($name in "$env:COMPUTERNAME\$($Plan.Account)", $Plan.Account) {
+        $sid = try { Get-AccountSid $name } catch { '' } # the name is free
+        if ($sid -and ($name -ne $Plan.Account -or $sid -notlike 'S-1-5-21-*')) {
+            Stop-Check "There is an account or a group $($Plan.Account) on this server already, and the installer did not create it. Take another NAME, or name the account of the service with ACCOUNT."
+        }
+    }
+}
+
 # Windows itself keeps the passwords of its own accounts and of managed service accounts.
 function Test-PasswordAccount($Plan) {
-    return -not ($BuiltinSids.ContainsKey($Plan.Account) -or "NT SERVICE\$($Plan.Name)", "IIS AppPool\$($Plan.Name)" -contains $Plan.Account -or $Plan.Account.EndsWith('$'))
+    return -not ((Test-OwnAccount $Plan) -or $BuiltinSids.ContainsKey($Plan.Account) -or "NT SERVICE\$($Plan.Name)", "IIS AppPool\$($Plan.Name)" -contains $Plan.Account -or $Plan.Account.EndsWith('$'))
 }
 
 # Tries the kind of login that the service will need. Returns why Windows refuses it, or nothing. After the old version was
@@ -179,19 +218,9 @@ function Test-PasswordAccount($Plan) {
 function Test-Password([pscredential]$Login, [bool]$Native) {
     $user = $Login.GetNetworkCredential()
     try {
-        $logon = Add-Type -PassThru -Name Logon -Namespace Ptk -MemberDefinition @'
-[DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
-[DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-public static int Try(string user, string domain, string password, int type) {
-    IntPtr token;
-    if (!LogonUser(user, domain, password, type, 0, out token)) return Marshal.GetLastWin32Error();
-    CloseHandle(token);
-    return 0;
-}
-'@
+        Import-AccountCode
         $domain = if ($user.UserName.Contains('@')) { $null } elseif ('', '.' -contains $user.Domain) { $env:COMPUTERNAME } else { $user.Domain }
-        $code = $logon::Try($user.UserName, $domain, $user.Password, $(if ($Native) { 5 } else { 4 })) # LOGON32_LOGON_SERVICE, _BATCH
+        $code = [PtkAccounts]::TryPassword($user.UserName, $domain, $user.Password, $(if ($Native) { 5 } else { 4 })) # LOGON32_LOGON_SERVICE, _BATCH
     } catch { return } # compiled code is not allowed on this computer, so Windows decides later
     # Wrong, not at this time, expired, account disabled, must be changed, account locked. Other codes are not about it.
     if (1326, 1328, 1330, 1331, 1907, 1909 -contains $code) { return "Windows does not accept the password: $((New-Object ComponentModel.Win32Exception $code).Message)" }
@@ -203,7 +232,8 @@ public static int Try(string user, string domain, string password, int type) {
 
 function Assert-Account($Plan, $Old, [pscredential]$Credential) {
     $sid = ''
-    if ($Plan.Account -ne "NT SERVICE\$($Plan.Name)") {
+    if (Test-OwnAccount $Plan) { Assert-OwnAccount $Plan }
+    elseif ($Plan.Account -ne "NT SERVICE\$($Plan.Name)") {
         try { $sid = Get-AccountSid $Plan.Account } catch {
             Stop-Check "ACCOUNT $($Plan.Account) does not exist on Windows. For a value that is only meant for Linux, write LINUX_ACCOUNT."
         }

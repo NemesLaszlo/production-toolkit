@@ -101,8 +101,9 @@ The first installation also **closes the folder `my-app`**. Until then, every us
 `C:\Program Files`. Afterwards, only administrators and the account of the service can. Administrators own the files, so the program cannot
 change itself, and neither can somebody who breaks into it.
 
-This account is `LOCAL SERVICE`, and **all programs with it can read each other's files and passwords**. When a second application runs on this
-server, give each one an account of its own: [Accounts](../windows.md#accounts).
+The installer creates this account, with the name of the service and a password that nobody sees. **No other application uses it**, so none can read the
+files and passwords of this one. `uninstall` removes it again. For a file share or SQL Server with Windows Authentication, name another account:
+[Accounts](../windows.md#accounts).
 
 **It worked when** `curl.exe http://127.0.0.1:8080/health` on the server answers, also after a restart of the server and before anybody signs in.
 
@@ -175,7 +176,7 @@ at most.
 | Another program cannot read files in the folder any more | The first installation has closed it. Move what others need into a folder of its own |
 | `cannot read ...\my-app.env` | The service has another `ACCOUNT` now. Run the `icacls` command that the message shows |
 | `did not come to its end` | The first installation was cut off. `.\toolkit.ps1 uninstall my-app`, then install again. Your files and data stay |
-| Works by hand, but not as a service | It runs as `LOCAL SERVICE`, without your drives, variables and rights: [Accounts](../windows.md#accounts) |
+| Works by hand, but not as a service | It runs with an account of its own, without your drives, variables and rights: [Accounts](../windows.md#accounts) |
 
 More: [Troubleshooting](../troubleshooting.md).
 

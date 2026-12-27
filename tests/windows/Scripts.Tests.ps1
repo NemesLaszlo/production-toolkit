@@ -16,10 +16,10 @@ BeforeAll {
     Copy-Item "$repo\windows", "$repo\by-hand", "$repo\toolkit.ps1" $copy -Recurse
     # Windows sets the variable ProgramFiles anew for every process. So the copy of lib.ps1 changes it, before it does anything else.
     Write-File "$copy\windows\lib.ps1" "`$env:ProgramFiles = '$apps'`n$(Read-File "$copy\windows\lib.ps1")`n$(Read-File "$PSScriptRoot\stubs.ps1")"
-    # shared.ps1 has its own functions after those. These two would change the accounts of this computer.
-    Add-Content "$copy\by-hand\windows\shared.ps1" @(
-        'function New-ProgramAccount([string]$Name) { Write-Stub ''account'' $AccountMarker }'
-        'function Add-BatchRight([string]$Sid) { [System.IO.File]::AppendAllText((Get-StubFile ''rights''), "$Sid ") }'
+    # accounts.ps1 has its own functions after those. These two would change the accounts of this computer.
+    Add-Content "$copy\windows\accounts.ps1" @(
+        'function New-ProgramAccount([string]$Name, [string]$Description) { Write-Stub $(if ($Name -eq $env:USERNAME) { ''account'' } else { "$Name.user" }) $Description }'
+        'function Set-BatchRight([string]$Sid, [bool]$Granted) { [System.IO.File]::AppendAllText((Get-StubFile ''rights''), "$Sid $Granted ") }'
     )
     $env:PTK_STUBS = $stubs
     # The tests use the same files as the stubs, so they take these functions from there.
@@ -65,25 +65,39 @@ Describe 'A program' {
     BeforeAll {
         $script:folder = "$apps\kit"
         $script:config = "$folder\service.conf"
+        $script:own = ([Security.Principal.NTAccount]'NT SERVICE\Spooler').Translate([Security.Principal.SecurityIdentifier]).Value # see stubs.ps1
         New-ProgramRelease $folder
+        function Get-Password { return ((Read-Stub 'password') -split ' ')[1] }
     }
 
     It 'is created, checked and installed' {
         Invoke-Toolkit 'new', 'kit', '-Program', 'releases\1.0.0\app.exe', '-Port', "$port", '-Data', 'data' | Should -BeLike "*toolkit.ps1' install kit*"
+        Get-Reader "$folder\kit.env" | Should -Not -Contain 'S-1-5-19'
         Invoke-Toolkit 'check', 'kit' | Should -BeLike '*All checks passed*'
-        Test-Path "$apps\production-toolkit\kit" | Should -BeFalse
+        Test-Path "$apps\production-toolkit\kit", "$stubs\kit.user" | Should -Be $false, $false
         $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
-        Invoke-Toolkit 'install', 'kit' | Should -BeLike "*Closing $folder`: from now on, only administrators and the service can read it*kit is running*"
+        $output = Invoke-Toolkit 'install', 'kit'
+        $output | Should -BeLike "*Closing $folder`: from now on, only administrators and the service can read it*Creating the account kit, *kit is running*"
         Get-Reader $folder | Should -Not -Contain 'S-1-5-32-545'
-        Get-Reader $folder | Should -Contain 'S-1-5-19'
+        foreach ($path in $folder, "$folder\data", "$folder\kit.env") {
+            Get-Reader $path | Should -Contain $own
+            Get-Reader $path | Should -Not -Contain 'S-1-5-19'
+        }
+        Read-Stub 'rights' | Should -Be "$own True "
+        (Get-Password).Length | Should -Be 48
+        $output.Contains((Get-Password)) | Should -BeFalse
+        Read-Stub 'kit.account' | Should -BeExactly "$env:COMPUTERNAME\kit $(Get-Password)"
         Get-Answer | Should -Be '1.0.0'
         Test-Path "$apps\production-toolkit\kit\unfinished" | Should -BeFalse
         Get-ChildItem "$apps\production-toolkit\*.lock" | Should -BeNullOrEmpty
     }
 
     It 'is updated, and a broken version is taken back' {
-        $null = Invoke-Toolkit 'update', 'kit', '1.1.0'
+        $password = Get-Password
+        Invoke-Toolkit 'update', 'kit', '1.1.0' | Should -Not -BeLike '*Creating the account*'
         Get-Answer | Should -Be '1.1.0'
+        # Otherwise the program could not read any more what it has encrypted with Windows.
+        Get-Password | Should -BeExactly $password
         $before = Read-File $config
         # As long as service.conf names the version that does not run, nobody else may install from it.
         $watch = [hashtable]::Synchronized(@{ Go = $true; Seen = 0; Open = 0 })
@@ -174,18 +188,68 @@ Describe 'A program' {
         Get-Audit 'kit' | Should -BeLike '*ok    What is installed is what service.conf says*ok    It runs*ok    */ answers*Each version has a folder*This server*to look at*'
     }
 
-    It 'stops when its account cannot read the secrets, with the command that helps' {
-        $null = icacls.exe "$folder\kit.env" /remove:g '*S-1-5-19'
+    It 'stops when the account in ACCOUNT cannot read the secrets, with the command that helps' {
+        $before = Read-File $config
+        Write-File $config "$before`nACCOUNT=LOCAL SERVICE`n"
         $output = Invoke-Toolkit @('check', 'kit') 2
         $output | Should -BeLike '*cannot read*kit.env*icacls*'
         $null = cmd.exe /c ($output -split '\r?\n')[-1].Trim()
         $null = Invoke-Toolkit 'check', 'kit'
+        Write-File $config $before
+    }
+
+    It 'gets another account and its own one back, and an update that fails changes nothing' {
+        function Assert-Account([string]$Sid, [string]$Not, [bool]$User) {
+            foreach ($path in $folder, "$folder\data", "$apps\production-toolkit\kit") {
+                Get-Reader $path | Should -Contain $Sid
+                Get-Reader $path | Should -Not -Contain $Not
+            }
+            Test-Path "$stubs\kit.user" | Should -Be $User
+        }
+        $mine = Read-File $config
+        $shared = "$mine`nACCOUNT=LOCAL SERVICE`n"
+        # Away from its own account, first with a version that does not start
+        Write-File $config $shared.Replace('1.1.0', '1.2.0')
+        Invoke-Toolkit @('install', 'kit') 1 | Should -BeLike '*Putting the previous version back*'
+        Assert-Account $own 'S-1-5-19' $true
+        Wait-Version '1.1.0'
+        Write-File $config $shared
+        $null = Invoke-Toolkit 'install', 'kit'
+        Assert-Account 'S-1-5-19' $own $false
+        Read-Stub 'rights' | Should -BeLike "* $own False "
+        Get-Audit 'kit' | Should -BeLike '*ok    It runs as LOCAL SERVICE*'
+        # And back
+        Write-File $config $mine.Replace('1.1.0', '1.2.0')
+        Invoke-Toolkit @('install', 'kit') 1 | Should -BeLike '*Creating the account*Putting the previous version back*'
+        Assert-Account 'S-1-5-19' $own $false
+        Wait-Version '1.1.0'
+        Write-File $config $mine
+        $null = Invoke-Toolkit 'install', 'kit'
+        Assert-Account $own 'S-1-5-19' $true
+        Get-Audit 'kit' | Should -BeLike '*ok    It runs as kit*'
+        # Another description is a change of the task, and Windows wants a password for that.
+        $password = Get-Password
+        Write-File $config $mine.Replace('DESCRIPTION=kit', 'DESCRIPTION=another')
+        $null = Invoke-Toolkit 'install', 'kit'
+        Get-Password | Should -Not -BeExactly $password
+        Read-Stub 'kit.account' | Should -BeExactly "$env:COMPUTERNAME\kit $(Get-Password)"
+        Write-File $config $mine
+        $null = Invoke-Toolkit 'install', 'kit'
+        # Somebody has deleted the account. The task would still have the password of the old one.
+        $password = Get-Password
+        $made = "$apps\production-toolkit\kit\task.txt"
+        Write-File $made ((Read-File $made) -replace 'S-1-[\d-]+', 'S-1-5-21-1-2-3-1001')
+        Remove-Item "$stubs\kit.user"
+        Invoke-Toolkit 'install', 'kit' | Should -BeLike '*Creating the account kit*'
+        Get-Password | Should -Not -BeExactly $password
     }
 
     It 'is removed, and its data and history stay' {
         Invoke-Toolkit 'uninstall', 'kit' | Should -BeLike '*kit was removed*'
         Test-Path "$apps\production-toolkit\kit" | Should -BeFalse
         Test-Path "$folder\data" | Should -BeTrue
+        Test-Path "$stubs\kit.user" | Should -BeFalse
+        foreach ($path in $folder, "$folder\data", "$folder\kit.env") { Get-Reader $path | Should -Not -Contain $own }
         { Get-Answer } | Should -Throw
         Invoke-Toolkit 'history', 'kit' |
             Should -BeLike '*  installed  ./releases/1.0.0  by *  installed  ./releases/1.1.0*  failed, the previous version is back  ./releases/1.2.0*  removed  *'
@@ -193,8 +257,8 @@ Describe 'A program' {
 
     It 'leaves nothing behind when the first installation fails' {
         Edit-File $config '1.1.0' '1.2.0'
-        Invoke-Toolkit @('install', 'kit') 1 | Should -BeLike '*It was removed again*'
-        Test-Path "$apps\production-toolkit\kit" | Should -BeFalse
+        Invoke-Toolkit @('install', 'kit') 1 | Should -BeLike '*a group policy can forbid kit to log on*It was removed again*'
+        Test-Path "$apps\production-toolkit\kit", "$stubs\kit.user" | Should -Be $false, $false
     }
 }
 
@@ -213,7 +277,7 @@ Describe 'Without administrator rights' {
         Get-ChildItem $folder -Name | Should -Be 'mine.env', 'service.conf'
         (Get-Acl "$folder\mine.env").AreAccessRulesProtected | Should -BeTrue
         $rules = foreach ($rule in Get-Rule "$folder\mine.env") { "$($rule.IdentityReference) $($rule.FileSystemRights)" }
-        $rules | Sort-Object | Should -Be ('S-1-5-18 FullControl', 'S-1-5-19 Read, Synchronize', 'S-1-5-32-544 FullControl', "$(Get-MySid) Modify, Synchronize" | Sort-Object)
+        $rules | Sort-Object | Should -Be ('S-1-5-18 FullControl', 'S-1-5-32-544 FullControl', "$(Get-MySid) Modify, Synchronize" | Sort-Object)
     }
 }
 
@@ -333,6 +397,8 @@ Describe 'By hand' {
     BeforeAll {
         $script:folder = "$apps\tool"
         $script:address = "http://127.0.0.1:$port/"
+        # From the accounts of the services above
+        Remove-Item "$stubs\password", "$stubs\rights" -ErrorAction SilentlyContinue
         $null = New-Item -ItemType Directory "$folder\logs", "$folder\data", "$folder\releases\empty0" -Force
         New-ProgramRelease $folder
         # With what the guide says about it: another last line
@@ -349,7 +415,7 @@ Describe 'By hand' {
         try {
             Invoke-ByHand 'new-account.ps1' $env:USERNAME | Should -BeLike "*The account $env:COMPUTERNAME\$env:USERNAME was created*"
             Invoke-ByHand 'new-account.ps1' $env:USERNAME | Should -BeLike '*is there already*'
-            Read-Stub 'rights' | Should -Be "$me $me "
+            Read-Stub 'rights' | Should -Be "$me True $me True "
             Write-Stub 'account' 'the account of a person'
             Invoke-ByHand 'new-account.ps1' $env:USERNAME 2 | Should -BeLike '*this script did not create it*'
             Remove-Stub 'account'

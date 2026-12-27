@@ -241,14 +241,22 @@ ${function:Get-LocalGroupMember} = {
     # In PowerShell 7, new-account.ps1 leaves the module of Windows PowerShell behind, whose objects hold the number as text.
     foreach ($line in $lines) { [pscustomobject]@{ SID = $(if ($PSVersionTable.PSVersion.Major -ge 6) { $line } else { [Security.Principal.SecurityIdentifier]$line }) } }
 }
-# This server has one account of its own: the one that runs the tests, because the scripts ask Windows for its number. Without the file it
-# is not there. The first line is its description, and a second one says that it is switched off.
+# This server has the account that runs the tests, because the scripts ask Windows for its number. Without the file "account" it is not
+# there. The first line is its description, and a second one says that it is switched off. The accounts of services are in files such as
+# kit.user. They have the number of a service of Windows, because icacls.exe refuses one that Windows does not know.
+$StubSid = ([Security.Principal.NTAccount]'NT SERVICE\Spooler').Translate([Security.Principal.SecurityIdentifier])
 function Get-LocalUser {
     param([Parameter()]$Name, $SID)
+    if ($Name -and (Test-Stub "$Name.user")) { return [pscustomobject]@{ Name = $Name; SID = $StubSid; Description = Read-Stub "$Name.user"; Enabled = $true } }
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
     if (-not (Test-Stub 'account') -or ($Name -and $Name -ne $env:USERNAME) -or ($SID -and "$SID" -ne $me.Value)) { return }
     $lines = [System.IO.File]::ReadAllLines((Get-StubFile 'account'))
     return [pscustomobject]@{ Name = $env:USERNAME; SID = $me; Description = $lines[0]; Enabled = $lines.Length -eq 1 }
+}
+function Remove-LocalUser {
+    param([Parameter()]$SID)
+    if ("$SID" -ne $StubSid.Value) { throw "Remove-LocalUser got $SID" }
+    foreach ($file in [System.IO.Directory]::GetFiles($env:PTK_STUBS, '*.user')) { [System.IO.File]::Delete($file) }
 }
 function Set-LocalUser {
     param([Parameter()]$SID, [securestring]$Password)

@@ -212,6 +212,13 @@ $KeysOfType = [ordered]@{
     iis = 'SITE_FOLDER', 'HOST_NAME', 'CERTIFICATE', 'ACCOUNT', 'WRITABLE_PATH', 'ENV'
 }
 
+# Windows allows 20 characters in the name of an account. A longer name is cut, and ends with characters that come from the whole name.
+function Get-OwnAccountName([string]$Name) {
+    if ($Name.Length -le 20) { return $Name }
+    $hash = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($Name))
+    return $Name.Substring(0, 11) + '-' + [BitConverter]::ToString($hash, 0, 4).Replace('-', '').ToLowerInvariant()
+}
+
 # Checks service.conf and returns the plan: everything that run.ps1 has to know, with full paths. DockerHardening is off
 # for Windows containers, which do not know the option.
 function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
@@ -253,7 +260,7 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
 
     $plan = [ordered]@{
         Name = $name; Type = $type; Description = $(if ($Config.DESCRIPTION) { $Config.DESCRIPTION } else { $name })
-        ConfigFile = $Config.File; Folder = $Config.Folder; Native = $native; Account = $Config.ACCOUNT
+        ConfigFile = $Config.File; Folder = $Config.Folder; Native = $native; Account = $Config.ACCOUNT; OwnAccount = $false
         DockerHost = ''; Program = ''; Arguments = @(); Environment = @($Config.ENV); EnvFile = ''; SecretFile = $envFile; WritablePaths = @(); ReadFiles = @($Config.File)
         Image = $Config.IMAGE; ComposeArguments = @(); ComposeDown = @(); ComposeText = ''; Schedule = $schedule; JobTimeout = $jobTimeout; StopTimeout = $stopTimeout
         RestartDelay = Get-Number $Config 'RESTART_DELAY' 5; NoRestartExitCode = $noRestart
@@ -280,7 +287,10 @@ function New-ServicePlan($Config, [bool]$DockerHardening = $true) {
             $plan.Arguments = @($Config.ARGUMENT)
             $plan.EnvFile = $envFile
             $plan.ReadFiles += $plan.Program
-            if (-not $plan.Account) { $plan.Account = if ($native) { "NT SERVICE\$name" } else { 'LOCAL SERVICE' } }
+            if (-not $plan.Account) {
+                $plan.OwnAccount = -not $native
+                $plan.Account = if ($native) { "NT SERVICE\$name" } else { Get-OwnAccountName $name }
+            }
             $plan.WritablePaths = @(Get-WritablePath $Config 'program' $Config.File, $plan.Program, $plan.WorkingFolder)
             # Of the arguments only the one with the version, because another one can be a password.
             $plan.Runs = @(@($Config.WORKING_FOLDER, $Config.COMMAND) + $Config.ARGUMENT -match 'releases[\\/]') + $Config.COMMAND | Select-Object -First 1

@@ -95,8 +95,8 @@ choose it with care.
 
 | What | How it is set up, and why |
 |---|---|
-| `LOCAL SERVICE` for a task with `service.conf` | Few rights on this computer, nobody on the network. **It is shared**: two applications with this account can read each other's files. Name an account of its own in `ACCOUNT` when more than one application runs on the server, [with a password or, in a domain, a managed one](windows.md#accounts) |
-| A local account for a task, step by step | [`new-account.ps1`](../by-hand/windows/new-account.ps1) creates it, with a random password that nobody sees, in no group, and with one more right: "Log on as a batch job" |
+| A local account for each task | In no group, with a random password that nobody sees, and one more right: "Log on as a batch job". So no application can read the files of another one. With `service.conf`, the installer creates it, and `uninstall` removes it. Step by step, [`new-account.ps1`](../by-hand/windows/new-account.ps1) does |
+| Not `LOCAL SERVICE` | Windows has it for services with few rights, but all programs with it are one and the same account, and can read each other's files. `ACCOUNT=LOCAL SERVICE` still works. [Other accounts](windows.md#accounts) |
 | `NT SERVICE\<name>` for a native service | An account of its own, without a password that somebody could learn |
 | Only reading in the folder of the application | The installer grants reading there and writing in each `WRITABLE_PATH`, nothing else |
 | The folder of the application is closed for other users | Only administrators, Windows itself and the account of the service can open it. With `service.conf`, the first installation does this. For an installed service, `audit` prints the command |

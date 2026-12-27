@@ -36,18 +36,9 @@ param(
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'config.ps1')
 . (Join-Path $PSScriptRoot 'checks.ps1')
+. (Join-Path $PSScriptRoot 'accounts.ps1')
 
 # ---- Installation
-
-function Invoke-AccessTool([string[]]$Arguments) {
-    $result = Invoke-Tool "$System32\icacls.exe" $Arguments
-    if ($result.Code -ne 0) { throw "icacls $($Arguments -join ' ') failed: $($result.Error) $($result.Output)" }
-}
-
-# /L: if the path is a link after all, its own rights change and not those of the folder behind it.
-function Grant-Access([string]$Path, [string]$Right, [string]$Sid) {
-    Invoke-AccessTool @($Path, '/grant:r', "*${Sid}:(OI)(CI)$Right", '/L')
-}
 
 # From then on, other users of the server and other applications cannot read the program, not even its settings. The service gets its own
 # right a moment later. Administrators stay the owner: whoever owns a file can always change it, and the program should not change itself.
@@ -58,28 +49,6 @@ function Protect-Folder($Plan) {
     if ((Split-Path $Plan.Folder -Leaf) -ne $Plan.Name -or -not (Get-WideReader $Plan.Folder)) { return }
     Write-Host "Closing $($Plan.Folder): from now on, only administrators and the service can read it"
     Invoke-AccessTool (Get-CloseArgument $Plan.Folder)
-}
-
-# What the account has to read, besides the program itself.
-function Get-ReadFolder($Plan) {
-    if ($Plan.Type -eq 'iis') { return $Plan.SiteFolder }
-    $Plan.Folder
-    $working = Get-PlanValue $Plan 'WorkingFolder' $Plan.Folder
-    if (-not (Test-Inside $working $Plan.Folder)) { $working }
-}
-
-# Takes the rights of an account away when the next version runs as another one.
-function Revoke-Access($Plan, $Next) {
-    if ($Plan.Account -eq $Next.Account) { return }
-    try { $sid = Get-AccountSid $Plan.Account } catch { return } # the account is gone
-    if ($sid -eq 'S-1-5-18') { return }
-    $paths = @((Get-InstallFolder $Plan.Name), (Get-LogFolder $Plan.Name)) + $Plan.WritablePaths
-    # The folders of the application, unless another service with this account is in the same one and still has to read it.
-    $others = @(Get-ChildItem -LiteralPath $PtkRoot -Directory | Where-Object { $_.Name -ne $Plan.Name } | ForEach-Object { Get-InstalledPlan $_.Name })
-    foreach ($folder in Get-ReadFolder $Plan) {
-        if (-not ($others | Where-Object { $_.Account -eq $Plan.Account -and @(Get-ReadFolder $_) -contains $folder })) { $paths += $folder }
-    }
-    foreach ($path in $paths | Where-Object { Test-Path -LiteralPath $_ }) { Invoke-AccessTool @($path, '/remove:g', "*$sid", '/L') }
 }
 
 # The plan can hold variables with passwords, so only administrators and the service account may read the folder.
@@ -93,6 +62,8 @@ function Initialize-Folder($Plan, [string]$Sid) {
     if ($Plan.Type -eq 'iis' -or $Sid -eq 'S-1-5-18') { return }
     foreach ($path in @($folder) + @(Get-ReadFolder $Plan)) { Grant-Access $path 'RX' $Sid }
     foreach ($path in @($logs) + $Plan.WritablePaths) { Grant-Access $path 'M' $Sid }
+    # "new" closes this file for everybody but administrators, because the account is not there yet.
+    if ((Test-OwnAccount $Plan) -and $Plan.SecretFile) { Invoke-AccessTool @($Plan.SecretFile, '/grant:r', "*${Sid}:R", '/L') }
 }
 
 function Write-Plan($Plan) {
@@ -104,7 +75,7 @@ function Write-Plan($Plan) {
         [IO.File]::WriteAllLines((Join-Path $folder 'variables.env'), [string[]]$Plan.Variables)
         return
     }
-    foreach ($file in 'run.ps1', 'lib.ps1') {
+    foreach ($file in 'run.ps1', 'run.cs', 'lib.ps1') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $folder -Force
         # A file from a downloaded archive is marked, and some policies then refuse to run it.
         Unblock-File -LiteralPath (Join-Path $folder $file)
@@ -125,13 +96,31 @@ function Get-Trigger($Plan) {
     }
 }
 
+# Windows wants the password for every change of a task with an account of its own, and nobody knows it. A new one at each update is no way out:
+# Windows could not read any more what the program has encrypted with it (DPAPI). So a task that is right stays as it is. The file task.txt says
+# what was registered with the password that the account has now. The number in front goes up when the task itself changes below.
 function Register-Task($Plan, [string]$Sid, [pscredential]$Credential) {
+    $file = Join-Path (Get-InstallFolder $Plan.Name) 'task.txt'
+    $made = ConvertTo-SortedText @(1, $Sid, $Plan.Schedule, $Plan.Description)
+    if ((Test-Path -LiteralPath $file) -and [IO.File]::ReadAllText($file) -ceq $made -and (Test-OwnAccount $Plan) -and (Get-ServiceTask $Plan.Name)) {
+        $null = Enable-ScheduledTask -TaskPath $PtkTaskPath -TaskName $Plan.Name
+        return
+    }
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
     $script = Join-Path (Get-InstallFolder $Plan.Name) 'run.ps1'
     $task = @{
         TaskPath = $PtkTaskPath; TaskName = $Plan.Name; Description = $Plan.Description; Force = $true
         Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
         Trigger = Get-Trigger $Plan
         Settings = New-TaskSetting
+    }
+    if (Test-OwnAccount $Plan) {
+        # Task Scheduler keeps the password, and nobody else ever knows it.
+        $password = New-RandomPassword
+        Set-LocalUser -SID $Sid -Password $password
+        Register-PasswordTask $task "$env:COMPUTERNAME\$($Plan.Account)" $password
+        [IO.File]::WriteAllText($file, $made)
+        return
     }
     if (Test-PasswordAccount $Plan) {
         $task.RunLevel = 1 # Highest
@@ -256,7 +245,8 @@ function Install-Plan($Plan, [pscredential]$Credential) {
         return
     }
     if ($Plan.Native) { Set-NativeService $Plan $Credential } # only after this, Windows knows the name of its account
-    $sid = Get-AccountSid $Plan.Account
+    if (Test-OwnAccount $Plan) { Initialize-OwnAccount $Plan }
+    $sid = Get-PlanSid $Plan
     Initialize-Folder $Plan $sid
     Write-Plan $Plan
     if ($Plan.Native) { return }
@@ -283,11 +273,16 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     } catch { Write-Host "  They could not be read: $($_.Exception.Message)" }
     if ($Plan.Account.EndsWith('$')) {
         Write-Host "  A managed account needs the right to log on as a batch job (task) or as a service (native service). Has $($Plan.Account) got it?"
+    } elseif (Test-OwnAccount $Plan) {
+        Write-Host "  If the program itself wrote nothing: a group policy can forbid $($Plan.Account) to log on as a batch job. The task needs that right."
+        Write-Host "  Has somebody given it another password? Delete $(Join-Path (Get-InstallFolder $Plan.Name) 'task.txt'), and install again."
     }
     try { Stop-Installed $Plan } catch { Write-Host "  $($_.Exception.Message)" }
     if (-not $Old) {
         try {
             Remove-Installed $Plan
+            $rest = Remove-OwnAccount $Plan $null $Since
+            if ($rest) { Write-Host "  The folder of its account is still there: $rest" }
             Remove-InstallFolder $Plan.Name
             Write-Host 'It was removed again.'
             $result = 'failed, removed again'
@@ -304,6 +299,7 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     try {
         Revoke-Access $Plan $Old
         Install-Plan $Old $Credential
+        $null = Remove-OwnAccount $Plan $Old $Since
     } catch {
         Write-Host "  This did not work completely: $($_.Exception.Message)"
         $result = 'failed, and the previous version did not come back completely'
@@ -441,6 +437,13 @@ try {
     }
 
     if (-not (Install-Service $plan $old $wasRunning $Credential)) { exit 1 }
+    if ($old) {
+        # Only now, because going back would have needed it.
+        try {
+            $rest = Remove-OwnAccount $old $plan
+            if ($rest) { Write-Host "The account $($old.Account) was removed. Its folder is still there: $rest" }
+        } catch { Write-Warning "Nothing needs the account $($old.Account) any more, but it could not be removed: $($_.Exception.Message)" }
+    }
     Write-History $plan 'installed'
     Show-Result $plan
     exit 0

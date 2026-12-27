@@ -49,7 +49,7 @@ None of these needs a `service.conf`. Each script explains itself in its first l
 **On servers that a pipeline updates**, two more scripts help: [`pipeline/deploy.sh`](../pipeline/deploy.sh) lets it choose a version and nothing
 else, and [`pipeline/rollout.sh`](../pipeline/rollout.sh) updates several servers one after the other.
 
-**These you never start yourself:** `linux/lib/*.sh`, and in `windows/` the files `lib.ps1`, `config.ps1`, `checks.ps1`, `iis.ps1` and `run.ps1`.
+**These you never start yourself:** `linux/lib/*.sh`, and in `windows/` the files `lib.ps1`, `config.ps1`, `checks.ps1`, `accounts.ps1`, `accounts.cs`, `iis.ps1`, `run.ps1` and `run.cs`.
 The others use them.
 
 ## What one line in service.conf becomes

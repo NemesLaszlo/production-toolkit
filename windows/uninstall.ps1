@@ -17,6 +17,8 @@ param([string]$Name, [string]$Config = 'service.conf')
 
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'config.ps1')
+. (Join-Path $PSScriptRoot 'checks.ps1')
+. (Join-Path $PSScriptRoot 'accounts.ps1')
 
 $lock = $null
 try {
@@ -55,8 +57,10 @@ try {
 
     Write-Host "Stopping $Name"
     try { Stop-Installed $plan } catch { Write-Warning "It did not stop properly: $($_.Exception.Message)" }
+    $rest = ''
     try {
         Remove-Installed $plan
+        $rest = Remove-OwnAccount $plan
     } catch {
         # Its folder stays, because the next try needs what is in there.
         Write-Host "ERROR: $Name was not removed completely: $($_.Exception.Message)"
@@ -69,6 +73,7 @@ try {
 
     Write-Host "$Name was removed. Its data was not deleted. When you are sure, delete what is left with:"
     foreach ($path in $plan.WritablePaths) { Write-Host "  Remove-Item -Recurse `"$path`"" }
+    if ($rest) { Write-Host "  Get-CimInstance Win32_UserProfile | Where-Object LocalPath -eq '$rest' | Remove-CimInstance" }
     if ($volumes) { Write-Host "  docker volume rm $($volumes -join ' ')" }
     if ($plan.Image) { Write-Host "  docker rmi $($plan.Image)" }
     if (Test-Path -LiteralPath (Get-InstallFolder $Name)) {

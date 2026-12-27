@@ -36,9 +36,9 @@ try {
     $user = Get-LocalUser -Name $Name -ErrorAction SilentlyContinue
     if ($user -and $user.Description -cne $AccountMarker) { Stop-Check "There is an account $Name on this server already, and this script did not create it. Take another name." }
     $code = 1
-    if (-not $user) { New-ProgramAccount $Name }
+    if (-not $user) { New-ProgramAccount $Name $AccountMarker }
     $account = "$env:COMPUTERNAME\$Name"
-    Add-BatchRight (Get-AccountSid $account)
+    Set-BatchRight (Get-AccountSid $account) $true
     $code = 0
     Write-Host "The account $account $(if ($user) { 'is there already' } else { 'was created' }). It can run a scheduled task, and nobody knows its password."
 } catch { Write-Host "ERROR: $($_.Exception.Message)" }

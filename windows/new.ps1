@@ -254,7 +254,7 @@ function Write-Program($App) {
     @'
 
 # ---- Data
-# It runs as LOCAL SERVICE, an account with few rights, and can write only to these folders.
+# It gets an account of its own, which nothing else uses, and can write only to these folders.
 '@
     Write-DataFolder $App
 }
@@ -403,7 +403,7 @@ try {
         $null = New-Item -ItemType Directory -Path $Folder -Force
         if (Test-Path -LiteralPath $secrets) { Write-Host "$secrets exists already. It was not changed." } else {
             Write-NewFile $secrets "# Secrets of $Name, one NAME=value in each line, without quotes. Never put this file into Git."
-            $rights = @('*S-1-5-32-544:F', '*S-1-5-18:F') + @(if ($app.Type -eq 'program') { '*S-1-5-19:R' }) # LOCAL SERVICE
+            $rights = @('*S-1-5-32-544:F', '*S-1-5-18:F')
             # Without administrator rights, the user could not even fill in the file any more.
             if (-not (Test-Administrator)) { $rights += "*$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value):M" }
             # In a folder that does not pass on its rights, Windows writes those of whoever creates the file into the file itself.
