@@ -21,7 +21,7 @@ name_from_config() {
 }
 
 main() {
-    local config=./service.conf name="" unit account image="" volumes="" runs
+    local config=./service.conf name="" unit account image="" volumes="" runs folder
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --config | --name)
@@ -54,6 +54,7 @@ main() {
     fi
 
     runs=$(unit_note "$name" Runs)
+    folder=$(dirname "$(unit_note "$name" Source)")
     lock_service "$name"
     echo "Stopping $name"
     ! grep -qsF "$MARKER" "$UNIT_DIR/$name.timer" || systemctl disable --now "$name.timer" > /dev/null 2>&1 || true
@@ -69,9 +70,12 @@ main() {
     if [ -n "$account" ]; then
         [ ! -d "/var/lib/$name" ] || echo "  sudo rm -r /var/lib/$name"
         # Not when another service still runs with this account.
-        [ "$(getent passwd "$account" | cut -d: -f5)" != "$ACCOUNT_COMMENT" ] ||
-            grep -qsx "User=$account" "$UNIT_DIR"/*.service || grep -Fqx -- "$account" <<< "$(systemctl show --property=User --value '*.service')" ||
+        if [ "$(getent passwd "$account" | cut -d: -f5)" == "$ACCOUNT_COMMENT" ] && ! grep -qsx "User=$account" "$UNIT_DIR"/*.service &&
+            ! grep -Fqx -- "$account" <<< "$(systemctl show --property=User --value '*.service')"; then
+            # The number of a deleted group can go to the next account, which could then open the folder.
+            [ "$(stat -c %G "$folder" 2> /dev/null)" != "$(id -gn "$account")" ] || echo "  sudo chgrp root \"$folder\""
             echo "  sudo userdel $account"
+        fi
     fi
     [ -z "${volumes// /}" ] || echo "  sudo docker volume rm ${volumes% }"
     [ -z "$image" ] || echo "  sudo docker rmi $image"

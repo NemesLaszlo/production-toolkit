@@ -80,9 +80,9 @@ list() {
     done
 }
 
-# Ends with 1 when the service does not work, so that a script can ask too.
+# Ends with 1 when the service does not work, and with 2 when its health address could not be asked, so that a script can ask too.
 status() {
-    local now url="" config memory
+    local now url="" config memory works=0
     now=$(state "$NAME")
     config=$(unit_note "$NAME" Source)
     echo "$NAME is $now"
@@ -105,11 +105,12 @@ status() {
             echo "  Health:       $url"
         elif [ ! -r "$config" ] && [ "$(id -u)" -ne 0 ]; then
             echo "  Health:       only root can read the settings. Run it with sudo"
+            works=2
         fi
     fi
     echo "  Settings:     $config"
     echo "  Log:          sudo $TOOLKIT_COMMAND logs $NAME"
-    case "$now" in running | waiting | working) ;; *) return 1 ;; esac
+    case "$now" in running | waiting | working) return "$works" ;; *) return 1 ;; esac
 }
 
 history() {

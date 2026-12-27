@@ -48,7 +48,7 @@ Only root and the account of the service can open `/opt/my-app`, so `cd /opt/my-
 | `status=203/EXEC` | The program cannot be started. The execute right is missing (`chmod +x`), the `#!` line names an interpreter that is not there or ends with a Windows line ending (`sed -i 's/\r$//' file`), the program is for another processor, or SELinux forbids it (`sudo restorecon -R /opt/my-app`) |
 | `status=200/CHDIR` | The account cannot open the folder. Usually it is below `/home` |
 | "Only root can open /opt/my-app" | The folder is closed for other users, [on purpose](linux.md#where-to-put-the-application). Run the command with `sudo` |
-| "The account ... cannot open /opt/my-app" | Another application has closed this folder for itself. Give the new one [a folder of its own](linux.md#where-to-put-the-application), or let both run with the same account |
+| "The account ... cannot open /opt/my-app" | A folder on the way is closed for this account, often because another application has closed it for itself. The message names the folder, its group and the command that helps. Mostly the answer is [a folder of its own](linux.md#where-to-put-the-application) for each application |
 | `status=226/NAMESPACE` | A `WRITABLE_PATH` was deleted. Install again |
 | "Read-only file system" | The program writes outside of its folders. Add a `WRITABLE_PATH`, or use the path in `STATE_DIRECTORY` |
 | "Permission denied" on port 80 or 443 | `ALLOW_LOW_PORTS=yes`, or better a [reverse proxy](reverse-proxy.md) |

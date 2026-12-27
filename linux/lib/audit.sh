@@ -39,11 +39,20 @@ audit_secret_file() { # <file>
 # audit_readers <folder with the program> <folder of the application> <account> [ACCOUNT of service.conf]: whether every user of the server can
 # read the program. The folders above count too.
 audit_readers() {
-    local program why=()
+    local program group others why=()
     [ "$3" != root ] || return 0
     program=$(realpath "$1")
     case "$(open_for_all "$program")" in
-        no) ok "Only root and the account $3 can read the program" ;;
+        no)
+            group=$(stat -Lc %g "$2")
+            others=$({ getent group "$group" | cut -d: -f4 | tr , '\n'; getent passwd | awk -F: -v group="$group" '$4 == group { print $1 }'; } |
+                sort -u | grep -vxF -e "" -e root -e "$3" | paste -sd' ' || true)
+            if [ -z "$others" ]; then
+                ok "Only root and the account $3 can read the program"
+            else
+                look "Not only root and the account $3 can read the program, but also others in the group $(stat -Lc %G "$2"): $others" \
+                    "Fine when they should. Otherwise take them out of this group"
+            fi ;;
         yes)
             mapfile -t why < <(why_open "$program" "$2" "$3" "${4:-}")
             [ "${#why[@]}" -gt 0 ] || why=("Run: $(close_command "$2" "$3")"

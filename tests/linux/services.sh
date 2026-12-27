@@ -209,7 +209,7 @@ test_update_from_a_pipeline_can_only_choose_the_version() {
 
 # The whole way of somebody who starts: new, check, install, update, audit, uninstall, with a name and never with a path.
 test_program_from_new_to_uninstall_by_name() {
-    trap 'set +e; "$UNINSTALL" --name ptk-first > /dev/null 2>&1; userdel ptk-first 2> /dev/null; userdel ptk-between 2> /dev/null; rm -rf /opt/ptk-first /var/lib/ptk-first' EXIT
+    trap 'set +e; "$UNINSTALL" --name ptk-first > /dev/null 2>&1; userdel ptk-between 2> /dev/null; userdel ptk-first 2> /dev/null; rm -rf /opt/ptk-first /var/lib/ptk-first "$ROOT/ptk-second"' EXIT
     local dir=/opt/ptk-first version out command number
     cd /
     refuse 2 "toolkit.sh new ptk-first" "$TOOLKIT" install ptk-first
@@ -229,7 +229,14 @@ test_program_from_new_to_uninstall_by_name() {
     echo 'raise SystemExit(3)' > "$dir/releases/1355/server.py"
     chmod -R a+rX,go-w "$dir/releases"
 
+    # Whoever has a strict umask starts with folders that only root can open. The installation lets the account in, but not below.
+    chmod 750 "$dir" "$dir/releases"
+    refuse 2 "Run: sudo chmod o+rx \"$dir/releases\"" "$TOOLKIT" check ptk-first
+    chmod 755 "$dir/releases"
     expect "All checks passed for ptk-first" "$TOOLKIT" check ptk-first
+    chmod 755 "$dir"
+    expect "All checks passed for ptk-first" "$TOOLKIT" check ptk-first
+    [ "$(stat -c '%U %G %a' "$dir")" == "root root 755" ] || die "check has closed the folder"
     ! systemctl cat ptk-first > /dev/null 2>&1 || die "check has installed it"
     expect "WorkingDirectory=$dir/releases/1.0.0" "$TOOLKIT" show ptk-first
     expect "Closing $dir: only root and the account ptk-first can open it now" "$TOOLKIT" install ptk-first
@@ -239,7 +246,7 @@ test_program_from_new_to_uninstall_by_name() {
     ! foreign_can_read "$dir/releases/v1.1-rc.1/server.py" || die "another user can read the next version"
     expect "http://127.0.0.1:18095/ answers" "$TOOLKIT" status ptk-first
     # Whoever forgets sudo must not read that the file is gone.
-    expect "Health:       only root can read the settings. Run it with sudo" as_foreigner "$TOOLKIT" status ptk-first
+    refuse 2 "Health:       only root can read the settings. Run it with sudo" as_foreigner "$TOOLKIT" status ptk-first
     for command in show check install audit update; do
         refuse 2 "Only root can open $dir. Run it with sudo." as_foreigner "$TOOLKIT" "$command" ptk-first v1.1-rc.1
     done
@@ -249,8 +256,20 @@ test_program_from_new_to_uninstall_by_name() {
     refuse 2 "or let it run with the account that can open this one: ACCOUNT=ptk-first" "$INSTALL" --config "$dir/second.conf" --check
     echo ACCOUNT=ptk-first >> "$dir/second.conf"
     expect "All checks passed" "$INSTALL" --config "$dir/second.conf" --check
+    # The same for a service in a folder of its own that starts in this one
+    printf '%s\n' NAME=ptk-second TYPE=program COMMAND=/bin/sleep WORKING_FOLDER="$dir/releases/1.0.0" > "$(app ptk-second)/service.conf"
+    refuse 2 "or let it run with the account that can open this one: ACCOUNT=ptk-first" "$INSTALL" --config "$ROOT/ptk-second/service.conf" --check
     out=$("$TOOLKIT" audit ptk-first 2>&1) || true
     [[ "$out" == *"ok    Only root and the account ptk-first can read the program"* ]] || die "$out"
+    useradd --system --user-group --groups ptk-first ptk-between
+    out=$("$TOOLKIT" audit ptk-first 2>&1) || true
+    [[ "$out" == *"but also others in the group ptk-first: ptk-between"* ]] || die "$out"
+    # Another account for the service that is installed: the folder is its own, and only has to change hands.
+    rm "$dir/second.conf"
+    echo ACCOUNT=ptk-between >> "$dir/service.conf"
+    gpasswd -d ptk-between ptk-first > /dev/null
+    refuse 2 "run: sudo chgrp ptk-between \"$dir\"" "$TOOLKIT" check ptk-first
+    sed -i /ACCOUNT=/d "$dir/service.conf"
     expect "./releases/1.0.0" "$TOOLKIT" status
     expect "ptk-first is running" "$TOOLKIT" update ptk-first v1.1-rc.1
     expect "v1.1-rc.1" curl -fsS http://127.0.0.1:18095/
@@ -278,18 +297,17 @@ test_program_from_new_to_uninstall_by_name() {
     expect "ptk-first is running" "$TOOLKIT" status ptk-first
     sed -i /COMAND/d "$dir/service.conf"
     expect "Listening on port" "$TOOLKIT" logs ptk-first
-    expect "was removed" "$TOOLKIT" uninstall ptk-first
+    expect "sudo chgrp root \"$dir\"" "$TOOLKIT" uninstall ptk-first
     [ -f "$dir/data/visits.txt" ] || die "the data is gone"
     refuse 2 "ptk-first is not installed" "$TOOLKIT" restart ptk-first
     expect "  removed  ./releases/v1.1-rc.1" "$TOOLKIT" history ptk-first
     refuse 2 "Only root can open $dir. Run it with sudo." as_foreigner "$TOOLKIT" show ptk-first
     # The account was deleted, as uninstall says, and the folder is still closed for its number. It can be installed again, and gets another number.
     number=$(id -g ptk-first)
-    useradd --system --user-group ptk-between
     userdel ptk-first
-    # Closed for somebody who exists: this must not pass with the rights of that group.
+    # Open for a group that exists: it stays as it is, and nobody is told to open it for everybody.
     chgrp ptk-between "$dir"
-    refuse 2 "The first installation closes it again" "$TOOLKIT" check ptk-first
+    refuse 2 "The group ptk-between can open $dir" "$TOOLKIT" check ptk-first
     chgrp "$number" "$dir"
     expect "ptk-first is running" "$TOOLKIT" install ptk-first
     [ "$(id -g ptk-first)" -ne "$number" ] || die "the new account has the old number, so this proves nothing"
@@ -314,6 +332,8 @@ test_program_working_folder_must_not_be_writable_for_others() {
     expect "All checks passed" "$INSTALL" --config "$dir/service.conf" --check
     chown nobody "$dir/releases/1.0.0/module.py"
     expect "$dir/releases/1.0.0/module.py" "$INSTALL" --config "$dir/service.conf" --check
+    # Not root:root, which would take a closed folder away from the account.
+    expect "sudo chown root <path>" "$INSTALL" --config "$dir/service.conf" --check
 }
 
 test_update_changes_the_version_only_where_it_is_one() {
@@ -355,7 +375,8 @@ test_update_changes_the_version_only_where_it_is_one() {
 
 # A service that was installed before the toolkit closed folders: it stays as it is, and audit says what to do.
 test_program_folder_that_is_open_stays_open_until_somebody_closes_it() {
-    trap 'remove_app ptk-open; rm -f /etc/nginx/ptk-open.conf /etc/nginx/ptk-open2.conf /usr/lib/systemd/system/ptk-reader.service "$ROOT/ptk-link"' EXIT
+    trap 'remove_app ptk-open; rm -f /etc/nginx/ptk-open.conf /etc/nginx/ptk-open2.conf "$ROOT/ptk-link"
+        rm -rf /usr/lib/systemd/system/ptk-reader.service /etc/systemd/system/ptk-reader.service.d; systemctl daemon-reload' EXIT
     local dir out command
     dir=$(app ptk-open TYPE=program COMMAND=python3 ARGUMENT=-m ARGUMENT=http.server ARGUMENT=--bind ARGUMENT=127.0.0.1 ARGUMENT=18097 \
         WORKING_FOLDER=./releases/1.0.0 HEALTH_URL=http://127.0.0.1:18097/)
@@ -377,10 +398,20 @@ test_program_folder_that_is_open_stays_open_until_somebody_closes_it() {
     [[ "$out" != *Closing* ]] || die "an update has closed the folder: $out"
     foreign_can_read "$dir/releases/1.0.0/index.html" || die "an update has closed the folder without a word"
     # The service of a package, with another account
-    printf '%s\n' '[Service]' User=daemon "ExecStart=/bin/cat \"$dir/releases/1.0.0/index.html\"" > /usr/lib/systemd/system/ptk-reader.service
+    printf '%s\n' '[Service]' "ExecStart=/bin/cat \"$dir/releases/1.0.0/index.html\"" > /usr/lib/systemd/system/ptk-reader.service
+    mkdir -p /etc/systemd/system/ptk-reader.service.d
+    printf '%s\n' '[Service]' 'User = daemon' > /etc/systemd/system/ptk-reader.service.d/user.conf
+    systemctl daemon-reload
     out=$(audit 1 ptk-open)
     [[ "$out" == *"/usr/lib/systemd/system/ptk-reader.service"* && "$out" != *"sudo chgrp"* ]] || die "$out"
-    rm /usr/lib/systemd/system/ptk-reader.service
+    # The other way round: the account is in the first file, and the path in the one that was added
+    printf '%s\n' '[Service]' DynamicUser=yes ExecStart=/bin/true > /usr/lib/systemd/system/ptk-reader.service
+    printf '%s\n' '[Service]' "ReadOnlyPaths=$dir" > /etc/systemd/system/ptk-reader.service.d/user.conf
+    systemctl daemon-reload
+    out=$(audit 1 ptk-open)
+    [[ "$out" == *"/etc/systemd/system/ptk-reader.service.d/user.conf"* ]] || die "$out"
+    rm -r /usr/lib/systemd/system/ptk-reader.service /etc/systemd/system/ptk-reader.service.d
+    systemctl daemon-reload
     # What it prints closes the gap, and the application goes on.
     out=$(audit 1 ptk-open)
     command=$(sed -n 's/^ *Run: sudo \(chgrp .*\)/\1/p' <<< "$out")
@@ -400,7 +431,7 @@ job() { app "$1" TYPE=program COMMAND=/bin/true "SCHEDULE=daily 03:00" "${@:2}";
 # Where closing the folder would take something away, or change nothing, the installer leaves it open and says why. The audit says the same, and
 # gives the command only when it is right.
 test_program_folder_that_the_installer_does_not_close() {
-    trap 'set +e; umount "$ROOT/ptk-disk"; for dir in chosen folder owner far disk; do remove_app "ptk-$dir"; done
+    trap 'set +e; umount "$ROOT/ptk-readonly"; for dir in chosen folder owner far readonly; do remove_app "ptk-$dir"; done
         "$UNINSTALL" --name ptk-named > /dev/null; userdel ptk-named; rm -rf "$ROOT/ptk-elsewhere" "$ROOT/ptk-bin"' EXIT
     local dir out
     dir=$(job ptk-chosen ACCOUNT=nobody)
@@ -412,7 +443,7 @@ test_program_folder_that_the_installer_does_not_close() {
     chgrp "$(id -gn nobody)" "$dir"
     chmod 750 "$dir"
     out=$(audit 1 ptk-chosen)
-    [[ "$out" == *"ok    Only root and the account nobody can read the program"* ]] || die "$out"
+    [[ "$out" != *"FIX   Every user"* && "$out" == *"nly root and the account nobody can read the program"* ]] || die "$out"
     # No answer is no good answer.
     mkdir "$ROOT/ptk-bin"
     script "$ROOT/ptk-bin/setpriv" <<< 'exit 1'
@@ -429,14 +460,18 @@ test_program_folder_that_the_installer_does_not_close() {
 
     # Another user puts the versions there, and another service is in the folder that is not installed yet.
     dir=$(job ptk-owner)
-    mkdir "$dir/releases"
-    chown daemon "$dir/releases"
+    mkdir -p "$dir/releases/1.0.0"
+    chown daemon "$dir/releases/1.0.0"
     printf '%s\n' NAME=ptk-second TYPE=program COMMAND=/bin/true > "$dir/second.conf"
-    expect "$dir/releases belongs to daemon" install_app ptk-owner
+    expect "$dir/releases/1.0.0 belongs to daemon" install_app ptk-owner
     foreign_can_read "$dir/service.conf" || die "it closed the folder for daemon"
     out=$(audit 1 ptk-owner)
-    [[ "$out" == *"$dir/releases belongs to daemon"* && "$out" != *"sudo chgrp"* ]] || die "$out"
-    chown root "$dir/releases"
+    [[ "$out" == *"$dir/releases/1.0.0 belongs to daemon"* && "$out" != *"sudo chgrp"* ]] || die "$out"
+    chown root "$dir/releases/1.0.0"
+    "$UNINSTALL" --name ptk-owner > /dev/null
+    chgrp daemon "$dir"
+    expect "The group daemon can open $dir" install_app ptk-owner
+    chgrp root "$dir"
     "$UNINSTALL" --name ptk-owner > /dev/null
     expect "$dir/second.conf" install_app ptk-owner
     foreign_can_read "$dir/service.conf" || die "it closed the folder for the second service"
@@ -448,12 +483,16 @@ test_program_folder_that_the_installer_does_not_close() {
     [[ "$out" == *"can still read $ROOT/ptk-elsewhere"*"The program is not in $dir"* ]] || die "$out"
     out=$(audit 1 ptk-far)
     [[ "$out" == *"The program is not in $dir"* && "$out" != *"sudo chgrp"* ]] || die "$out"
+    script "$ROOT/ptk-elsewhere/tool" <<< 'true'
+    sed -i -e /WORKING_FOLDER/d -e "s|^COMMAND=.*|COMMAND=$ROOT/ptk-elsewhere/tool|" "$dir/service.conf"
+    out=$(audit 1 ptk-far)
+    [[ "$out" == *"can read the program in $ROOT/ptk-elsewhere"* ]] || die "$out"
 
     # A disk that does not let the rights be changed
-    dir=$(job ptk-disk)
+    dir=$(job ptk-readonly)
     mount --bind "$dir" "$dir"
     mount -o remount,bind,ro "$dir"
-    expect "NOTE: $dir could not be closed" install_app ptk-disk
+    expect "NOTE: $dir could not be closed" install_app ptk-readonly
 }
 
 # The disk of the application can be another one than the disk of the system.
@@ -598,7 +637,7 @@ test_update_check_that_fails_leaves_the_old_version_running() {
     refuse 2 "Other users can change what this service runs" install_app ptk-check
     chmod 755 "$dir"
     chmod o-x "$dir/app"
-    refuse 2 "cannot run $dir/app" install_app ptk-check
+    refuse 2 "cannot open $dir/app" install_app ptk-check
     [ "$(systemctl show -p MainPID --value ptk-check)" == "$pid" ] || die "the service was restarted"
 }
 

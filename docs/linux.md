@@ -17,7 +17,7 @@ Run them in the folder of the toolkit, for example `/opt/production-toolkit`. `m
 | `sudo ./toolkit.sh install my-app` | Installs it, or applies a change of `service.conf` |
 | `sudo ./toolkit.sh update my-app 1.1.0` | Writes the version into `service.conf`, or into the Compose file, and installs. When that fails, the file names the old version again |
 | `sudo ./toolkit.sh audit my-app` | Shows what the service and the server still need for production, and changes nothing |
-| `sudo ./toolkit.sh status` | All services. With a name, one of them; the exit code is 1 when it does not work |
+| `sudo ./toolkit.sh status` | All services. With a name, one of them; the exit code is 1 when it does not work, and 2 when only root can read its settings, so that its health address was not asked. Then run it with `sudo` |
 | `sudo ./toolkit.sh logs my-app -f` | Follows the log. Without `-f`, the last 100 lines |
 | `sudo ./toolkit.sh history my-app` | When which version was installed, by whom, and how it ended |
 | `sudo ./toolkit.sh restart my-app` | Also `stop` and `start`. For a job, `start` runs it now |
