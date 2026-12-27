@@ -123,7 +123,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "tar.exe ended with $LASTEXITCODE" }
     # Once more, because the program goes on while tar.exe reads.
     Assert-NoLink $Folder
-    $file = "$Target\$(Get-Date -Format yyyy-MM-dd-HHmmss).zip"
+    # A second backup within the same second waits for the next one.
+    while (Test-Path -LiteralPath ($file = "$Target\$(Get-Date -Format yyyy-MM-dd-HHmmss).zip")) { Start-Sleep -Milliseconds 200 }
     Move-Item -LiteralPath $new $file
     # Only now, so that there is always one that is complete. And only files with a name from above.
     Get-ChildItem -LiteralPath $Target -Filter *.zip | Where-Object { $_.Name -match '\A\d{4}-\d\d-\d\d-\d{6}\.zip\z' } |

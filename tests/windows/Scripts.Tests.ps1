@@ -671,7 +671,7 @@ Describe 'By hand' {
             $result.Output | Should -Not -BeLike '*hidden*'
             $calls -join ' ' | Should -Be '/ping/hidden?status=up&msg=OK /ping/hidden?status=up&msg=OK'
         } finally { $listener.Close() }
-        # Nobody answers any more. The backup is complete all the same.
+        # Nobody answers any more. The backup is complete all the same. And it gets another name, also within the same second.
         $before = @(Get-ChildItem $target).Count
         $result = Invoke-Backup "$folder\data" "${server}ping/hidden"
         $result.Code | Should -Be 0 -Because $result.Output
