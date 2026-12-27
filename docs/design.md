@@ -113,6 +113,7 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | `tests/linux/run-in-docker.sh` | Docker | Both of the above in throwaway machines with Ubuntu, Debian and Rocky Linux. Also `examples/production`: install, back up, lose the data, restore |
 | `tests/windows/Config.Tests.ps1`, `Run.Tests.ps1` | Windows | `service.conf`, the runner |
 | `tests/windows/Scripts.Tests.ps1` | Windows | The real scripts from `new` to `uninstall`, with stand-ins for Task Scheduler, IIS and Docker. Installs nothing |
+| `tests/windows/helpers.ps1`, `guide.ps1`, `stubs.ps1` | Windows | No tests: what several of these files share, the commands out of a guide, and the stand-ins |
 | `tests/windows/Services.Tests.ps1` | Windows, administrator | The same as for Linux, plus native services, accounts with a password, and an update over SSH |
 | `tests/windows/Iis.Tests.ps1` | Windows Server, administrator | [IIS](reverse-proxy.md#tests) as a reverse proxy |
 | `tests/windows/IisApp.Tests.ps1` | Windows Server, administrator | [Applications in IIS](deploy/iis.md): install, update, rollback, certificate, uninstall |

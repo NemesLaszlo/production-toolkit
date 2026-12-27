@@ -4,8 +4,8 @@
 BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
+    . (Join-Path $PSScriptRoot 'helpers.ps1')
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
-    $exe = (Get-Process -Id $PID).Path
     # Not the TestDrive, because a program that still runs in it would keep Pester from deleting it.
     # Not $env:TEMP either: it can hold a short name such as RUNNER~1, and the scripts name the same folder in full.
     $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "Temp\ptk scripts $PID"
@@ -15,67 +15,49 @@ BeforeAll {
     $null = New-Item -ItemType Directory $copy, $stubs, "$apps\production-toolkit" -Force
     Copy-Item "$repo\windows", "$repo\by-hand", "$repo\toolkit.ps1" $copy -Recurse
     # Windows sets the variable ProgramFiles anew for every process. So the copy of lib.ps1 changes it, before it does anything else.
-    $lib = "`$env:ProgramFiles = '$apps'`n" + [System.IO.File]::ReadAllText("$copy\windows\lib.ps1") + "`n" + [System.IO.File]::ReadAllText("$PSScriptRoot\stubs.ps1")
-    [System.IO.File]::WriteAllText("$copy\windows\lib.ps1", $lib)
+    Write-File "$copy\windows\lib.ps1" "`$env:ProgramFiles = '$apps'`n$(Read-File "$copy\windows\lib.ps1")`n$(Read-File "$PSScriptRoot\stubs.ps1")"
     # shared.ps1 has its own functions after those. These two would change the accounts of this computer.
     Add-Content "$copy\by-hand\windows\shared.ps1" @(
-        'function New-ProgramAccount([string]$Name) { [System.IO.File]::WriteAllText((Get-StubFile ''account''), $AccountMarker) }'
+        'function New-ProgramAccount([string]$Name) { Write-Stub ''account'' $AccountMarker }'
         'function Add-BatchRight([string]$Sid) { [System.IO.File]::AppendAllText((Get-StubFile ''rights''), "$Sid ") }'
     )
     $env:PTK_STUBS = $stubs
-    # The tests stop and name the same processes as the stubs, so they take these functions from there.
-    $script = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\stubs.ps1", [ref]$null, [ref]$null)
-    foreach ($function in $script.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -match '-Stub(File|Process)$' }, $false)) {
-        . ([scriptblock]::Create($function.Extent.Text))
-    }
-    # A free one, so that two versions of PowerShell can run these tests at the same time.
-    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
-    $listener.Start()
-    $script:port = $listener.LocalEndpoint.Port
-    $listener.Stop()
+    # The tests use the same files as the stubs, so they take these functions from there.
+    . (Get-ScriptFunction "$PSScriptRoot\stubs.ps1" '-Stub')
+    $script:port = Get-FreePort
 
-    function Start-Toolkit([string[]]$Arguments) {
-        return Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$copy\toolkit.ps1") + $Arguments)
-    }
-    # A script of by-hand\windows
-    function Invoke-ByHand([string]$Script, [string[]]$Arguments, [int]$Code = 0) {
-        $result = Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$copy\by-hand\windows\$Script") + $Arguments)
+    # Runs a script of the copy, which has to end with this exit code and without an error of PowerShell. Returns its output.
+    function Invoke-Copy([string]$Script, [string[]]$Arguments, [int]$Code) {
+        $result = Invoke-Script "$copy\$Script" $Arguments
         $result.Code | Should -Be $Code -Because "$Script $Arguments`: $($result.Output) $($result.Error)"
         $result.Error | Should -BeNullOrEmpty
         return $result.Output
     }
-    function Invoke-Toolkit([string[]]$Arguments, [int]$Code = 0) {
-        $result = Start-Toolkit $Arguments
-        $result.Code | Should -Be $Code -Because "$Arguments`: $($result.Output) $($result.Error)"
-        $result.Error | Should -BeNullOrEmpty
-        return $result.Output
-    }
+    function Invoke-Toolkit([string[]]$Arguments, [int]$Code = 0) { return Invoke-Copy 'toolkit.ps1' $Arguments $Code }
+    function Invoke-ByHand([string]$Script, [string[]]$Arguments, [int]$Code = 0) { return Invoke-Copy "by-hand\windows\$Script" $Arguments $Code }
     # Whether the server passes depends on the computer, so the exit code does not count.
     function Get-Audit([string]$Name) {
-        $result = Start-Toolkit 'audit', $Name
+        $result = Invoke-Script "$copy\toolkit.ps1" 'audit', $Name
         $result.Error | Should -BeNullOrEmpty
         return $result.Output
     }
-    function Get-Lock([string]$Name) {
-        return New-Object System.IO.FileStream("$apps\production-toolkit\$Name.lock", [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    function Get-Lock([string]$File) {
+        return New-Object System.IO.FileStream($File, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
     }
-    # Asks until it gets the answer, for at most 30 seconds. Returns the last one.
-    function Wait-Answer([scriptblock]$Ask, [string]$Answer) {
-        $end = [DateTime]::UtcNow.AddSeconds(30)
-        do {
-            $now = try { "$(& $Ask)" } catch { "$_" }
-            if ($now -eq $Answer) { break }
-            Start-Sleep -Milliseconds 200
-        } while ([DateTime]::UtcNow -lt $end)
-        return $now
-    }
-    function Edit-File([string]$File, [string]$Old, [string]$New) { [System.IO.File]::WriteAllText($File, [System.IO.File]::ReadAllText($File).Replace($Old, $New)) }
+    # What the program of app.cs says, which is its version
+    function Get-Answer { return (Invoke-WebRequest "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 5).Content }
+    # It can take a moment until the program is there again.
+    function Wait-Version([string]$Version) { Wait-Answer { try { Get-Answer } catch { "$_" } } $Version 30 }
+    function Edit-File([string]$File, [string]$Old, [string]$New) { Write-File $File (Read-File $File).Replace($Old, $New) }
 }
 
 AfterAll {
     foreach ($file in Get-ChildItem "$stubs\*.pid") { Stop-StubProcess $file.BaseName }
     # A program that was just stopped can hold its folder for a moment.
-    $null = Wait-Answer { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue; Test-Path $root } 'False'
+    for ($try = 0; $try -lt 60 -and (Test-Path $root); $try++) {
+        if ($try) { Start-Sleep -Milliseconds 500 }
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
     $env:PTK_STUBS = $null
 }
 
@@ -83,14 +65,7 @@ Describe 'A program' {
     BeforeAll {
         $script:folder = "$apps\kit"
         $script:config = "$folder\service.conf"
-        foreach ($version in '1.0.0', '1.1.0', '1.2.0') {
-            $release = "$folder\releases\$version"
-            $null = New-Item -ItemType Directory $release -Force
-            Set-Content "$release\version.txt" $version
-            $null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$release\app.exe" "$PSScriptRoot\app.cs"
-        }
-        function Get-Answer { return (Invoke-WebRequest http://127.0.0.1:$port/ -UseBasicParsing -TimeoutSec 5).Content }
-        function Get-Reader([string]$Path) { return @((Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }) }
+        New-ProgramRelease $folder
     }
 
     It 'is created, checked and installed' {
@@ -109,7 +84,7 @@ Describe 'A program' {
     It 'is updated, and a broken version is taken back' {
         $null = Invoke-Toolkit 'update', 'kit', '1.1.0'
         Get-Answer | Should -Be '1.1.0'
-        $before = [System.IO.File]::ReadAllText($config)
+        $before = Read-File $config
         # As long as service.conf names the version that does not run, nobody else may install from it.
         $watch = [hashtable]::Synchronized(@{ Go = $true; Seen = 0; Open = 0 })
         $shell = [powershell]::Create().AddScript({
@@ -137,10 +112,10 @@ Describe 'A program' {
         Edit-File $config 'releases/1.1.0' 'releases/app-1.1.0.exe'
         Invoke-Toolkit @('update', 'kit', '1.2.0') 2 | Should -BeLike '*has to be a version*service.conf, line *'
         Get-Answer | Should -Be '1.1.0'
-        [System.IO.File]::WriteAllText($config, $before)
+        Write-File $config $before
         Invoke-Toolkit @('update', 'kit', '9.9.9') 2 | Should -BeLike '*releases\9.9.9*does not exist*'
-        [System.IO.File]::ReadAllText($config) | Should -BeExactly $before
-        Wait-Answer { Get-Answer } '1.1.0' | Should -Be '1.1.0'
+        Read-File $config | Should -BeExactly $before
+        Wait-Version '1.1.0'
     }
 
     It 'keeps its folder as it is at an update, and the audit says when every user can read it' {
@@ -155,25 +130,25 @@ Describe 'A program' {
     }
 
     It 'comes back also when its log cannot be shown' {
-        Set-Content "$stubs\unreadable" ''
-        try { Invoke-Toolkit @('update', 'kit', '1.2.0') 1 | Should -BeLike '*could not be read: this log is broken*Putting the previous version back*' } finally { Remove-Item "$stubs\unreadable" }
-        Wait-Answer { Get-Answer } '1.1.0' | Should -Be '1.1.0'
+        Write-Stub 'unreadable' ''
+        try { Invoke-Toolkit @('update', 'kit', '1.2.0') 1 | Should -BeLike '*could not be read: this log is broken*Putting the previous version back*' } finally { Remove-Stub 'unreadable' }
+        Wait-Version '1.1.0'
     }
 
     It 'is not installed with a lock that nobody holds' {
         $call = "& '$copy\windows\install.ps1' -Config '$config' -HeldLock"
         foreach ($lock in '$null', '$true', "([System.IO.File]::OpenRead('$config'))") {
-            $result = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', "$call $lock; exit `$LASTEXITCODE")
+            $result = Invoke-Code "$call $lock; exit `$LASTEXITCODE"
             $result.Code | Should -Be 2 -Because "$lock`: $($result.Output) $($result.Error)"
             $result.Output | Should -BeLike '*this is not the open lock of kit*'
         }
     }
 
     It 'says that nothing was changed when service.conf cannot be written' {
-        $before = [System.IO.File]::ReadAllText($config)
+        $before = Read-File $config
         Set-ItemProperty $config IsReadOnly $true
         try { Invoke-Toolkit @('update', 'kit', '1.0.0') 2 | Should -Not -BeLike '*version from before*' } finally { Set-ItemProperty $config IsReadOnly $false }
-        [System.IO.File]::ReadAllText($config) | Should -BeExactly $before
+        Read-File $config | Should -BeExactly $before
         Get-ChildItem "$apps\production-toolkit\*.lock" | Should -BeNullOrEmpty
     }
 
@@ -183,7 +158,7 @@ Describe 'A program' {
         @{ Command = 'uninstall'; Lock = 'kit.install'; Message = '*An installation of kit runs*' }
         @{ Command = 'update'; Lock = 'kit.update'; Message = '*another deployment runs*' }
     ) {
-        $stream = Get-Lock $Lock
+        $stream = Get-Lock "$apps\production-toolkit\$Lock.lock"
         try { Invoke-Toolkit (@($Command, 'kit') + @(if ($Command -eq 'update') { '1.0.0' })) 2 | Should -BeLike $Message } finally { $stream.Dispose() }
     }
 
@@ -224,8 +199,8 @@ Describe 'A program' {
 }
 
 Describe 'Without administrator rights' {
-    BeforeAll { Set-Content "$stubs\user" '' }
-    AfterAll { Remove-Item "$stubs\user" }
+    BeforeAll { Write-Stub 'user' '' }
+    AfterAll { Remove-Stub 'user' }
 
     It 'nothing is created in Program Files' {
         Invoke-Toolkit @('new', 'mine', '-Program', 'app.exe') 2 | Should -BeLike '*mine needs administrator rights*Run as administrator*'
@@ -236,11 +211,9 @@ Describe 'Without administrator rights' {
         $folder = "$root\own\mine"
         Invoke-Toolkit 'new', 'mine', '-Program', 'app.exe', '-Folder', $folder | Should -BeLike "*Created $folder\service.conf*"
         Get-ChildItem $folder -Name | Should -Be 'mine.env', 'service.conf'
-        $acl = Get-Acl "$folder\mine.env"
-        $acl.AreAccessRulesProtected | Should -BeTrue
-        $rules = foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { "$($rule.IdentityReference) $($rule.FileSystemRights)" }
-        $rules | Sort-Object | Should -Be (@('S-1-5-18 FullControl', 'S-1-5-19 Read, Synchronize', 'S-1-5-32-544 FullControl',
-                "$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) Modify, Synchronize") | Sort-Object)
+        (Get-Acl "$folder\mine.env").AreAccessRulesProtected | Should -BeTrue
+        $rules = foreach ($rule in Get-Rule "$folder\mine.env") { "$($rule.IdentityReference) $($rule.FileSystemRights)" }
+        $rules | Sort-Object | Should -Be ('S-1-5-18 FullControl', 'S-1-5-19 Read, Synchronize', 'S-1-5-32-544 FullControl', "$(Get-MySid) Modify, Synchronize" | Sort-Object)
     }
 }
 
@@ -251,11 +224,11 @@ Describe 'A job' {
         [System.IO.File]::WriteAllLines("$apps\job\service.conf", [string[]]('NAME=job', 'TYPE=program', 'COMMAND=./releases/1.0.0/app.exe', 'SCHEDULE=weekly Mon,Thu 03:00'))
         Invoke-Toolkit 'install', 'job' | Should -BeLike '*Next run: tomorrow*'
         Invoke-Toolkit 'start', 'job' | Should -BeLike '*job runs now*'
-        Wait-Answer { $null -eq (Get-StubProcess 'job') } 'True' | Should -Be 'True'
+        Wait-Answer { $null -eq (Get-StubProcess 'job') } 'True' 30
         $plan = "$apps\production-toolkit\job\service.json"
-        $json = [System.IO.File]::ReadAllText($plan) | ConvertFrom-Json
+        $json = Read-File $plan | ConvertFrom-Json
         $json.Schedule = [pscustomobject]@{ Days = $json.Schedule.Days; Time = $json.Schedule.Time; Kind = $json.Schedule.Kind }
-        [System.IO.File]::WriteAllText($plan, ($json | ConvertTo-Json -Depth 5))
+        Write-File $plan ($json | ConvertTo-Json -Depth 5)
         $audit = Get-Audit 'job'
         $audit | Should -BeLike '*ok    What is installed is what service.conf says*ok    The job ran without an error the last time*'
         $audit | Should -Not -BeLike '*Only a person*'
@@ -276,11 +249,11 @@ Describe 'A site in IIS' {
     It 'can be removed with a second try, and an unfinished one is no version to go back to' {
         $null = Invoke-Toolkit 'new', 'site', '-Site', 'releases\1.2.0', '-HostName', 'app.example.test', '-Data', 'data'
         Edit-File "$folder\service.conf" 'HEALTH_TIMEOUT=60' 'HEALTH_TIMEOUT=4'
-        Set-Content "$stubs\broken" ''
+        Write-Stub 'broken' ''
         Invoke-Toolkit @('install', 'site') 1 | Should -BeLike "*could not be removed completely*toolkit.ps1' uninstall site*"
         Invoke-Toolkit @('install', 'site') 2 | Should -BeLike "*did not come to its end*toolkit.ps1' uninstall site*"
         Invoke-Toolkit @('uninstall', 'site') 1 | Should -BeLike "*was not removed completely*toolkit.ps1' uninstall site*"
-        Remove-Item "$stubs\broken"
+        Remove-Stub 'broken'
         Invoke-Toolkit 'uninstall', 'site' | Should -BeLike '*a note of this stub*site was removed*'
         Invoke-Toolkit 'history', 'site' | Should -BeLike '*failed, and it was not removed completely*not removed completely*removed  *'
     }
@@ -291,8 +264,8 @@ Describe 'A site in IIS' {
         # Everybody can see the files of a site without a program anyway, so its folder stays open.
         $null = icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)RX'
         # Another program can have a certificate for this name. Without one of its own, the site does not come near it.
-        Set-Content "$stubs\certificate" ''
-        try { Invoke-Toolkit 'check', 'site' | Should -BeLike '*All checks passed*' } finally { Remove-Item "$stubs\certificate" }
+        Write-Stub 'certificate' ''
+        try { Invoke-Toolkit 'check', 'site' | Should -BeLike '*All checks passed*' } finally { Remove-Stub 'certificate' }
         $output = Invoke-Toolkit 'install', 'site'
         $output | Should -BeLike '*site is running at http://app.example.test*'
         $output | Should -Not -BeLike '*Closing *'
@@ -300,7 +273,7 @@ Describe 'A site in IIS' {
         Invoke-Toolkit @('update', 'site', '1.2.0') 1 | Should -BeLike '*answers with the error 500*Putting the previous version back*'
         Get-Content "$stubs\site" | Should -Be "$folder\releases\1.0.0"
         Get-Content "$apps\production-toolkit\site\variables.env" | Should -Be "DATA_FOLDER=$folder\data", 'SECRET=old'
-        [System.IO.File]::ReadAllText("$apps\production-toolkit\site\service.json") | Should -Not -BeLike '*SECRET=*'
+        Read-File "$apps\production-toolkit\site\service.json" | Should -Not -BeLike '*SECRET=*'
         Invoke-Toolkit 'stop', 'site' | Should -BeLike '*site is stopped*'
         $null = Invoke-Toolkit @('status', 'site') 1
         Invoke-Toolkit 'start', 'site' | Should -BeLike '*site is running*'
@@ -317,9 +290,9 @@ Describe 'Containers' {
         function Set-Installed([string]$Name) {
             $null = New-Item -ItemType Directory "$apps\production-toolkit\$Name\logs" -Force
             $plan = Invoke-Toolkit 'show', $Name | ConvertFrom-Json
-            if ($plan.ComposeText) { $plan.ComposeText = [System.IO.File]::ReadAllText("$apps\$Name\compose.yaml") }
-            [System.IO.File]::WriteAllText("$apps\production-toolkit\$Name\service.json", ($plan | ConvertTo-Json -Depth 5))
-            Set-Content "$stubs\$Name.task" ''
+            if ($plan.ComposeText) { $plan.ComposeText = Read-File "$apps\$Name\compose.yaml" }
+            Write-File "$apps\production-toolkit\$Name\service.json" ($plan | ConvertTo-Json -Depth 5)
+            Write-Stub "$Name.task" ''
             Set-StubProcess $Name (Get-Process -Id $PID)
             Set-Content "$apps\production-toolkit\$Name\logs\state.json" '{"State":"running","Starts":1,"ProcessId":1,"ExitCode":0,"Time":"now"}'
         }
@@ -338,11 +311,11 @@ Describe 'Containers' {
     It 'are audited, and silence is no good news' {
         Set-Installed 'box'
         Get-Audit 'box' | Should -BeLike '*What is installed is what service.conf says*FIX   None of its containers runs*'
-        Set-Content "$stubs\container" ('{"Name":"/box","User":"","Caps":null,"ReadOnly":false,"Memory":0,"Processes":null,"Privileged":false,"Network":"bridge",' +
+        Write-Stub 'container' ('{"Name":"/box","User":"","Caps":null,"ReadOnly":false,"Memory":0,"Processes":null,"Privileged":false,"Network":"bridge",' +
             '"Mounts":[{"Source":"/var/run/docker.sock"}],"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"}],"81/tcp":null}}')
         Get-Audit 'box' |
             Should -BeLike '*box runs as root*--user*rights of root*--cap-drop=ALL*own files*--read-only*processes*--pids-limit=500*memory*--memory=1g*control Docker*port 8080*'
-        Set-Content "$stubs\container" ('{"Name":"/box","User":"10001","Caps":["ALL"],"ReadOnly":true,"Memory":1073741824,"Processes":500,"Privileged":false,"Network":"bridge",' +
+        Write-Stub 'container' ('{"Name":"/box","User":"10001","Caps":["ALL"],"ReadOnly":true,"Memory":1073741824,"Processes":500,"Privileged":false,"Network":"bridge",' +
             '"Mounts":[],"Ports":{"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"8080"}]}}')
         Get-Audit 'box' |
             Should -BeLike '*ok    box runs as the user 10001*ok    box has no*ok    box cannot*ok    box can start at most 500*ok    box can use at most 1024 MB*ok    box can only be reached from this server*'
@@ -361,33 +334,27 @@ Describe 'By hand' {
         $script:folder = "$apps\tool"
         $script:address = "http://127.0.0.1:$port/"
         $null = New-Item -ItemType Directory "$folder\logs", "$folder\data", "$folder\releases\empty0" -Force
-        foreach ($version in '1.0.0', '1.1.0', '1.2.0') {
-            $release = "$folder\releases\$version"
-            $null = New-Item -ItemType Directory $release -Force
-            Set-Content "$release\version.txt" $version
-            $null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$release\app.exe" "$PSScriptRoot\app.cs"
-        }
+        New-ProgramRelease $folder
         # With what the guide says about it: another last line
         Copy-Item "$copy\by-hand\windows\start.cmd", "$copy\by-hand\windows\backup.ps1" $folder
         Edit-File "$folder\start.cmd" '"C:\Program Files\nodejs\node.exe" server.js' '.\app.exe'
         Set-Content "$folder\settings.env" '# a comment', "PORT=$port"
         # The task runs as LOCAL SERVICE.
         $null = icacls.exe $folder /grant '*S-1-5-19:(OI)(CI)RX'
-        function Get-Answer { return (Invoke-WebRequest $address -UseBasicParsing -TimeoutSec 5).Content }
     }
     AfterAll { Remove-Item "$stubs\web", "$stubs\stopped", "$stubs\*.service" -ErrorAction SilentlyContinue }
 
     It 'an account is created for one program, and only where that is possible' {
-        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $me = Get-MySid
         try {
             Invoke-ByHand 'new-account.ps1' $env:USERNAME | Should -BeLike "*The account $env:COMPUTERNAME\$env:USERNAME was created*"
             Invoke-ByHand 'new-account.ps1' $env:USERNAME | Should -BeLike '*is there already*'
-            [System.IO.File]::ReadAllText("$stubs\rights") | Should -Be "$me $me "
-            Set-Content "$stubs\account" 'the account of a person'
+            Read-Stub 'rights' | Should -Be "$me $me "
+            Write-Stub 'account' 'the account of a person'
             Invoke-ByHand 'new-account.ps1' $env:USERNAME 2 | Should -BeLike '*this script did not create it*'
-            Remove-Item "$stubs\account"
+            Remove-Stub 'account'
             Invoke-ByHand 'new-account.ps1' 'a-name-of-21-characte' 2 | Should -BeLike '*Windows allows 20 characters*'
-            Set-Content "$stubs\controller" ''
+            Write-Stub 'controller' ''
             Invoke-ByHand 'new-account.ps1' $env:USERNAME 2 | Should -BeLike '*domain controller*managed account*'
             Test-Path "$stubs\account" | Should -BeFalse
         } finally { Remove-Item "$stubs\account", "$stubs\rights", "$stubs\controller" -ErrorAction SilentlyContinue }
@@ -395,28 +362,27 @@ Describe 'By hand' {
 
     It 'a task runs with the account of its program, and nobody sees the password' {
         $account = "$env:COMPUTERNAME\$env:USERNAME"
-        function Get-Registered { return [System.IO.File]::ReadAllText("$stubs\own.account") }
-        function Get-PasswordSet { return ([System.IO.File]::ReadAllText("$stubs\password") -split ' ')[1] }
+        function Get-PasswordSet { return ((Read-Stub 'password') -split ' ')[1] }
         try {
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd", "$env:COMPUTERNAME\nobody-here") 2 | Should -BeLike '*does not know the account*new-account.ps1*'
-            Set-Content "$stubs\account" 'the account of a person'
+            Write-Stub 'account' 'the account of a person'
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd", $account) 2 | Should -BeLike '*was not created by new-account.ps1*'
-            Set-Content "$stubs\account" 'production-toolkit: runs one program', 'off'
+            Write-Stub 'account' "production-toolkit: runs one program`noff"
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd", $account) 2 | Should -BeLike '*is switched off*Enable-LocalUser*'
             Test-Path "$stubs\own.task", "$stubs\password" | Should -Be $false, $false
 
-            Set-Content "$stubs\account" 'production-toolkit: runs one program'
+            Write-Stub 'account' 'production-toolkit: runs one program'
             $output = Invoke-ByHand 'register-task.ps1' 'own', "$folder\start.cmd", $account
             $output | Should -BeLike "*The task own runs*as $account*"
             $first = Get-PasswordSet
             $first.Length | Should -Be 48
             $output.Contains($first) | Should -BeFalse
-            Get-Registered | Should -BeExactly "$account $first"
+            Read-Stub 'own.account' | Should -BeExactly "$account $first"
 
             # Without a name, the account stays, and gets a new password.
             Invoke-ByHand 'register-task.ps1' 'own', "$folder\start.cmd" | Should -BeLike "*as $account*"
             Get-PasswordSet | Should -Not -BeExactly $first
-            Get-Registered | Should -BeExactly "$account $(Get-PasswordSet)"
+            Read-Stub 'own.account' | Should -BeExactly "$account $(Get-PasswordSet)"
 
             # What else runs with this account would not start any more after a new password.
             $before = Get-PasswordSet
@@ -425,23 +391,23 @@ Describe 'By hand' {
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike "*$account also runs the task \other.*new-account.ps1*"
             Remove-Item "$stubs\other.*"
             Set-Content "$stubs\other.service" 'C:\ptk nothing\app.exe'
-            [System.IO.File]::WriteAllText("$stubs\other.look", (ConvertTo-Json @{ StartName = ".\$env:USERNAME" }))
+            Write-Stub 'other.look' (ConvertTo-Json @{ StartName = ".\$env:USERNAME" })
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike "*$account also runs the service other.*"
             Remove-Item "$stubs\other.*"
             Get-PasswordSet | Should -BeExactly $before
-            Wait-Answer { Get-Answer } '1.0.0' | Should -Be '1.0.0'
+            Wait-Version '1.0.0'
 
             # The old program was stopped already, and comes back.
             Set-Content "$stubs\refuse" ''
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 1 | Should -BeLike '*ERROR: Windows refuses this task*was told to start again*run this script again*'
             Remove-Item "$stubs\refuse"
-            Wait-Answer { Get-Answer } '1.0.0' | Should -Be '1.0.0'
+            Wait-Version '1.0.0'
 
             # An account that somebody has given to the task by hand is not exchanged without a word.
-            Set-Content "$stubs\account" 'the account of a person'
+            Write-Stub 'account' 'the account of a person'
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike '*was not created by new-account.ps1*'
             Invoke-ByHand 'register-task.ps1' 'own', "$folder\start.cmd", 'LOCAL SERVICE' | Should -BeLike '*as LOCAL SERVICE*'
-            Get-Registered | Should -Be 'S-1-5-19 ServiceAccount'
+            Read-Stub 'own.account' | Should -Be 'S-1-5-19 ServiceAccount'
         } finally {
             $null = Invoke-ByHand 'stop-task.ps1' 'own'
             Stop-StubProcess 'own'
@@ -450,19 +416,23 @@ Describe 'By hand' {
     }
 
     It 'a task runs a program with start.cmd, also when it is registered a second time' {
+        $first = ''
         foreach ($i in 1, 2) {
             Invoke-ByHand 'register-task.ps1' 'tool', "$folder\start.cmd" | Should -BeLike '*The task tool runs*as LOCAL SERVICE*'
-            Wait-Answer { Get-Answer } '1.0.0' | Should -Be '1.0.0'
+            Wait-Version '1.0.0'
+            # The second time, the program that runs is stopped and started again.
+            Read-Stub 'tool.pid' | Should -Not -Be $first
+            $first = Read-Stub 'tool.pid'
         }
-        [System.IO.File]::ReadAllText("$stubs\tool.task") | Should -BeExactly "/d /c `"`"$folder\start.cmd`"`""
+        Read-Stub 'tool.task' | Should -BeExactly "/d /c `"`"$folder\start.cmd`"`""
     }
 
     It 'a program is updated, and a broken version is taken back' {
-        $before = [System.IO.File]::ReadAllText("$folder\start.cmd")
+        $before = Read-File "$folder\start.cmd"
         Invoke-ByHand 'update-task.ps1' 'tool', '1.1.0', $address | Should -BeLike "*tool: from 1.0.0 to 1.1.0*tool 1.1.0 runs*To go back: & '*update-task.ps1' tool 1.0.0 $address"
         Get-Answer | Should -Be '1.1.0'
         # Nothing else in the file has changed, not even the ends of the lines.
-        [System.IO.File]::ReadAllText("$folder\start.cmd") | Should -BeExactly $before.Replace('VERSION=1.0.0', 'VERSION=1.1.0')
+        Read-File "$folder\start.cmd" | Should -BeExactly $before.Replace('VERSION=1.0.0', 'VERSION=1.1.0')
         Invoke-ByHand 'update-task.ps1' @('tool', '1.2.0', $address, '3') 1 | Should -BeLike '*The change to 1.2.0 failed*does not answer (asked for 3 seconds)*Putting 1.1.0 back*1.1.0 runs again*'
         Get-Answer | Should -Be '1.1.0'
         Test-Path "$folder\releases\update.lock" | Should -BeFalse
@@ -471,10 +441,10 @@ Describe 'By hand' {
     It 'a broken version is taken back also when nobody reads the output any more: <Lines>' -ForEach @{ Lines = 1 }, @{ Lines = 2 }, @{ Lines = 3 } {
         $before = Get-Process -Id (Get-Content "$stubs\tool.pid").Split(' ')[0]
         $command = "& '$copy\by-hand\windows\update-task.ps1' tool 1.2.0 $address 3 6>&1 | Select-Object -First $Lines; exit `$LASTEXITCODE"
-        $result = Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $command)
+        $result = Invoke-Code $command
         $result.Output | Should -BeLike 'tool: from 1.1.0 to 1.2.0*'
-        [System.IO.File]::ReadAllText("$folder\start.cmd") | Should -BeLike '*VERSION=1.1.0*'
-        Wait-Answer { Get-Answer } '1.1.0' | Should -Be '1.1.0'
+        Read-File "$folder\start.cmd" | Should -BeLike '*VERSION=1.1.0*'
+        Wait-Version '1.1.0'
         # It ends before the first change, or goes the whole way back.
         $before.HasExited | Should -Be ($Lines -gt 1)
         if ($Lines -gt 1) { $result.Code | Should -Be 1 }
@@ -486,7 +456,7 @@ Describe 'By hand' {
         try { $output = Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $address, '3') 1 } finally { Set-ItemProperty "$folder\start.cmd" IsReadOnly $false }
         $output | Should -BeLike '*The change to 1.0.0 failed*Putting 1.1.0 back*1.1.0 did not come back completely*can be 1.0.0*'
         $output | Should -Not -BeLike '*runs*'
-        Wait-Answer { Get-Answer } '1.1.0' | Should -Be '1.1.0'
+        Wait-Version '1.1.0'
     }
 
     It 'the last line of start.cmd names <Program>: <Message>' -ForEach @(
@@ -505,17 +475,10 @@ Describe 'By hand' {
     }
 
     It 'the answer of another program does not count as a success' {
-        $other = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
-        $other.Start()
-        $url = "http://127.0.0.1:$($other.LocalEndpoint.Port)/"
-        $other.Stop()
-        $listener = New-Object System.Net.HttpListener
-        $listener.Prefixes.Add($url)
-        $listener.Start()
-        $shell = [powershell]::Create().AddScript({ param($Listener) while ($Listener.IsListening) { $Listener.GetContext().Response.Close() } }).AddArgument($listener)
-        $null = $shell.BeginInvoke()
-        try { Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $url, '3') 1 | Should -BeLike '*answers, although tool is stopped*Putting 1.1.0 back*' } finally { $listener.Close() }
-        Wait-Answer { Get-Answer } '1.1.0' | Should -Be '1.1.0'
+        $url = "http://127.0.0.1:$(Get-FreePort)/"
+        $server = Start-WebServer $url
+        try { Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $url, '3') 1 | Should -BeLike '*answers, although tool is stopped*Putting 1.1.0 back*' } finally { $server.Listener.Close() }
+        Wait-Version '1.1.0'
     }
 
     It 'nothing is changed when a check of an update fails: <Because>' -ForEach @(
@@ -534,7 +497,7 @@ Describe 'By hand' {
     }
 
     It 'two updates do not run at the same time' {
-        $stream = New-Object System.IO.FileStream("$folder\releases\update.lock", [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $stream = Get-Lock "$folder\releases\update.lock"
         try { Invoke-ByHand 'update-task.ps1' @('tool', '1.0.0', $address) 2 | Should -BeLike '*Another update of tool*' } finally {
             $stream.Dispose()
             Remove-Item "$folder\releases\update.lock"
@@ -553,8 +516,8 @@ Describe 'By hand' {
         @{ Script = 'set-pool-variable.ps1'; Arguments = 'web', 'A', 'b' }
         @{ Script = 'production-check.ps1'; Arguments = 'tool', 'https://app.example.test/' }
     ) {
-        Set-Content "$stubs\user" ''
-        try { Invoke-ByHand $Script @($Arguments | ForEach-Object { $_.Replace('FOLDER', $folder) }) 2 | Should -BeLike '*needs administrator rights*' } finally { Remove-Item "$stubs\user" }
+        Write-Stub 'user' ''
+        try { Invoke-ByHand $Script @($Arguments | ForEach-Object { $_.Replace('FOLDER', $folder) }) 2 | Should -BeLike '*needs administrator rights*' } finally { Remove-Stub 'user' }
         Get-Answer | Should -Be '1.1.0'
     }
 
@@ -570,7 +533,7 @@ Describe 'By hand' {
     }
 
     It 'a task that somebody else has created stays as it is' {
-        foreach ($name in 'foreign', 'foreign-backup') { Set-Content "$stubs\$name.task" 'something else' }
+        foreach ($name in 'foreign', 'foreign-backup') { Write-Stub "$name.task" 'something else' }
         Invoke-ByHand 'register-task.ps1' @('foreign', "$folder\start.cmd") 2 | Should -BeLike '*was not created by register-task.ps1*'
         Invoke-ByHand 'stop-task.ps1' @('foreign') 2 | Should -BeLike '*was not created by register-task.ps1*'
         Invoke-ByHand 'register-backup.ps1' @('foreign', "$folder\data", '\\backup.example.test\tool') 2 | Should -BeLike '*does something else*'
@@ -587,7 +550,7 @@ Describe 'By hand' {
         function Invoke-Start { return (Invoke-Tool "$env:SystemRoot\System32\cmd.exe" @('/d', '/c', "$folder\start.cmd")).Code }
         Rename-Item "$folder\settings.env" 'other.env'
         try { Invoke-Start | Should -Be 1 } finally { Rename-Item "$folder\other.env" 'settings.env' }
-        [System.IO.File]::ReadAllText("$folder\logs\output.log") | Should -BeLike '*There is no settings.env*'
+        Read-File "$folder\logs\output.log" | Should -BeLike '*There is no settings.env*'
         Edit-File "$folder\start.cmd" 'VERSION=1.1.0' 'VERSION=1.2.0' # ends at once
         foreach ($size in 9MB, 11MB) {
             [System.IO.File]::WriteAllBytes("$folder\logs\output.log", (New-Object byte[] $size))
@@ -600,16 +563,15 @@ Describe 'By hand' {
 
     It 'a service is updated, and a broken version is taken back' {
         $path = "`"$folder\releases\{0}\app.exe`""
-        $file = "$stubs\serve.service"
-        [System.IO.File]::WriteAllText($file, ($path -f '1.0.0'))
+        Write-Stub 'serve.service' ($path -f '1.0.0')
         $env:PORT = "$port"
         try {
             Invoke-ByHand 'update-service.ps1' 'serve', '1.1.0', $address | Should -BeLike '*serve: from 1.0.0 to 1.1.0*serve 1.1.0 runs*'
             Get-Answer | Should -Be '1.1.0'
-            [System.IO.File]::ReadAllText($file) | Should -Be ($path -f '1.1.0')
+            Read-Stub 'serve.service' | Should -Be ($path -f '1.1.0')
             Invoke-ByHand 'update-service.ps1' @('serve', '1.2.0', $address, '3') 1 | Should -BeLike '*Putting 1.1.0 back*1.1.0 runs again*'
             Get-Answer | Should -Be '1.1.0'
-            [System.IO.File]::ReadAllText($file) | Should -Be ($path -f '1.1.0')
+            Read-Stub 'serve.service' | Should -Be ($path -f '1.1.0')
             Rename-Item "$folder\releases\1.0.0\app.exe" 'new.exe'
             Invoke-ByHand 'update-service.ps1' @('serve', '1.0.0', $address) 2 | Should -BeLike '*There is no program *1.0.0\app.exe*'
             Rename-Item "$folder\releases\1.0.0\new.exe" 'app.exe'
@@ -623,24 +585,23 @@ Describe 'By hand' {
                 @{ Path = "$folder\releases\1.0.0\app.exe"; Message = '*has a space and no quotes*' }
                 @{ Path = "`"$folder\releases\1.0.0\app.exe`" `"$folder\releases\1.1.0\x.dll`""; Message = '*needs a folder for each version*' }
             )) {
-            [System.IO.File]::WriteAllText($file, $case.Path)
+            Write-Stub 'serve.service' $case.Path
             Invoke-ByHand 'update-service.ps1' @('serve', '1.2.0', $address) 2 | Should -BeLike $case.Message
         }
     }
 
     It 'a site is updated, and a broken version is taken back' {
         $url = 'https://app.example.test/health'
-        $file = "$stubs\web"
-        [System.IO.File]::WriteAllText($file, "$folder\releases\1.0.0")
+        Write-Stub 'web' "$folder\releases\1.0.0"
         Invoke-ByHand 'update-site.ps1' 'web', '1.1.0', $url | Should -BeLike '*web: from 1.0.0 to 1.1.0*web 1.1.0 runs*'
-        [System.IO.File]::ReadAllText($file) | Should -Be "$folder\releases\1.1.0"
+        Read-Stub 'web' | Should -Be "$folder\releases\1.1.0"
         Invoke-ByHand 'update-site.ps1' @('web', '1.2.0', $url, '3') 1 | Should -BeLike '*answers with the error 500*Putting 1.1.0 back*1.1.0 runs again*'
-        [System.IO.File]::ReadAllText($file) | Should -Be "$folder\releases\1.1.0"
+        Read-Stub 'web' | Should -Be "$folder\releases\1.1.0"
         Test-Path "$stubs\stopped" | Should -BeFalse
         Invoke-ByHand 'update-site.ps1' @('web', '1.0.0', 'https://other.example.test/health') 2 | Should -BeLike '*does not listen at https://other.example.test*'
         Invoke-ByHand 'update-site.ps1' @('nothing', '1.0.0', $url) 2 | Should -BeLike '*There is no site nothing*'
         Invoke-ByHand 'update-site.ps1' @('both', '1.0.0', $url) 2 | Should -BeLike '*pool shared also runs others*both/, other/*'
-        [System.IO.File]::WriteAllText($file, 'C:\inetpub\web')
+        Write-Stub 'web' 'C:\inetpub\web'
         Invoke-ByHand 'update-site.ps1' @('web', '1.0.0', $url) 2 | Should -BeLike '*needs a folder for each version*'
     }
 
@@ -667,21 +628,18 @@ Describe 'By hand' {
         foreach ($day in 10..13) { Set-Content "$target\2020-01-$day-033000.zip" '' }
         # Not from this script, so not deleted either
         Set-Content "$target\2020-report.zip" ''
-        function Invoke-Backup([string[]]$Arguments) {
-            return (Invoke-Tool $exe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$folder\backup.ps1") + $Arguments)).Code
-        }
         $open = [System.IO.File]::Open("$folder\data\file.txt", 'Open', 'ReadWrite', 'None')
-        try { Invoke-Backup "$folder\data", $target, '3' | Should -Be 1 } finally { $open.Dispose() }
+        try { $null = Invoke-Checked "$folder\backup.ps1" @("$folder\data", $target, '3') 1 } finally { $open.Dispose() }
         (Get-ChildItem $target).Count | Should -Be 5
-        Invoke-Backup "$folder\data\", "$target\", '3' | Should -Be 0
+        $null = Invoke-Checked "$folder\backup.ps1" "$folder\data\", "$target\", '3'
         $names = @(Get-ChildItem $target -Name | Sort-Object)
         $names.Count | Should -Be 4
         $names[0..1] | Should -Be '2020-01-12-033000.zip', '2020-01-13-033000.zip'
         $names | Should -Contain '2020-report.zip'
         & "$env:SystemRoot\System32\tar.exe" -x -f (Get-ChildItem $target | Where-Object Length -gt 50).FullName -C "$root\restored"
         Get-Content "$root\restored\data\file.txt" | Should -Be 'the data'
-        Invoke-Backup "$folder\nothing", $target | Should -Be 2
-        Invoke-Backup "$folder\data", "$root\nothing" | Should -Be 2
+        $null = Invoke-Checked "$folder\backup.ps1" @("$folder\nothing", $target) 2
+        $null = Invoke-Checked "$folder\backup.ps1" @("$folder\data", "$root\nothing") 2
     }
 
     It 'a backup takes only for a link what leads elsewhere: <Kind>' -ForEach @(
@@ -692,8 +650,7 @@ Describe 'By hand' {
         @{ Kind = 'a file in a cloud'; Tag = '9000601A'; Link = $false }
         @{ Kind = 'one that cannot be read'; Tag = ''; Link = $null }
     ) {
-        $script = [System.Management.Automation.Language.Parser]::ParseFile("$folder\backup.ps1", [ref]$null, [ref]$null)
-        foreach ($function in $script.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { . ([scriptblock]::Create($function.Extent.Text)) }
+        . (Get-ScriptFunction "$folder\backup.ps1")
         $entry = [pscustomobject]@{ Attributes = [System.IO.FileAttributes]'Archive, ReparsePoint'; FullName = "$root\nothing" }
         if ($null -eq $Link) { { Test-Link $entry } | Should -Throw; return }
         function Get-ReparseTag { return $Tag }
@@ -704,27 +661,23 @@ Describe 'By hand' {
         $target = "$root\share2"
         $null = New-Item -ItemType Directory $target, "$root\foreign\deep", "$folder\data\sub", "$root\tool2" -Force
         Set-Content "$root\foreign\secret.txt" 'of somebody else'
-        function Invoke-Backup([string]$Script, [string]$Data) { return Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script, $Data, $target) }
         function New-Link([string]$Path) { $null = cmd.exe /d /c "mklink /J `"$Path`" `"$root\foreign`"" }
         # Next to it, below it, and the folder itself
         foreach ($case in @{ Data = "$folder\data"; Link = "$folder\data\sub\link" }, @{ Data = "$root\tool2\data"; Link = "$root\tool2\data" }) {
             New-Link $case.Link
             try {
-                $result = Invoke-Backup "$folder\backup.ps1" $case.Data
-                $result.Code | Should -Be 1 -Because $result.Output
-                $result.Output | Should -BeLike "ERROR: $($case.Link) is a link*"
+                Invoke-Checked "$folder\backup.ps1" @($case.Data, $target) 1 | Should -BeLike "ERROR: $($case.Link) is a link*"
             } finally { [System.IO.Directory]::Delete($case.Link) }
             Get-ChildItem $target | Should -BeNullOrEmpty
         }
         # While tar.exe runs: this one creates the link after its work.
         Set-Content "$root\tar.cmd" "@`"%SystemRoot%\System32\tar.exe`" %*", "@mklink /J `"$folder\data\late`" `"$root\foreign`" > nul"
-        [System.IO.File]::WriteAllText("$root\backup.ps1", [System.IO.File]::ReadAllText("$folder\backup.ps1").Replace('"$env:SystemRoot\System32\tar.exe"', "'$root\tar.cmd'"))
-        $result = Invoke-Backup "$root\backup.ps1" "$folder\data"
-        $result.Code | Should -Be 1 -Because $result.Output
-        $result.Output | Should -BeLike '*late is a link*'
+        Copy-Item "$folder\backup.ps1" $root
+        Edit-File "$root\backup.ps1" '"$env:SystemRoot\System32\tar.exe"' "'$root\tar.cmd'"
+        Invoke-Checked "$root\backup.ps1" @("$folder\data", $target) 1 | Should -BeLike '*late is a link*'
         Get-ChildItem $target | Should -BeNullOrEmpty
         [System.IO.Directory]::Delete("$folder\data\late")
-        (Invoke-Backup "$folder\backup.ps1" "$folder\data").Code | Should -Be 0
+        $null = Invoke-Checked "$folder\backup.ps1" "$folder\data", $target
         Test-Path "$root\foreign\secret.txt" | Should -BeTrue
     }
 
@@ -733,78 +686,44 @@ Describe 'By hand' {
         $null = New-Item -ItemType Directory $target -Force
         # Without the long wait between two tries
         $script = "$root\report.ps1"
-        [System.IO.File]::WriteAllText($script, [System.IO.File]::ReadAllText("$folder\backup.ps1").Replace('Start-Sleep -Seconds 5', 'Start-Sleep -Milliseconds 50'))
-        [System.IO.File]::ReadAllText($script) | Should -BeLike '*-Milliseconds 50*'
-        $free = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
-        $free.Start()
-        $server = "http://127.0.0.1:$($free.LocalEndpoint.Port)/"
-        $free.Stop()
-        $listener = New-Object System.Net.HttpListener
-        $listener.Prefixes.Add($server)
-        $calls = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
-        $shell = [powershell]::Create().AddScript({
-                param($Listener, $Calls)
-                while ($Listener.IsListening) {
-                    $context = $Listener.GetContext()
-                    $null = $Calls.Add($context.Request.RawUrl)
-                    # The first one fails, as a monitoring does that is just being updated.
-                    if ($Calls.Count -eq 1) { $context.Response.StatusCode = 503 }
-                    $context.Response.Close()
-                }
-            }).AddArgument($listener).AddArgument($calls)
-        function Invoke-Backup([string]$Data, [string]$Report) {
-            return Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, $Data, $target, '-Report', $Report)
-        }
-        $listener.Start()
-        $null = $shell.BeginInvoke()
+        Copy-Item "$folder\backup.ps1" $script
+        Edit-File $script 'Start-Sleep -Seconds 5' 'Start-Sleep -Milliseconds 50'
+        Read-File $script | Should -BeLike '*-Milliseconds 50*'
+        function Invoke-Backup([string]$Data, [string]$Report, [int]$Code = 0) { return Invoke-Checked $script @($Data, $target, '-Report', $Report) $Code }
+        $url = "http://127.0.0.1:$(Get-FreePort)/"
+        # The first call fails, as at a monitoring that is just being updated.
+        $server = Start-WebServer $url { param($Calls) if ($Calls.Count -eq 1) { 503 } else { 200 } }
         try {
             $open = [System.IO.File]::Open("$folder\data\file.txt", 'Open', 'ReadWrite', 'None')
-            try { (Invoke-Backup "$folder\data" "${server}ping/hidden?status=up&msg=OK").Code | Should -Be 1 } finally { $open.Dispose() }
-            (Invoke-Backup "$folder\nothing" "${server}ping/hidden?status=up&msg=OK").Code | Should -Be 2
-            $calls.Count | Should -Be 0
-            $result = Invoke-Backup "$folder\data" "${server}ping/hidden?status=up&msg=OK"
-            $result.Code | Should -Be 0 -Because $result.Output
-            $result.Output | Should -BeLike '*.zip, * KB*Reported to 127.0.0.1*'
-            $result.Output | Should -Not -BeLike '*hidden*'
-            $calls -join ' ' | Should -Be '/ping/hidden?status=up&msg=OK /ping/hidden?status=up&msg=OK'
-        } finally { $listener.Close() }
+            try { $null = Invoke-Backup "$folder\data" "${url}ping/hidden?status=up&msg=OK" 1 } finally { $open.Dispose() }
+            $null = Invoke-Backup "$folder\nothing" "${url}ping/hidden?status=up&msg=OK" 2
+            $server.Calls.Count | Should -Be 0
+            $output = Invoke-Backup "$folder\data" "${url}ping/hidden?status=up&msg=OK"
+            $output | Should -BeLike '*.zip, * KB*Reported to 127.0.0.1*'
+            $output | Should -Not -BeLike '*hidden*'
+            $server.Calls -join ' ' | Should -Be '/ping/hidden?status=up&msg=OK /ping/hidden?status=up&msg=OK'
+        } finally { $server.Listener.Close() }
         # Nobody answers any more. The backup is complete all the same. And it gets another name, also within the same second.
         $before = @(Get-ChildItem $target).Count
-        $result = Invoke-Backup "$folder\data" "${server}ping/hidden"
-        $result.Code | Should -Be 0 -Because $result.Output
-        $result.Output | Should -BeLike '*.zip, * KB*NOTE: The backup is complete, but 127.0.0.1 was not told*'
-        $result.Output | Should -Not -BeLike '*hidden*'
+        $output = Invoke-Backup "$folder\data" "${url}ping/hidden"
+        $output | Should -BeLike '*.zip, * KB*NOTE: The backup is complete, but 127.0.0.1 was not told*'
+        $output | Should -Not -BeLike '*hidden*'
         @(Get-ChildItem $target).Count | Should -Be ($before + 1)
-        $result = Invoke-Backup "$folder\data" 'https://monitoring.example.test:99999/hidden'
-        $result.Code | Should -Be 2
-        $result.Output | Should -BeLike 'ERROR: *is not an address that can be called*'
-        $result.Output | Should -Not -BeLike '*hidden*'
+        $output = Invoke-Backup "$folder\data" 'https://monitoring.example.test:99999/hidden' 2
+        $output | Should -BeLike 'ERROR: *is not an address that can be called*'
+        $output | Should -Not -BeLike '*hidden*'
         @(Get-ChildItem $target).Count | Should -Be ($before + 1)
-    }
-
-    It 'knows a managed account by the end of its name, also where Windows lists the accounts of the domain as its own' {
-        $script = [System.Management.Automation.Language.Parser]::ParseFile("$copy\by-hand\windows\shared.ps1", [ref]$null, [ref]$null)
-        . ([scriptblock]::Create($script.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-TaskAccount' }, $false).Extent.Text))
-        function Get-CommandText { return 'new-account.ps1' }
-        function Get-LocalUser { return [pscustomobject]@{ Name = 'my-app$'; Description = ''; Enabled = $true } }
-        function Get-AccountName { return $fullName }
-        $script:AccountMarker = 'production-toolkit: runs one program' # which the function reads
-        $fullName = 'EXAMPLE\my-app$'
-        (Get-TaskAccount 'S-1-5-21-1-2-3-1104').Kind | Should -Be 'managed'
-        foreach ($fullName in 'EXAMPLE\somebody', "$env:COMPUTERNAME\my-app`$") { { Get-TaskAccount 'S-1-5-21-1-2-3-1104' } | Should -Throw '*was not created by new-account.ps1*' }
     }
 
     It 'knows an address that can be called, in <_>' -ForEach 'backup.ps1', 'shared.ps1' {
-        $script = [System.Management.Automation.Language.Parser]::ParseFile("$copy\by-hand\windows\$_", [ref]$null, [ref]$null)
-        . ([scriptblock]::Create($script.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Test-ReportAddress' }, $false).Extent.Text))
+        . (Get-ScriptFunction "$copy\by-hand\windows\$_" '^Test-ReportAddress$')
         foreach ($good in 'https://monitoring.example.test/ping/x', 'http://127.0.0.1:3001/api/push/x?status=up&msg=OK&ping=', 'https://monitoring.example.test') { Test-ReportAddress $good | Should -BeTrue -Because $good }
         foreach ($wrong in 'ftp://monitoring.example.test/x', 'monitoring.example.test/x', 'https://', 'https:///x', 'https://monitoring.example.test/a b', "https://monitoring.example.test/a'b", 'https://monitoring.example.test/a"b',
             'https://monitoring.example.test:99999/x', 'http://[::1/x', '-Keep') { Test-ReportAddress $wrong | Should -BeFalse -Because $wrong }
     }
 
     It 'a report leaves the choice of TLS to Windows, and only repairs an old one' {
-        $script = [System.Management.Automation.Language.Parser]::ParseFile("$copy\by-hand\windows\backup.ps1", [ref]$null, [ref]$null)
-        . ([scriptblock]::Create($script.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Send-Report' }, $false).Extent.Text))
+        . (Get-ScriptFunction "$copy\by-hand\windows\backup.ps1" '^Send-Report$')
         ${function:Invoke-WebRequest} = { return }
         $before = [Net.ServicePointManager]::SecurityProtocol
         try {
@@ -821,34 +740,45 @@ Describe 'By hand' {
         $target = '\\backup.example.test\tool'
         try {
             Invoke-ByHand 'register-backup.ps1' 'tool', "$folder\data", $target | Should -Not -BeLike '*it calls*'
-            [System.IO.File]::ReadAllText("$stubs\tool-backup.task") | Should -Not -BeLike '*-Report*'
+            Read-Stub 'tool-backup.task' | Should -Not -BeLike '*-Report*'
             $output = Invoke-ByHand 'register-backup.ps1' 'tool', "$folder\data", $target, '-Report', 'https://monitoring.example.test/hidden'
             $output | Should -BeLike '*After each success, it calls monitoring.example.test.*'
             $output | Should -Not -BeLike '*hidden*'
-            $before = [System.IO.File]::ReadAllText("$stubs\tool-backup.task")
+            $before = Read-Stub 'tool-backup.task'
             $before | Should -BeLike '*-Keep 14 -Report https://monitoring.example.test/hidden'
             Invoke-ByHand 'register-backup.ps1' @('tool', "$folder\data", $target, '-Report', 'https://monitoring.example.test:99999/hidden') 2 | Should -BeLike 'ERROR: What follows -Report is not an address that can be called.*'
             # A copy from before this parameter would fail every night.
             Edit-File "$folder\backup.ps1" '[string]$Report' '[string]$Other'
             Invoke-ByHand 'register-backup.ps1' @('tool', "$folder\data", $target, '-Report', 'https://monitoring.example.test/hidden') 2 | Should -BeLike '*is older than -Report*Copy-Item*'
-            [System.IO.File]::ReadAllText("$stubs\tool-backup.task") | Should -BeExactly $before
+            Read-Stub 'tool-backup.task' | Should -BeExactly $before
         } finally {
             Copy-Item "$copy\by-hand\windows\backup.ps1" $folder
             Remove-Item "$stubs\tool-backup.task" -ErrorAction SilentlyContinue
         }
     }
 
+    It 'knows a managed account by the end of its name, also where Windows lists the accounts of the domain as its own' {
+        . (Get-ScriptFunction "$copy\by-hand\windows\shared.ps1" '\AGet-TaskAccount\z')
+        function Get-CommandText { return 'new-account.ps1' }
+        function Get-LocalUser { return [pscustomobject]@{ Name = 'my-app$'; Description = ''; Enabled = $true } }
+        function Get-AccountName { return $fullName }
+        $script:AccountMarker = 'production-toolkit: runs one program' # which the function reads
+        $fullName = 'EXAMPLE\my-app$'
+        (Get-TaskAccount 'S-1-5-21-1-2-3-1104').Kind | Should -Be 'managed'
+        foreach ($fullName in 'EXAMPLE\somebody', "$env:COMPUTERNAME\my-app`$") { { Get-TaskAccount 'S-1-5-21-1-2-3-1104' } | Should -Throw '*was not created by new-account.ps1*' }
+    }
+
     Context 'the check for production' {
         BeforeAll {
             $script:visitors = 'https://app.example.test/health'
             # It would ask a real server. By hand, this file is loaded after the stubs.
-            Add-Content "$copy\by-hand\windows\shared.ps1" 'function Get-CertificateEnd { return [DateTime]::Now.AddDays([System.IO.File]::ReadAllText((Get-StubFile ''days''))) }'
+            Add-Content "$copy\by-hand\windows\shared.ps1" 'function Get-CertificateEnd { return [DateTime]::Now.AddDays((Read-Stub ''days'')) }'
             # One runspace for most of them, because each new process loads the same modules again. It gets the folders of this copy, so the
             # variables of this process come back at the end.
             $script:before = @{ ProgramFiles = $env:ProgramFiles; PSModulePath = $env:PSModulePath }
             if ($PSVersionTable.PSVersion.Major -ne 5) { $env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath" }
             $script:window = [powershell]::Create()
-            Set-Content "$stubs\server" ''
+            Write-Stub 'server' ''
             function Invoke-Check([string]$Name, [string]$Address, [string]$Port) {
                 $window.Commands.Clear()
                 $window.Streams.ClearStreams()
@@ -861,9 +791,7 @@ Describe 'By hand' {
             }
             # How much of the disk is free depends on the computer, so the exit code only has to fit to what is printed.
             function Get-Check([string]$Name, [string]$Port, [switch]$Process) {
-                $result = if ($Process) {
-                    Invoke-Tool $exe @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$copy\by-hand\windows\production-check.ps1", $Name, $visitors, '-Port', $Port)
-                } else { Invoke-Check $Name $visitors $Port }
+                $result = if ($Process) { Invoke-Script "$copy\by-hand\windows\production-check.ps1" $Name, $visitors, '-Port', $Port } else { Invoke-Check $Name $visitors $Port }
                 $result.Error | Should -BeNullOrEmpty
                 $fixes = @($result.Output -split '\r?\n' | Where-Object { $_ -like '  FIX   *' }).Count
                 $result.Code | Should -Be ([int]($fixes -gt 0)) -Because $result.Output
@@ -872,29 +800,29 @@ Describe 'By hand' {
             }
             # Without the part about the server, which depends on this computer
             function Get-Fix([string]$Output) { return @(($Output -csplit 'This server')[0] -split '\r?\n' | Where-Object { $_ -like '  FIX   *' }) }
-            function Set-Look([string]$Name, [hashtable]$Look) { [System.IO.File]::WriteAllText("$stubs\$Name.look", ($Look | ConvertTo-Json)) }
+            function Set-Look([string]$Name, [hashtable]$Look) { Write-Stub "$Name.look" ($Look | ConvertTo-Json) }
             function Set-Public([string]$Who = 'everybody', [string]$Days = '90') {
-                [System.IO.File]::WriteAllText("$stubs\public", $Who)
-                [System.IO.File]::WriteAllText("$stubs\days", $Days)
+                Write-Stub 'public' $Who
+                Write-Stub 'days' $Days
             }
         }
         AfterAll {
             $window.Dispose()
             foreach ($name in $before.Keys) { Set-Item "env:$name" $before[$name] }
-            Remove-Item "$stubs\server"
+            Remove-Stub 'server'
         }
         BeforeEach {
             Set-Public
-            [System.IO.File]::WriteAllLines("$stubs\listen", [string[]]"127.0.0.1 $port")
-            [System.IO.File]::WriteAllText("$stubs\serve.service", "`"$folder\releases\1.1.0\app.exe`"")
-            [System.IO.File]::WriteAllText("$stubs\tool.task", "/d /c `"`"$folder\start.cmd`"`"")
+            Write-Stub 'listen' "127.0.0.1 $port"
+            Write-Stub 'serve.service' "`"$folder\releases\1.1.0\app.exe`""
+            Write-Stub 'tool.task' "/d /c `"`"$folder\start.cmd`"`""
             # They only have to be there, so they name the process of this test.
             foreach ($name in 'serve', 'tool') { Set-StubProcess $name (Get-Process -Id $PID) }
         }
         AfterEach { Remove-Item "$stubs\*.look", "$stubs\*.pid", "$stubs\*.service", "$stubs\*.result", "$stubs\*-backup.task", "$stubs\web", "$stubs\listen", "$stubs\stopped", "$stubs\members" -ErrorAction SilentlyContinue }
 
         It 'finds nothing at a task that is as in the guide' {
-            [System.IO.File]::WriteAllText("$stubs\tool-backup.task", "-File `"$folder\backup.ps1`" -Keep 14 -Report https://monitoring.example.test/hidden")
+            Write-Stub 'tool-backup.task' "-File `"$folder\backup.ps1`" -Keep 14 -Report https://monitoring.example.test/hidden"
             $output = Get-Check 'tool' "$port" -Process
             Get-Fix $output | Should -BeNullOrEmpty
             $output | Should -BeLike ('tool, a scheduled task*ok    It runs*ok    It starts with the server*ok    Windows starts it again*ok    It runs as *It runs 1.1.0*ok    Only administrators can change its files*' +
@@ -905,7 +833,7 @@ Describe 'By hand' {
 
         It 'finds what is wrong with a task' {
             Set-Look 'tool' @{ State = 'Ready'; UserId = 'S-1-5-18'; Boot = $false; Interval = $null }
-            Set-Content "$stubs\listen" "0.0.0.0 $port"
+            Write-Stub 'listen' "0.0.0.0 $port"
             $null = icacls.exe "$folder\settings.env" /grant '*S-1-5-32-545:R'
             $null = icacls.exe "$folder\releases\1.1.0" /grant '*S-1-5-32-545:(OI)(CI)M'
             try { $output = Get-Check 'tool' "$port" -Process } finally {
@@ -932,9 +860,9 @@ Describe 'By hand' {
 
         It 'finds a program that every user can read, with commands that close it: <Name>' -ForEach @(@{ Name = 'tool' }, @{ Name = 'serve' }, @{ Name = 'web' }) {
             $release = "$folder\releases\1.1.0"
-            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $me = Get-MySid
             if ($Name -eq 'web') {
-                [System.IO.File]::WriteAllText("$stubs\web", $release)
+                Write-Stub 'web' $release
                 Set-Content "$release\web.config" '<configuration><system.webServer><aspNetCore processPath=".\app.exe" /></system.webServer></configuration>'
             }
             $null = icacls.exe $folder /remove:g '*S-1-5-19'
@@ -948,10 +876,9 @@ Describe 'By hand' {
                 foreach ($command in $commands) { $null = cmd.exe /d /c $(if ($command -like '*/grant:r*') { "$command *${me}:(OI)(CI)F" } else { $command }) }
                 $commands.Count | Should -Be 2 -Because $output
                 Get-Check $Name "$port" | Should -BeLike '*ok    Ordinary users of this server cannot read the program*'
-                $rules = (Get-Acl $folder).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
-                $account = if ($Name -eq 'web') { 'S-1-5-82-*' } else { 'S-1-5-19' }
-                @($rules | Where-Object { $_.IdentityReference.Value -like $account }).Count | Should -Be 1
-                @($rules | Where-Object { $_.IdentityReference.Value -match '\AS-1-5-(11|32-545)\z' }) | Should -BeNullOrEmpty
+                $accounts = @((Get-Rule $folder).IdentityReference.Value)
+                @($accounts -like $(if ($Name -eq 'web') { 'S-1-5-82-*' } else { 'S-1-5-19' })).Count | Should -Be 1
+                $accounts -match '\AS-1-5-(11|32-545)\z' | Should -BeNullOrEmpty
             } finally {
                 $null = icacls.exe $folder /inheritance:e
                 $null = icacls.exe $folder /remove:g '*S-1-5-32-545'
@@ -968,14 +895,14 @@ Describe 'By hand' {
             $output | Should -BeLike '*ok    Only administrators can change its files*ok    Ordinary users of this server cannot read the program*'
             $output | Should -BeLike ('serve, a Windows service*ok    It runs*ok    It starts with the server*ok    Windows starts it again after a crash*ok    It runs as NT AUTHORITY\LocalService*It runs 1.1.0*' +
                 'ok    Only administrators can change its files*ok    No secret in its environment*ok    It listens only on this server*')
-            Remove-Item "$stubs\listen"
+            Remove-Stub 'listen'
             Get-Check 'serve' | Should -BeLike '*LOOK  It is not known on which port*'
         }
 
         It 'finds what is wrong with a service, and never shows a secret' {
             Set-Content "$folder\secrets.json" '{ "Password": "hidden" }'
             $null = icacls.exe "$folder\secrets.json" /grant '*S-1-5-32-545:R'
-            Remove-Item "$stubs\serve.pid"
+            Remove-Stub 'serve.pid'
             Set-Look 'serve' @{ StartMode = 'Manual'; StartName = 'LocalSystem'; FailureActions = @(); Environment = 'DB_PASSWORD=hidden', 'Main=Server=db;Password=hidden', 'PORT=1' }
             try { $output = Get-Check 'serve' } finally { Remove-Item "$folder\secrets.json" }
             $output | Should -BeLike ('*FIX   It does not run*FIX   It does not start with the server*Set-Service serve*FIX   Windows does not start it again*sc.exe failure serve*FIX   It runs as the system*' +
@@ -988,20 +915,20 @@ Describe 'By hand' {
             Set-Look 'serve' @{ FailureActions = @(0) * 12 + 3, 0, 0, 0, 20, 0, 0, 0 + @(1, 0, 0, 0, 136, 19, 0, 0) * 2 + @(0) * 8 }
             Get-Check 'serve' | Should -BeLike '*FIX   Windows does not start it again after every crash*'
             # The second case of the account in the same run
-            Set-Content "$stubs\members" 'S-1-5-19'
+            Write-Stub 'members' 'S-1-5-19'
             Set-Look 'serve' @{ FailureActionsOnNonCrashFailures = 0 }
             Get-Check 'serve' | Should -BeLike '*FIX   Windows starts it again after a crash, but not when it ends with an error*sc.exe failureflag serve 1*FIX   It runs as *LocalService, an administrator*'
         }
 
         It 'knows a service without a folder for each version, and one without quotes' {
-            [System.IO.File]::WriteAllText("$stubs\serve.service", "`"$folder\backup.ps1`"")
+            Write-Stub 'serve.service' "`"$folder\backup.ps1`""
             Get-Check 'serve' | Should -BeLike '*FIX   There is no folder for each version*'
-            [System.IO.File]::WriteAllText("$stubs\serve.service", "$folder\releases\1.1.0\app.exe")
+            Write-Stub 'serve.service' "$folder\releases\1.1.0\app.exe"
             Get-Check 'serve' | Should -BeLike '*FIX   Its path has a space and no quotes*'
             # Neither its folder nor its program is known, so nothing is said about them. Nor does it say that the account is fine when
             # Windows cannot list the administrators.
-            [System.IO.File]::WriteAllText("$stubs\serve.service", 'C:\ptk nothing\app.exe')
-            Set-Content "$stubs\members" 'broken'
+            Write-Stub 'serve.service' 'C:\ptk nothing\app.exe'
+            Write-Stub 'members' 'broken'
             $output = Get-Check 'serve'
             $output | Should -BeLike '*LOOK  It runs as *LocalService. Who is an administrator could not be read*net.exe localgroup*'
             $output | Should -Not -BeLike '*can change its files*'
@@ -1009,7 +936,7 @@ Describe 'By hand' {
         }
 
         It 'finds nothing at a site that is as in the guide' {
-            [System.IO.File]::WriteAllText("$stubs\web", "$apps\files\releases\1.0.0")
+            Write-Stub 'web' "$apps\files\releases\1.0.0"
             $null = New-Item -ItemType Directory "$apps\files\releases\1.0.0" -Force
             $output = Get-Check 'web'
             Get-Fix $output | Should -BeNullOrEmpty
@@ -1021,16 +948,16 @@ Describe 'By hand' {
         }
 
         It 'finds what is wrong with a site' {
-            [System.IO.File]::WriteAllText("$stubs\web", 'C:\inetpub\ptk-nothing')
+            Write-Stub 'web' 'C:\inetpub\ptk-nothing'
             Set-Look 'web' @{ State = 'Stopped'; AutoStart = 'false'; Identity = 'LocalSystem' }
             Get-Check 'web' | Should -BeLike ('*FIX   The site is stopped*start site web*FIX   It does not start with the server*apppool web /autoStart:true*' +
                 '*FIX   Its application pool runs as LocalSystem*identityType:ApplicationPoolIdentity*FIX   The site leads to C:\inetpub\ptk-nothing*')
-            Remove-Item "$stubs\web.look"
-            Set-Content "$stubs\stopped" ''
+            Remove-Stub 'web.look'
+            Write-Stub 'stopped' ''
             # The settings of the task are for LOCAL SERVICE, and not for a site.
-            [System.IO.File]::WriteAllText("$stubs\web", "$folder\releases\1.1.0")
+            Write-Stub 'web' "$folder\releases\1.1.0"
             Get-Check 'web' | Should -BeLike '*FIX   Its application pool web is stopped*FIX   Other accounts can read *settings.env*'
-            Remove-Item "$stubs\stopped"
+            Remove-Stub 'stopped'
             Get-Check 'both' | Should -BeLike '*FIX   Its application pool also runs others*: other/*'
         }
 
@@ -1049,8 +976,8 @@ Describe 'By hand' {
             @{ Result = '267011'; Message = '*LOOK  The backup has not run yet*' }
             @{ Result = '267009'; Message = '*ok    The backup runs at this moment*' }
         ) {
-            Set-Content "$stubs\serve-backup.task" '-File backup.ps1 -Keep 14'
-            [System.IO.File]::WriteAllText("$stubs\serve-backup.result", $Result)
+            Write-Stub 'serve-backup.task' '-File backup.ps1 -Keep 14'
+            Write-Stub 'serve-backup.result' $Result
             Get-Check 'serve' | Should -BeLike $Message
         }
 
@@ -1061,7 +988,7 @@ Describe 'By hand' {
             @{ Address = 'https://monitoring.example.community/x'; Real = $true }
             @{ Address = 'https://hc.example.test/monitoring.example.com'; Real = $true }
         ) {
-            Set-Content "$stubs\serve-backup.task" "-File backup.ps1 -Keep 14 -Report $Address"
+            Write-Stub 'serve-backup.task' "-File backup.ps1 -Keep 14 -Report $Address"
             $output = Get-Check 'serve'
             $output -clike '*ok    The backup reports to your monitoring*' | Should -Be $Real
             $output -clike '*LOOK  Nobody gets a message*' | Should -Be (-not $Real)
@@ -1083,16 +1010,16 @@ Describe 'By hand' {
         }
 
         It 'says that it could not check for a user, a foreign task, a service.conf, two of the same name, and an error of its own' {
-            Set-Content "$stubs\user" ''
-            try { Invoke-ByHand 'production-check.ps1' @('tool', $visitors) 2 | Should -BeLike '*needs administrator rights*' } finally { Remove-Item "$stubs\user" }
-            Set-Content "$stubs\foreign.task" 'something else'
+            Write-Stub 'user' ''
+            try { Invoke-ByHand 'production-check.ps1' @('tool', $visitors) 2 | Should -BeLike '*needs administrator rights*' } finally { Remove-Stub 'user' }
+            Write-Stub 'foreign.task' 'something else'
             Invoke-ByHand 'production-check.ps1' @('foreign', $visitors) 2 | Should -BeLike '*was not created by register-task.ps1*'
             $null = New-Item -ItemType Directory "$apps\production-toolkit\serve" -Force
             Set-Content "$apps\production-toolkit\serve\service.json" '{}'
             try { Invoke-ByHand 'production-check.ps1' @('serve', $visitors) 2 | Should -BeLike "*was installed with a service.conf*toolkit.ps1' audit serve*" } finally { Remove-Item "$apps\production-toolkit\serve" -Recurse }
-            [System.IO.File]::WriteAllText("$stubs\web.service", "`"$folder\releases\1.1.0\app.exe`"")
+            Write-Stub 'web.service' "`"$folder\releases\1.1.0\app.exe`""
             Invoke-ByHand 'production-check.ps1' @('web', $visitors) 2 | Should -BeLike '*a service web and a site web*'
-            [System.IO.File]::WriteAllText("$stubs\days", 'no number')
+            Write-Stub 'days' 'no number'
             Invoke-ByHand 'production-check.ps1' @('serve', $visitors) 2 | Should -BeLike '*ERROR: *'
             Rename-Item "$copy\windows\audit-checks.ps1" 'gone.ps1'
             try { Invoke-ByHand 'production-check.ps1' @('serve', $visitors) 2 | Should -BeLike '*ERROR: *audit-checks.ps1*' } finally { Rename-Item "$copy\windows\gone.ps1" 'audit-checks.ps1' }
@@ -1101,7 +1028,7 @@ Describe 'By hand' {
 
     It 'a runtime that others can change is refused, and one that is not there' {
         $file = "$folder\start.cmd"
-        $before = [System.IO.File]::ReadAllText($file)
+        $before = Read-File $file
         $runtime = "$root\open\node.exe"
         $null = New-Item -ItemType Directory "$root\open" -Force
         try {
@@ -1111,18 +1038,17 @@ Describe 'By hand' {
             Invoke-ByHand 'register-task.ps1' @('tool', $file) 2 | Should -BeLike "*LOCAL SERVICE cannot read $runtime*"
             $null = icacls.exe "$root\open" /grant '*S-1-5-32-545:(OI)(CI)M'
             Invoke-ByHand 'register-task.ps1' @('tool', $file) 2 | Should -BeLike "*Other users can change what this service runs*node.exe*"
-        } finally { [System.IO.File]::WriteAllText($file, $before) }
+        } finally { Write-File $file $before }
     }
 
     It 'a backup is registered with paths that have spaces, and only when backup.ps1 is there' {
-        $task = "$stubs\tool-backup.task"
         Invoke-ByHand 'register-backup.ps1' 'tool', "$folder\data\", '\\backup.example.test\my tool\', '04:15', '7' | Should -BeLike '*tool-backup writes*every day at 04:15, and keeps 7 files*'
-        [System.IO.File]::ReadAllText($task) |
+        Read-Stub 'tool-backup.task' |
             Should -BeExactly "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$folder\backup.ps1`" -Folder `"$folder\data`" -Target `"\\backup.example.test\my tool`" -Keep 7"
         $null = Invoke-ByHand 'register-backup.ps1' 'tool', "$folder\data", '\\backup.example.test\tool'
-        [System.IO.File]::ReadAllText($task) | Should -BeLike '*-Target \\backup.example.test\tool -Keep 14'
+        Read-Stub 'tool-backup.task' | Should -BeLike '*-Target \\backup.example.test\tool -Keep 14'
         # The same task again, from a folder without a space, which needs no quotes
-        Set-Content $task '-File C:\apps\tool\backup.ps1 -Folder C:\apps\tool\data'
+        Write-Stub 'tool-backup.task' '-File C:\apps\tool\backup.ps1 -Folder C:\apps\tool\data'
         $null = Invoke-ByHand 'register-backup.ps1' 'tool', "$folder\data", '\\backup.example.test\tool'
         Invoke-ByHand 'register-backup.ps1' @('tool', "$folder\data", '\\backup.example.test\tool', '25:00') 2 | Should -BeLike '*is not a time*'
         Invoke-ByHand 'register-backup.ps1' @('tool', "$folder\data", 'share') 2 | Should -BeLike '*is not the whole path*'

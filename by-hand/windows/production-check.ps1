@@ -273,7 +273,7 @@ function Test-BackupTask([string]$Name) {
     $job = "$Name-backup"
     $task = Get-ScheduledTask -TaskPath '\' -TaskName $job -ErrorAction SilentlyContinue
     if (-not $task) {
-        Write-Look "There is no task named $job" "If $Name keeps data, and nothing else copies it: docs/by-hand/iis.md, step 12, or docs/by-hand/windows-service.md#a-job-at-night"
+        Write-Look "There is no task named $job" "If $Name keeps data, and nothing else copies it: docs/by-hand/iis.md, step 12, or docs/by-hand/windows-service.md#a-backup-every-night"
         return
     }
     $last = Get-ScheduledTaskInfo -TaskPath '\' -TaskName $job

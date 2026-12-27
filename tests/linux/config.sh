@@ -150,6 +150,10 @@ test_typing_errors_are_refused() {
     refuse 2 "HARDENING must be yes or no" print
     program STOP_TIMEOUT=30s
     refuse 2 "STOP_TIMEOUT must be a whole number" print
+    for code in 0 256; do
+        program NO_RESTART_EXIT_CODE=$code
+        refuse 2 "NO_RESTART_EXIT_CODE must be between 1 and 255" print
+    done
 }
 
 test_names_that_break_something_are_refused() {

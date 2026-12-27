@@ -615,6 +615,7 @@ Your users need no right on the folder of the application. IIS reads it as the a
 | It asks again and again, and only in a browser **on the server itself** | Windows refuses to sign in to itself with another name. Try it from another computer |
 | HTTP 400, "Request Too Long", for some users only | They are in many groups, and their ticket is larger than what Windows accepts. See below |
 | HTTP 500, "No authenticationScheme was specified" | The first line of step 3 is missing in the application |
+| HTTP 500 at every address, also `/health`, and in the log "cannot be used on a server that directly supports Windows Authentication" | Windows Authentication is not switched on for this site. Take step 2 before you publish the code of step 3 |
 
 Windows accepts 16 KB for each header and for all of them together. These values are enough for the largest ticket of Windows with its own settings,
 which is 48,000 bytes and grows by a third on the way. They count for all sites, and larger ones make it easier to attack the server, so change them
