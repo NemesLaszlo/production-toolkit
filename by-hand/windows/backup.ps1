@@ -19,11 +19,14 @@ Where the files go, best a share of another server. A folder of its own for each
 .PARAMETER Keep
 How many files stay.
 
+.PARAMETER Report
+An address of your monitoring, http or https, that is called after each success. The monitoring complains when no call comes.
+
 .EXAMPLE
 & 'C:\Program Files\my-app\backup.ps1' 'C:\Program Files\my-app\data' '\\backup.example.com\my-app'
 #>
 [CmdletBinding()]
-param([string]$Folder, [string]$Target, [int]$Keep = 14)
+param([string]$Folder, [string]$Target, [int]$Keep = 14, [string]$Report)
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
@@ -73,6 +76,31 @@ function Assert-NoLink([string]$Path) {
     if ($link) { throw "$($link -replace '\A\\\\\?\\') is a link, and the files behind it do not belong into this backup. If nobody here created it, the program did: find out why." }
 }
 
+# Whether it can be called. Nobody prints it: whoever knows this address can report a success, so it is as good as a password.
+function Test-ReportAddress([string]$Address) {
+    if ($Address -notmatch '\Ahttps?://[^\s"'']+\z' -or -not [uri]::IsWellFormedUriString($Address, [UriKind]::Absolute)) { return $false }
+    try { return [bool]([uri]$Address).Host } catch { return $false }
+}
+
+# A monitoring that does not answer says nothing about the backup, so this never fails.
+function Send-Report([string]$Address) {
+    $server = ([uri]$Address).Host
+    try {
+        # An older .NET starts with an older TLS, which most servers refuse. 0 leaves the choice to Windows, which also knows the newest one.
+        if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
+        $ProgressPreference = 'SilentlyContinue'
+        for ($try = 1; $try -le 3; $try++) {
+            if ($try -gt 1) { Start-Sleep -Seconds 5 }
+            try {
+                $null = Invoke-WebRequest -Uri $Address -UseBasicParsing -TimeoutSec 15
+                Write-Host "Reported to $server"
+                return
+            } catch { $problem = $_.Exception.Message.Replace($Address, $server) }
+        }
+    } catch { $problem = $_.Exception.Message }
+    Write-Host "NOTE: The backup is complete, but $server was not told: $problem"
+}
+
 $code = 2
 $new = ''
 try {
@@ -81,6 +109,7 @@ try {
         throw "'$Target' is not there, or $([Security.Principal.WindowsIdentity]::GetCurrent().Name) on $env:COMPUTERNAME may not read it."
     }
     if ($Keep -lt 1) { throw 'At least one file has to stay.' }
+    if ($Report -and -not (Test-ReportAddress $Report)) { throw 'What follows -Report is not an address that can be called. It starts with http:// or https://, and has no spaces and quotes.' }
     $Folder = $Folder.TrimEnd('\')
     $Target = $Target.TrimEnd('\')
 
@@ -94,13 +123,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "tar.exe ended with $LASTEXITCODE" }
     # Once more, because the program goes on while tar.exe reads.
     Assert-NoLink $Folder
-    $file = "$Target\$(Get-Date -Format yyyy-MM-dd-HHmmss).zip"
+    # A second backup within the same second waits for the next one.
+    while (Test-Path -LiteralPath ($file = "$Target\$(Get-Date -Format yyyy-MM-dd-HHmmss).zip")) { Start-Sleep -Milliseconds 200 }
     Move-Item -LiteralPath $new $file
     # Only now, so that there is always one that is complete. And only files with a name from above.
     Get-ChildItem -LiteralPath $Target -Filter *.zip | Where-Object { $_.Name -match '\A\d{4}-\d\d-\d\d-\d{6}\.zip\z' } |
         Sort-Object Name -Descending | Select-Object -Skip $Keep | Remove-Item
     $code = 0
     Write-Host "$file, $([Math]::Ceiling((Get-Item -LiteralPath $file).Length / 1KB)) KB"
+    if ($Report) { Send-Report $Report }
 } catch {
     Write-Host "ERROR: $($_.Exception.Message)"
     if ($new) { Remove-Item -LiteralPath $new -ErrorAction SilentlyContinue }

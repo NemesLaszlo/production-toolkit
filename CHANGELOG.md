@@ -4,9 +4,16 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 
 ## 2026-12-27
 
+- The way step by step now ends in production, without `service.conf`: [Go live on Linux](docs/by-hand/go-live-linux.md), also for Docker,
+  [Go live on Windows](docs/by-hand/go-live-windows.md), and new steps in [Deploy to Kubernetes](docs/by-hand/kubernetes.md). New are `production-check.sh` and
+  `production-check.ps1`, which show what is still missing, a second backup job for Docker that takes the copies to another place, settings for a monitoring that
+  sends a mail, and backups that call your monitoring after a success.
+- The Gateway in `kubernetes/gateway` runs two proxies on different nodes. With one, no application could be reached while its node restarted. Apply the
+  folder again to get the second one.
+- The groups of the website have new names: "Deploy step by step", "Deploy with one command" and "Production in depth". All addresses are the same.
 - The [license](LICENSE) is PolyForm Shield 1.0.0, and no longer "all rights reserved". Everybody may use, copy and change the toolkit for free, also at
   work, but not to make a product that competes with it.
-- [Kubernetes by hand](docs/by-hand/kubernetes.md): the chart and the files for the cluster step by step, with a `values.yaml` for production in
+- [Deploy to Kubernetes](docs/by-hand/kubernetes.md): the chart and the files for the cluster step by step, with a `values.yaml` for production in
   [`by-hand/kubernetes`](by-hand/kubernetes/values.yaml). A test follows the page in a cluster, up to a request over HTTPS.
 
 ## 2026-12-26

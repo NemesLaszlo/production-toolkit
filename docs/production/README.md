@@ -1,4 +1,9 @@
-# Production guides
+# Production in depth
+
+**Did you deploy step by step?** Then you do not need these guides to be ready for your users: go on with [Go live on Linux](../by-hand/go-live-linux.md),
+[Go live on Windows](../by-hand/go-live-windows.md), or the steps 8 to 10 of [Deploy to Kubernetes](../by-hand/kubernetes.md#8-get-a-message-when-something-is-down).
+What you find here goes further: updates from a pipeline, an application with its database, several servers, and the network of a company. The guides for one server
+use a `service.conf`.
 
 Guides that lead from an empty server or cluster to an application that people can rely on. Follow one from top to bottom. Each step says **why** it is there, **what** to do, and **how to see** that it worked.
 

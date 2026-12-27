@@ -25,23 +25,25 @@ const groups = [
     ['docs/choosing.md', 'choosing', 'Which way to run it', 'Program, container or cluster'],
     ['docs/configuration.md', 'configuration', 'service.conf', 'Every key of the one file'],
   ] },
-  { title: 'Step by step', icon: 'terminal', lead: 'You take a ready file or a small script for each step, and see what happens.', pages: [
-    ['docs/by-hand/linux.md', 'by-hand/linux', 'Linux service by hand', 'systemd, update, backup'],
-    ['docs/by-hand/docker.md', 'by-hand/docker', 'Docker by hand', 'Image, Compose, backup'],
-    ['docs/by-hand/kubernetes.md', 'by-hand/kubernetes', 'Kubernetes by hand', 'Several copies, HTTPS'],
-    ['docs/by-hand/https.md', 'by-hand/https', 'HTTPS by hand', 'nginx and a certificate'],
+  { title: 'Deploy step by step', icon: 'terminal', lead: 'A ready file or a small script for each step, until your application is ready for its users.', pages: [
+    ['docs/by-hand/linux.md', 'by-hand/linux', 'Deploy on Linux', 'systemd, update, backup'],
+    ['docs/by-hand/docker.md', 'by-hand/docker', 'Deploy with Docker', 'Image, Compose, backup'],
+    ['docs/by-hand/kubernetes.md', 'by-hand/kubernetes', 'Deploy to Kubernetes', 'Several copies, HTTPS, alerts'],
+    ['docs/by-hand/https.md', 'by-hand/https', 'HTTPS with nginx', 'For Linux and Docker'],
     ['docs/by-hand/https-apache.md', 'by-hand/https-apache', 'HTTPS with Apache', 'When Apache already runs'],
-    ['docs/by-hand/iis.md', 'by-hand/iis', 'IIS by hand', 'Site, certificate, update'],
-    ['docs/by-hand/windows-service.md', 'by-hand/windows-service', 'Windows service by hand', 'A service or a task'],
+    ['docs/by-hand/go-live-linux.md', 'by-hand/go-live-linux', 'Go live on Linux', 'Safe server, alerts, final check'],
+    ['docs/by-hand/iis.md', 'by-hand/iis', 'Deploy to IIS', 'Site, certificate, update'],
+    ['docs/by-hand/windows-service.md', 'by-hand/windows-service', 'Deploy on Windows', 'A service or a task, HTTPS'],
+    ['docs/by-hand/go-live-windows.md', 'by-hand/go-live-windows', 'Go live on Windows', 'Safe server, alerts, final check'],
   ] },
-  { title: 'With one file', icon: 'rocket', lead: 'You describe the application in service.conf, and one command does all steps.', pages: [
+  { title: 'Deploy with one command', icon: 'rocket', lead: 'You describe the application in service.conf, and one command does all steps.', pages: [
     ['docs/deploy/linux-service.md', 'deploy/linux-service', 'Linux service', 'Any program, with systemd'],
     ['docs/deploy/docker-image.md', 'deploy/docker-image', 'Docker image', 'Build, check and run it'],
     ['docs/deploy/kubernetes.md', 'deploy/kubernetes', 'Kubernetes', 'One command for a cluster'],
     ['docs/deploy/iis.md', 'deploy/iis', 'Windows with IIS', 'ASP.NET Core and static sites'],
     ['docs/deploy/windows-service.md', 'deploy/windows-service', 'Windows service', 'Any other program'],
   ] },
-  { title: 'Production guides', icon: 'server', lead: 'From an empty server or cluster to the first users, step by step.', pages: [
+  { title: 'Production in depth', icon: 'server', lead: 'Further than one server: pipelines, databases, several servers, company networks.', pages: [
     ['docs/production/README.md', 'production', 'Which guide?', 'What you have at the end'],
     ['docs/production/linux.md', 'production/linux', 'Linux server', 'systemd, nginx or Apache'],
     ['docs/production/windows.md', 'production/windows', 'Windows Server', 'Task Scheduler, services, IIS'],
@@ -323,8 +325,8 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
   <a class="brand" href="${BASE}"><svg width="31" height="36" viewBox="8 0 54 62" aria-hidden="true"><path fill="none" stroke="#fff" stroke-width="11" d="M14 61V27a21 21 0 1 1 21 21"/><circle cx="35" cy="27" r="8" fill="#ff5a2b"/></svg><span>${NAME}</span></a>
   <nav aria-label="Main">
     <a href="${url('new-project')}"${active(current?.address === 'new-project')}>Start a project</a>
-    <a href="${url('first-app')}"${active(current?.group.title === 'Deploy your app' || current?.address === 'first-app')}>Deploy</a>
-    <a href="${url('production')}"${active(current?.group.title === 'Production guides')}>Production</a>
+    <a href="${url('first-app')}"${active(current?.group.title.startsWith('Deploy ') || current?.address === 'first-app')}>Deploy</a>
+    <a href="${url('production')}"${active(current?.group.title === 'Production in depth')}>Production</a>
     <a href="${url('ai')}"${active(current?.group.title === 'AI features')}>AI features</a>
     <a href="${url('changelog')}"${active(current?.address === 'changelog')}>What's new</a>
   </nav>
@@ -379,7 +381,7 @@ function homePage() {
     ['by-hand/kubernetes', 'Deploy to Kubernetes', 'Several copies and HTTPS, with ready files'],
     ['by-hand/iis', 'Deploy to IIS', 'ASP.NET Core or a static site, with HTTPS'],
     ['by-hand/windows-service', 'Deploy on Windows', 'Any other program, as a service'],
-    ['production', 'Ready for real users', 'Backup, monitoring, several servers, company networks'],
+    ['by-hand/go-live-linux', 'Ready for real users', 'Safe server, alerts, a restored backup, a final check'],
     ['ai', 'With AI features', 'RAG, matching, document workflows, safe calls to a model'],
     ['ai/coding-agents', 'Built by coding agents', 'Loops, gates that no model can change, a person who signs'],
     ['new-project', 'All of it, from zero', 'Eight steps from an idea to production'],

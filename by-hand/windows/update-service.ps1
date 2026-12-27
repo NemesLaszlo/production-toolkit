@@ -56,14 +56,11 @@ try {
     if (-not $service) { Stop-Check "There is no service $Name." }
     Assert-ByHand $Name
     $path = $service.PathName
-    # The program, and each of its arguments, with or without quotes. A folder "releases" in them is followed by the version.
-    $found = @([regex]::Matches($path, '(?i)([A-Z]:\\[^"]*?\\releases)\\([^\\" ]+)\\'))
-    $versions = @($found | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)" } | Sort-Object -Unique)
-    if ($versions.Count -ne 1) { Stop-Check "$Name runs $path`nThis needs a folder for each version, such as C:\Program Files\$Name\releases\1.0.0\MyApp.exe" }
-    if ($path -notmatch '\A"[^"]+"' -and $path -match '\A[^"]*? [^"]*?\.exe') { Stop-Check "The path of $Name has a space and no quotes, so Windows can start another program: $path" }
-    $getPath = { param($Text, $To) [regex]::Replace($Text, [regex]::Escape($found[0].Value), "$($found[0].Groups[1].Value)\$To\".Replace('$', '$$'), 'IgnoreCase') }
-    $program = if ($path -match '\A"([^"]+)"') { $Matches[1] } else { ($path -split ' ')[0] }
-    $new = & $getPath $program $Version
+    $release = Get-ServiceRelease $path
+    if (-not $release) { Stop-Check "$Name runs $path`nThis needs a folder for each version, such as C:\Program Files\$Name\releases\1.0.0\MyApp.exe" }
+    if (Test-MissingQuote $path) { Stop-Check "The path of $Name has a space and no quotes, so Windows can start another program: $path" }
+    $getPath = { param($Text, $To) [regex]::Replace($Text, [regex]::Escape($release.Text), "$($release.Releases)\$To\".Replace('$', '$$'), 'IgnoreCase') }
+    $new = & $getPath (Get-ServiceProgram $path) $Version
     if ((Test-Path -LiteralPath (Split-Path $new -Parent)) -and -not (Test-Path -LiteralPath $new -PathType Leaf)) { Stop-Check "There is no program $new" }
     $others = @((Get-Service -Name $Name).DependentServices | Where-Object { "$($_.Status)" -ne 'Stopped' })
     if ($others) { Stop-Check "These services need $Name. Stop them first: $($others.Name -join ', ')" }
@@ -71,8 +68,8 @@ try {
     $plan = [pscustomobject]@{ Type = 'program'; HealthUrl = $Address }
     $app = [pscustomobject]@{
         Name = $Name
-        Old = $found[0].Groups[2].Value
-        Releases = $found[0].Groups[1].Value
+        Old = $release.Version
+        Releases = $release.Releases
         Stop = { Stop-App }
         Set = {
             param($To)

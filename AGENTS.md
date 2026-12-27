@@ -60,9 +60,9 @@ not available, name opus for the run and record that the second opinion was lost
 | Path | What |
 |---|---|
 | `toolkit.sh`, `toolkit.ps1` | The commands that the guides use. They find the `service.conf` of a name and call the scripts below. Keep both alike |
-| `linux/` | One script for each task: `new.sh`, `install.sh`, `update.sh`, `audit.sh`, `uninstall.sh`. `lib/` has what they share: `config.sh` reads `service.conf`, `checks.sh` looks before the first change, `units.sh` writes systemd units, `common.sh` has the rest |
+| `linux/` | One script for each task: `new.sh`, `install.sh`, `update.sh`, `audit.sh`, `uninstall.sh`. `lib/` has what they share: `config.sh` reads `service.conf`, `checks.sh` looks before the first change, `units.sh` writes systemd units, `audit.sh` has what `audit` and the check of the way step by step look at, `common.sh` has the rest |
 | `windows/` | The same with `.ps1`, and `service.ps1` for daily work. `config.ps1` reads `service.conf`, `checks.ps1` looks before the first change, `iis.ps1` sets up IIS. `run.ps1` looks after an installed service, and is copied there together with `lib.ps1` |
-| `by-hand/` | Files to copy and small scripts for the guides without `service.conf`. Each script does one thing. Those for Windows use the functions in `windows/` |
+| `by-hand/` | Files to copy and small scripts for the guides without `service.conf`. Each script does one thing. Those for Windows use the functions in `windows/`, and `production-check.sh` those in `linux/lib/` |
 | `docker/` | Dockerfiles to copy, `build.sh` and `check.sh`, which tells whether an image is fit for production |
 | `helm/` | The chart for Kubernetes, in folders by topic, and example values |
 | `kubernetes/` | `deploy.sh`, which installs and updates with the chart, and what a cluster needs around it: namespace, Gateway, monitoring, secrets |

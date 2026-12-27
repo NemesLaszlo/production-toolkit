@@ -15,7 +15,7 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 |---|---|
 | **Get an application onto a server or a cluster, today** | **[Deploy your first app](docs/first-app.md)** |
 | Begin something new, from the idea to production | [Start a new project](docs/new-project.md) |
-| Put an application into production | [Production guides](docs/production/README.md) |
+| Make it ready for real users | [Go live on Linux](docs/by-hand/go-live-linux.md) or [on Windows](docs/by-hand/go-live-windows.md) |
 | Add AI to an application: RAG, matching, document workflows | [AI in an application](docs/ai/README.md) |
 | Let coding agents work in a repository | [Coding agents](docs/ai/coding-agents.md) |
 
@@ -24,9 +24,10 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 Your application starts with the server, comes back after a crash, runs with few rights, and an update that fails goes back to the old version.
 
 **Step by step.** You take a ready file or a small script for each step, and see what happens. On Linux, for example: copy
-[`my-app.service`](by-hand/linux/my-app.service), change two lines, start it. Later, [`update.sh`](by-hand/linux/update.sh) brings a new version.
+[`my-app.service`](by-hand/linux/my-app.service), change two lines, start it. Later, [`update.sh`](by-hand/linux/update.sh) brings a new version. At the end,
+[`production-check.sh`](by-hand/linux/production-check.sh) shows what is still missing for production.
 
-**With one file.** You describe the application in `service.conf`, and one command does all steps:
+**With one command.** You describe the application in `service.conf`, and one command does all steps:
 
 ```bash
 sudo ./toolkit.sh new my-app             # asks a few questions and writes /opt/my-app/service.conf
@@ -46,17 +47,18 @@ VOLUME=my-app-data:/data
 HEALTH_URL=http://127.0.0.1:8080/health
 ```
 
-| Where it runs | Step by step | With one file |
+| Where it runs | Step by step | With one command |
 |---|---|---|
-| Linux, as a systemd service | [Linux service by hand](docs/by-hand/linux.md) | [Linux service](docs/deploy/linux-service.md) |
-| Docker | [Docker by hand](docs/by-hand/docker.md) | [Docker image](docs/deploy/docker-image.md) |
-| Kubernetes | [Kubernetes by hand](docs/by-hand/kubernetes.md) | [Kubernetes](docs/deploy/kubernetes.md) |
-| Windows Server with IIS | [IIS by hand](docs/by-hand/iis.md) | [Windows with IIS](docs/deploy/iis.md) |
-| Windows Server, any other program | [Windows service by hand](docs/by-hand/windows-service.md) | [Windows service](docs/deploy/windows-service.md) |
+| Linux, as a systemd service | [Deploy on Linux](docs/by-hand/linux.md) | [Linux service](docs/deploy/linux-service.md) |
+| Docker | [Deploy with Docker](docs/by-hand/docker.md) | [Docker image](docs/deploy/docker-image.md) |
+| Kubernetes | [Deploy to Kubernetes](docs/by-hand/kubernetes.md) | [Kubernetes](docs/deploy/kubernetes.md) |
+| Windows Server with IIS | [Deploy to IIS](docs/by-hand/iis.md) | [Windows with IIS](docs/deploy/iis.md) |
+| Windows Server, any other program | [Deploy on Windows](docs/by-hand/windows-service.md) | [Windows service](docs/deploy/windows-service.md) |
 
 **What is each file for?** [Which script does what](docs/scripts.md) names all of them, and what they change.
 
-**Going to production?** The [production guides](docs/production/README.md) lead step by step from an empty server or cluster
+**Going to production?** Step by step, the last page is [Go live on Linux](docs/by-hand/go-live-linux.md) or [on Windows](docs/by-hand/go-live-windows.md), and
+the page for Kubernetes has these steps itself. With a `service.conf`, [Production in depth](docs/production/README.md) leads from an empty server or cluster
 to an application that people can rely on, on [Linux](docs/production/linux.md), [Windows Server](docs/production/windows.md),
 [Docker](docs/production/docker.md) and [Kubernetes](docs/production/kubernetes.md), on one server or on
 [several](docs/production/several-servers.md).
@@ -194,10 +196,10 @@ project as a Git submodule, or keep it once on the server.
 | | |
 |---|---|
 | **[Which script does what](docs/scripts.md)** | Every file of the toolkit, when you need it, and what it changes |
-| **Step by step, by hand** | [Linux service](docs/by-hand/linux.md) · [Docker](docs/by-hand/docker.md) · [Kubernetes](docs/by-hand/kubernetes.md) · HTTPS with [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md) · [IIS](docs/by-hand/iis.md) · [Windows service](docs/by-hand/windows-service.md) |
-| **With one file, `service.conf`** | [Linux service](docs/deploy/linux-service.md) · [Docker image](docs/deploy/docker-image.md) · [Kubernetes](docs/deploy/kubernetes.md) · [Windows with IIS](docs/deploy/iis.md) · [Windows service](docs/deploy/windows-service.md) |
+| **Deploy step by step** | [Linux service](docs/by-hand/linux.md) · [Docker](docs/by-hand/docker.md) · [Kubernetes](docs/by-hand/kubernetes.md) · HTTPS with [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md) · [IIS](docs/by-hand/iis.md) · [Windows](docs/by-hand/windows-service.md) · Go live on [Linux](docs/by-hand/go-live-linux.md) or [Windows](docs/by-hand/go-live-windows.md) |
+| **Deploy with one command, and `service.conf`** | [Linux service](docs/deploy/linux-service.md) · [Docker image](docs/deploy/docker-image.md) · [Kubernetes](docs/deploy/kubernetes.md) · [Windows with IIS](docs/deploy/iis.md) · [Windows service](docs/deploy/windows-service.md) |
 | **[Start a new project](docs/new-project.md)** | From the idea to production, with what to copy in each step |
-| **[Production guides](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
+| **[Production in depth](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
 | **[AI in an application](docs/ai/README.md)** | [Services and models](docs/ai/configuration.md) · [Calling a model](docs/ai/model-calls.md) · [RAG with Azure AI Search](docs/ai/rag.md) · [Matching](docs/ai/matching.md) · [Document workflows](docs/ai/documents.md) · [Safety](docs/ai/safety.md) · [Quality](docs/ai/quality.md) · [Coding agents](docs/ai/coding-agents.md) |
 | [Hardening](docs/hardening.md) | Every security setting, where it is, and why |
 | [Which way to run it](docs/choosing.md) | Program, container, Compose or Kubernetes. Also: when you do not need this toolkit |

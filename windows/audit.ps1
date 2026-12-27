@@ -26,20 +26,7 @@ param([string]$Name, [string]$Config = 'service.conf')
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'config.ps1')
 . (Join-Path $PSScriptRoot 'checks.ps1')
-
-$script:Fixes = 0
-$script:Looks = 0
-function Write-Ok([string]$Text) { Write-Host "  ok    $Text" }
-function Write-Fix([string]$Text, [string[]]$Todo) {
-    $script:Fixes++
-    Write-Host "  FIX   $Text"
-    foreach ($line in $Todo) { Write-Host "        $line" }
-}
-function Write-Look([string]$Text, [string[]]$Todo) {
-    $script:Looks++
-    Write-Host "  LOOK  $Text"
-    foreach ($line in $Todo) { Write-Host "        $line" }
-}
+. (Join-Path $PSScriptRoot 'audit-checks.ps1')
 
 # The line that repairs a container, in the file where it belongs.
 function Get-Option([string]$Docker, [string]$Compose) {
@@ -110,16 +97,6 @@ function Test-FixedVersion {
     }
 }
 
-# The names of variables that look like secrets. Never with the value.
-function Get-SecretName([string[]]$Variables) {
-    foreach ($variable in $Variables) {
-        $key, $value = $variable -split '=', 2
-        # An empty value, or the path of a file with the secret, is fine.
-        if (-not $value -or $key -match '_FILE$') { continue }
-        if ($key -match 'PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|(^|_)KEY(_|$)|(ACCESS|PRIVATE|ACCOUNT)_?KEY|CREDENTIAL' -or $value -match '(password|pwd|accountkey|sharedaccesskey)\s*=') { $key }
-    }
-}
-
 function Test-Secret {
     $variables = switch ($Plan.Type) {
         'docker' { for ($i = 0; $i -lt $Plan.Arguments.Count - 1; $i++) { if ($Plan.Arguments[$i] -ceq '--env') { $Plan.Arguments[$i + 1] } } }
@@ -163,16 +140,11 @@ function Test-ServiceAccount {
     }
 }
 
-# The port of HEALTH_URL. Whoever reaches it from outside goes past HTTPS.
+# The port of HEALTH_URL.
 function Test-Listening {
     if ($Plan.HealthUrl -notmatch '^http://[^/:]+(?::(\d+))?') { return }
     $port = if ($Matches[1]) { [int]$Matches[1] } else { 80 }
-    $open = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -notmatch '^(127\.|::1$|::ffff:127\.)' } |
-            ForEach-Object { $_.LocalAddress } | Sort-Object -Unique)
-    if ($open) {
-        Write-Fix "Other computers can reach the application directly, without HTTPS: port $port listens on $($open -join ', ')" `
-            "Let it listen on 127.0.0.1 only, for example with ENV=ASPNETCORE_URLS=http://127.0.0.1:$port, and put a reverse proxy in front: docs/reverse-proxy.md"
-    } else { Write-Ok 'It listens only on this server' }
+    Test-Port $port "Let it listen on 127.0.0.1 only, for example with ENV=ASPNETCORE_URLS=http://127.0.0.1:$port, and put a reverse proxy in front: docs/reverse-proxy.md"
 }
 
 function Test-Container {
@@ -250,34 +222,6 @@ function Test-Backup {
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
-# The server
-# ----------------------------------------------------------------------------------------------------------------------
-
-function Test-Server {
-    $off = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { "$($_.Enabled)" -ne 'True' } | ForEach-Object { $_.Name })
-    if ($off) {
-        Write-Fix "The firewall is off for: $($off -join ', ')" @(
-            'First, every port that other computers use needs a rule: Remote Desktop, SSH, HTTPS, databases, monitoring. This lists the rules:'
-            '  Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True | Get-NetFirewallPortFilter'
-            'Then run: Set-NetFirewallProfile -All -Enabled True -DefaultInboundAction Block'
-            'When it stays off, a group policy decides about it: ask whoever manages that')
-    } else { Write-Ok 'The firewall is on' }
-
-    $disk = New-Object System.IO.DriveInfo $env:SystemDrive
-    $free = [int](100 * $disk.AvailableFreeSpace / $disk.TotalSize)
-    if ($free -gt 20) { Write-Ok "$free % of the disk $env:SystemDrive is free" }
-    else { Write-Fix "Only $free % of the disk $env:SystemDrive is free" 'Run: Dism.exe /Online /Cleanup-Image /StartComponentCleanup, and look for old versions, logs and images: docker system df' }
-
-    $time = Get-Service -Name W32Time -ErrorAction SilentlyContinue
-    if ($time -and "$($time.Status)" -eq 'Running') { Write-Ok 'The time service runs' }
-    else { Write-Fix 'The time service does not run: sign-ins and certificates can fail' 'Run: Set-Service W32Time -StartupType Automatic; Start-Service W32Time' }
-
-    # Docker brings this group along. Not every server has it.
-    $members = @(try { Get-LocalGroupMember -Name 'docker-users' -ErrorAction Stop | ForEach-Object { $_.Name } } catch { Write-Verbose "$_" })
-    if ($members) { Write-Look "These accounts control Docker, and with it the whole server: $($members -join ', ')" 'Run for each that is no administrator: Remove-LocalGroupMember docker-users ACCOUNT' }
-}
-
-# ----------------------------------------------------------------------------------------------------------------------
 
 try {
     if (-not (Test-Administrator)) { Stop-Check 'This needs administrator rights. Open PowerShell with "Run as administrator".' }
@@ -310,15 +254,5 @@ try {
     Write-Host "ERROR: $($_.Exception.Message)"
     exit 2
 }
-if (-not $Plan.Schedule) {
-    Write-Host ''
-    Write-Host 'Only a person can tell'
-    Write-Look 'From another computer, https://YOUR-NAME works, and http:// leads there'
-    Write-Look 'A backup was restored, and the application worked with it'
-    Write-Look 'Somebody gets a message when the application is down, tried by stopping it'
-    Write-Look 'The next version was tried on another server first'
-}
-Write-Host ''
-if ($script:Fixes -eq 0) { Write-Host "Nothing to fix. $script:Looks to look at."; exit 0 }
-Write-Host "$script:Fixes to fix, $script:Looks to look at. When one is that way on purpose, write the reason into service.conf."
-exit 1
+if (-not $Plan.Schedule) { Write-PersonPart }
+Complete-Audit 'write the reason into service.conf'

@@ -4,9 +4,19 @@ import gzip
 import hashlib
 import json
 import os
+import signal
 import socket
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Held while an answer is written. An application that is asked to stop finishes its answers first: no balancer can repair half of one.
+answering = threading.Lock()
+
+
+def stop(*_):
+    answering.acquire()
+    os._exit(0)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -33,16 +43,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def answer(self, received=0):
         body = json.dumps({"server": socket.gethostname(), "path": self.path, "received": received, "headers": dict(self.headers)}).encode()
-        self.send_response(404 if self.path == "/missing" else 200)
-        self.send_header("Content-Type", "application/json")
-        if self.path == "/compressed":
-            body = gzip.compress(body)
-            self.send_header("Content-Encoding", "gzip")
-        self.send_header("Content-Length", str(len(body)))
-        if self.path == "/no-frames":
-            self.send_header("X-Frame-Options", "DENY")
-        self.end_headers()
-        self.wfile.write(body)
+        with answering:
+            self.send_response(404 if self.path == "/missing" else 200)
+            self.send_header("Content-Type", "application/json")
+            if self.path == "/compressed":
+                body = gzip.compress(body)
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            if self.path == "/no-frames":
+                self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(body)
 
     def stream(self):
         """Server-sent events: one at once, and one three seconds later."""
@@ -75,4 +86,5 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+signal.signal(signal.SIGTERM, stop)
 ThreadingHTTPServer((os.environ.get("BIND", ""), 8080), Handler).serve_forever()

@@ -1,10 +1,11 @@
-# Docker by hand
+# Deploy with Docker
 
 Your application becomes an image, and runs on a server with Docker Compose, step by step. For each step there is a ready file or a
-small script in the toolkit: you copy it, change a few lines, and see what happens. About 40 minutes.
+small script in the toolkit: you copy it, change a few lines, and see what happens. About 50 minutes. Then come [HTTPS](https.md) and
+[Go live on Linux](go-live-linux.md), and your application is ready for its users.
 
 There is also a shorter way, in which one file, `service.conf`, describes everything on the server and one command does all steps:
-[Docker image](../deploy/docker-image.md).
+[Docker image with one command](../deploy/docker-image.md).
 
 **You need** Docker on your computer, a server with [Docker](https://docs.docker.com/engine/install/) and its Compose plugin, `sudo`, and
 a registry such as `ghcr.io`. The example is called `my-app` and listens on port 8080 in the container. On Windows, run the scripts for
@@ -49,6 +50,8 @@ For a private registry, sign in as root, with a token that may only read: `sudo 
 | [`update.sh`](../../by-hand/docker/update.sh) | Starts another version, and goes back when it does not get healthy | 5 |
 | [`backup.sh`](../../by-hand/docker/backup.sh), [`my-app-backup.service`](../../by-hand/docker/my-app-backup.service), [`.timer`](../../by-hand/docker/my-app-backup.timer) | A copy of the volume every night | 6 |
 | [`restore.sh`](../../by-hand/docker/restore.sh) | Puts a copy back | 6 |
+| [`my-app-offsite.service`](../../by-hand/docker/my-app-offsite.service), [`.timer`](../../by-hand/docker/my-app-offsite.timer) | Takes the copies to another place, encrypted | 7 |
+| [`production-check.sh`](../../by-hand/linux/production-check.sh) in `by-hand/linux` | Shows what is still missing for production | 8 |
 
 Your application has another name, such as `shop`? Write it in the place of `my-app` in every command, and copy the files like this:
 `sed 's/my-app/shop/g' FILE | sudo tee TARGET`.
@@ -114,9 +117,8 @@ sudo systemctl start my-app-backup                # a run right now
 sudo ls -l /var/backups/my-app
 ```
 
-**This is only half of a backup.** It is on the same server, and it is lost together with it. Copy the folder to another place,
-for example with the [backup of the Linux guide](linux.md#7-a-backup-every-night): name `/var/backups/my-app` in its line
-`restic backup`. A database that writes at this moment cannot be copied as files: [let it write a dump first](../production/docker.md).
+**This is only half of a backup.** It is on the same server, and it is lost together with it. The other half is step 7. A database that
+writes at this moment cannot be copied as files: [let it write a dump first](../production/docker.md#6-backup).
 
 Try the way back once, now. This takes the newest file. What is in the volume before is kept in an archive next to it,
 which nothing deletes:
@@ -126,25 +128,51 @@ file=$(sudo ls /var/backups/my-app | grep '^data-.*gz$' | tail -n 1)
 sudo /opt/production-toolkit/by-hand/docker/restore.sh /opt/my-app my-app_data "/var/backups/my-app/$file"
 ```
 
-## 7 Make it ready for production
+## 7 The copy in another place
 
-| Step | Guide |
-|---|---|
-| HTTPS with nginx. Until then, only the server itself reaches the application | [HTTPS by hand](https.md) |
-| Updates of the system, SSH, firewall | [A safe server](../production/linux.md#2-a-safe-server) |
-| A message when it is down | [Monitoring](../production/linux.md#9-monitoring) |
-| What each protection does | [Hardening](../hardening.md#containers) |
-
-Whoever is in the group `docker` controls the whole server, and can read the passwords with `docker inspect`. Leave that group empty, and use
-`sudo`.
-
-## 8 Remove it
-
-The data stays in the volume `my-app_data`, and the passwords in `/opt/my-app`:
+[restic](https://restic.net) encrypts the copies, `compose.yaml` and the passwords, and sends them to a storage that does not belong to this server. The
+[example](../../examples/files-backup/restic.env.example) shows what to write into `restic.env` for each kind of storage. Write the values without
+quotes:
 
 ```bash
-sudo systemctl disable --now my-app-backup.timer      # when you did step 6
-sudo rm -f /etc/systemd/system/my-app-backup.service /etc/systemd/system/my-app-backup.timer
+sudo apt-get install -y restic                    # RHEL family: sudo dnf install -y epel-release, then restic with dnf
+sudo mkdir -p /etc/my-app-offsite
+sudo chmod 700 /etc/my-app-offsite
+sudo touch /etc/my-app-offsite/restic.env
+sudo chmod 600 /etc/my-app-offsite/restic.env
+sudoedit /etc/my-app-offsite/restic.env
+```
+
+```bash
+sudo install -m 644 /opt/production-toolkit/by-hand/docker/my-app-offsite.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now my-app-offsite.timer
+sudo systemd-run --wait --pipe --collect -p EnvironmentFile=/etc/my-app-offsite/restic.env /usr/bin/restic init      # only once
+sudo systemctl start my-app-offsite               # a run right now
+```
+
+**It worked when** `systemctl status my-app-offsite` says `status=0/SUCCESS`. Keep a copy of `restic.env` somewhere else: without its password, nobody
+can read the backup.
+
+## 8 HTTPS, and then go live
+
+Until now, only the server itself reaches the application. Two pages are left:
+
+1. **HTTPS**, with [nginx](https.md), or with [Apache](https-apache.md) when it already runs on this server.
+2. **[Go live on Linux](go-live-linux.md)**: a safe server, a message when it is down, the restore of the backup, and `production-check.sh`, which
+   shows what is still missing.
+
+Whoever is in the group `docker` controls the whole server, and can read the passwords with `docker inspect`. Leave that group empty, and use
+`sudo`. [What each protection does](../hardening.md#containers)
+
+## 9 Remove it
+
+The data stays in the volume `my-app_data`, its copies in `/var/backups/my-app`, and the passwords in `/opt/my-app` and
+`/etc/my-app-offsite`:
+
+```bash
+sudo systemctl disable --now my-app-backup.timer my-app-offsite.timer      # when you did the steps 6 and 7
+sudo rm -f /etc/systemd/system/my-app-backup.* /etc/systemd/system/my-app-offsite.*
 sudo systemctl daemon-reload
 cd /opt/my-app
 sudo docker compose down

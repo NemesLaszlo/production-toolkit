@@ -109,18 +109,18 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | | Runs on | Covers |
 |---|---|---|
 | `tests/linux/config.sh` | Any Linux | `service.conf` and the units made from it |
-| `tests/linux/services.sh` | systemd, root | Install, update, rollback, uninstall, jobs, Docker, Compose, a restart of the Docker engine. Also the commands of the guides by hand for [Linux](by-hand/linux.md), [Docker](by-hand/docker.md) and [HTTPS](by-hand/https.md), taken from the page |
+| `tests/linux/services.sh` | systemd, root | Install, update, rollback, uninstall, jobs, Docker, Compose, a restart of the Docker engine. Also the commands of the guides step by step for [Linux](by-hand/linux.md), [Docker](by-hand/docker.md), [HTTPS](by-hand/https.md) and [going live](by-hand/go-live-linux.md), taken from the page |
 | `tests/linux/run-in-docker.sh` | Docker | Both of the above in throwaway machines with Ubuntu, Debian and Rocky Linux. Also `examples/production`: install, back up, lose the data, restore |
 | `tests/windows/Config.Tests.ps1`, `Run.Tests.ps1` | Windows | `service.conf`, the runner |
 | `tests/windows/Scripts.Tests.ps1` | Windows | The real scripts from `new` to `uninstall`, with stand-ins for Task Scheduler, IIS and Docker. Installs nothing |
 | `tests/windows/Services.Tests.ps1` | Windows, administrator | The same as for Linux, plus native services, accounts with a password, and an update over SSH |
 | `tests/windows/Iis.Tests.ps1` | Windows Server, administrator | [IIS](reverse-proxy.md#tests) as a reverse proxy |
 | `tests/windows/IisApp.Tests.ps1` | Windows Server, administrator | [Applications in IIS](deploy/iis.md): install, update, rollback, certificate, uninstall |
-| `tests/windows/ByHand.Tests.ps1` | Windows Server, administrator | The commands of the guides by hand for [IIS](by-hand/iis.md) and [Windows services](by-hand/windows-service.md), taken from the page |
+| `tests/windows/ByHand.Tests.ps1` | Windows Server, administrator | The commands of the guides step by step for [IIS](by-hand/iis.md), [Windows](by-hand/windows-service.md) and [going live](by-hand/go-live-windows.md), taken from the page |
 | `tests/docker-images.sh` | Docker | [`docker/`](../docker/README.md): builds every Dockerfile with a small application, checks it, and publishes to a registry of its own |
 | `tests/kubernetes-deploy.sh` | Bash | What `kubernetes/deploy.sh` refuses, asks and prints, without a cluster |
 | `tests/helm.sh`, `tests/helm-install.sh` | Helm, a kind cluster | [The chart](kubernetes.md#tests) |
-| `tests/by-hand-kubernetes.sh` | A kind cluster | The commands of [Kubernetes by hand](by-hand/kubernetes.md), taken from the page: Gateway, installation, an update without a gap, a version that does not start |
+| `tests/by-hand-kubernetes.sh` | A kind cluster | The commands of [Deploy to Kubernetes](by-hand/kubernetes.md), taken from the page: Gateway, installation, an update without a gap, a version that does not start, alerts, the closed network |
 | `tests/reverse-proxy.sh` | Docker and openssl | [nginx and Apache](reverse-proxy.md#tests), and HAProxy in front of two servers that stop one after the other |
 | `ai/dotnet/AiParts.Tests` | .NET 10 | [The parts for AI features](ai/README.md), with a small server that answers like the model |
 | `tests/ai/search_test.py` | Python, and Microsoft's description of the API | [The search templates](ai/rag.md) and `search.py`, with a small server that answers like the service |

@@ -3,7 +3,7 @@
 Any program runs on a Windows server without anybody signed in: it starts with the server, comes back after a crash, writes its output to a
 log, and an update that fails is taken back. About 15 minutes.
 
-This is the way with one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/windows-service.md).
+This is the way with one command and one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/windows-service.md).
 
 **You need** Windows Server or Windows 10 or 11, and administrator rights. The example is called `my-app` and listens on port 8080. A web
 application in ASP.NET Core can also run [in IIS](iis.md).

@@ -1,8 +1,11 @@
-# Windows service by hand
+# Deploy on Windows
 
 A program that starts with the server, before anybody signs in, runs with few rights and comes back after a crash. You do every step
 yourself and see what it does. Short steps are commands. For the longer ones, there are ready files and small scripts in the folder
 [`by-hand/windows`](../../by-hand/windows). About 30 minutes, and 20 more for HTTPS.
+
+This page and the next one, [Go live on Windows](go-live-windows.md), together lead to production: here the program gets its account, HTTPS and a
+backup, and there the server becomes safe, somebody gets a message when something is down, and a check shows what is missing.
 
 There is also a shorter way, in which one file, `service.conf`, describes everything and one command does all steps:
 [Windows service](../deploy/windows-service.md).
@@ -45,6 +48,7 @@ cd 'C:\Program Files\ToolkitScripts'
 | [`stop-task.ps1`](../../by-hand/windows/stop-task.ps1) | Stops the program until you start it again | A scheduled task |
 | [`update-task.ps1`](../../by-hand/windows/update-task.ps1) | Starts another version of the program, and goes back when it does not answer | A scheduled task |
 | [`backup.ps1`](../../by-hand/windows/backup.ps1), [`register-backup.ps1`](../../by-hand/windows/register-backup.ps1) | Copy the data to another server, every night | Both |
+| [`production-check.ps1`](../../by-hand/windows/production-check.ps1) | Shows what is still missing for production | Both |
 | [`setup.ps1`](../../reverse-proxy/iis/setup.ps1), [`web.config`](../../reverse-proxy/iis/web.config) in `reverse-proxy/iis` | Put IIS with HTTPS in front of the program | Both |
 
 Each script checks everything first, says what it did, and can be run again. `Get-Help .\by-hand\windows\update-task.ps1 -Full` explains its
@@ -503,7 +507,10 @@ $null = New-Item -ItemType Directory "$env:TEMP\restored" -Force
 & "$env:SystemRoot\System32\tar.exe" -x -f $newest.FullName -C "$env:TEMP\restored"
 ```
 
-Nobody gets a message when it fails. Let your monitoring look at the age of the newest file. To remove the job:
+**Nobody gets a message yet when it fails.** With `-Report ADDRESS`, the task calls your monitoring after each success, and the monitoring
+complains when no call comes. [Go live on Windows](go-live-windows.md#2-get-a-message-when-something-is-down) sets that up.
+
+To remove the job:
 
 ```powershell
 Unregister-ScheduledTask -TaskName my-app-backup -Confirm:$false
@@ -512,6 +519,12 @@ Unregister-ScheduledTask -TaskName my-app-backup -Confirm:$false
 **Another job**, such as a report: copy `register-backup.ps1`, and change the lines from `$arguments` to `Principal`. A job that needs no
 share runs with fewer rights as `S-1-5-19` in the place of `S-1-5-18`. Keep the time limit: without one, a run that hangs blocks all later
 ones.
+
+## Go live
+
+The program runs, comes back after a crash, and has HTTPS and a backup. For real users, the rest is on the next page: a safe server, a message
+when something is down, a restore on another computer, and a check that shows what is still missing. Go on with
+**[Go live on Windows](go-live-windows.md)**.
 
 ## When it does not start
 
@@ -531,5 +544,3 @@ ones.
 **What was tested:** a test runs every command of this page on Windows Server 2025, with a small service in .NET Framework, a program in Node.js, and
 IIS in front of a program. It does not cover Windows 10 and 11, a restart of the server, a certificate of a real company, and a share on
 another server.
-
-What a server needs besides: [Production on Windows Server](../production/windows.md#2-a-safe-server).

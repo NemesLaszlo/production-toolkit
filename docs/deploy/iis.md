@@ -3,7 +3,7 @@
 IIS runs your web application itself: an ASP.NET Core application, or a site made of files. It gets HTTPS, an identity of its own, a
 folder for each version, and an update that fails is taken back. About 30 minutes.
 
-This is the way with one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/iis.md).
+This is the way with one command and one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/iis.md).
 
 **You need** Windows Server 2019 or later and administrator rights. The example is called `my-app`, and people open it at
 `app.example.com`: use your own names. For a program that is no web application, or one in Node.js, Python or Java, follow

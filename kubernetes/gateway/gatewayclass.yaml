@@ -6,3 +6,27 @@ metadata:
   name: envoy
 spec:
   controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef: { group: gateway.envoyproxy.io, kind: EnvoyProxy, name: two-proxies, namespace: gateways }
+---
+# Every request goes through these proxies. With only one, which is the default, nobody reaches any application while its node restarts.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: two-proxies
+  namespace: gateways
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 2
+        pod:
+          # On different nodes, when there are several
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels: { app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway }
+      # When a node is emptied, one of them has to stay
+      envoyPDB: { minAvailable: 1 }

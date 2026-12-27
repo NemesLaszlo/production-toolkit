@@ -8,4 +8,7 @@ After=docker.service
 Type=oneshot
 # The volume, the folder for the copies, and how many days they stay
 ExecStart=/opt/my-app/backup.sh my-app_data /var/backups/my-app 14
+# The monitoring gets a call after a success, and complains when none comes. Write its address here, and remove the first #.
+# The "-" means: when the monitoring does not answer, the backup is still good.
+#ExecStartPost=-/usr/bin/curl --fail --silent --show-error --output /dev/null --max-time 20 --retry 3 https://hc-ping.com/YOUR-ID
 TimeoutStartSec=2h

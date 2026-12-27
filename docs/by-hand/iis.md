@@ -1,8 +1,11 @@
-# IIS by hand
+# Deploy to IIS
 
 An ASP.NET Core application, or a site made of files, in IIS: HTTPS, an identity of its own, a folder for each version, and a way back. You
 do every step yourself and see what it does. Most steps are commands. For the longer ones, there are small scripts in the folder
 [`by-hand/windows`](../../by-hand/windows). About an hour.
+
+This page and the next one, [Go live on Windows](go-live-windows.md), together lead to production: here the application gets its identity, HTTPS
+and a backup, and there the server becomes safe, somebody gets a message when something is down, and a check shows what is missing.
 
 There is also a shorter way, in which one file, `service.conf`, describes everything and one command does all steps:
 [Windows with IIS](../deploy/iis.md).
@@ -37,6 +40,7 @@ $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
 | [`update-site.ps1`](../../by-hand/windows/update-site.ps1) | Starts another version, and goes back when it does not answer | 10 |
 | [`backup.ps1`](../../by-hand/windows/backup.ps1) | Copies the data to another server, and deletes old copies | 12 |
 | [`register-backup.ps1`](../../by-hand/windows/register-backup.ps1) | Creates the task that runs `backup.ps1` every night | 12 |
+| [`production-check.ps1`](../../by-hand/windows/production-check.ps1) | Shows what is still missing for production | 14 |
 
 You do not have to change these files. Each script checks everything first, says what it did, and can be run again.
 `Get-Help .\by-hand\windows\update-site.ps1 -Full` explains its values.
@@ -293,7 +297,8 @@ $null = New-Item -ItemType Directory "$env:TEMP\restored" -Force
 & "$env:SystemRoot\System32\tar.exe" -x -f $newest.FullName -C "$env:TEMP\restored"
 ```
 
-Nobody gets a message when it fails. Let your monitoring look at the age of the newest file.
+**Nobody gets a message yet when it fails.** With `-Report ADDRESS`, the task calls your monitoring after each success, and the monitoring
+complains when no call comes. [Go live on Windows](go-live-windows.md#2-get-a-message-when-something-is-down) sets that up.
 
 ## 13 A new certificate
 
@@ -306,6 +311,12 @@ netsh.exe http update sslcert hostnameport=app.example.com:443 certhash=$thumbpr
 
 The site goes on without a gap. **It worked when** the browser shows the new date.
 
+## 14 Go live
+
+The application runs, comes back after a crash, and has HTTPS and a backup. For real users, the rest is on the next page: a safe server, a message
+when something is down, a restore on another computer, and a check that shows what is still missing. Go on with
+**[Go live on Windows](go-live-windows.md)**.
+
 ## A site made of files
 
 A built React, Angular or Vue application needs no .NET. Take these steps, and leave the others out:
@@ -313,7 +324,8 @@ A built React, Angular or Vue application needs no .NET. Take these steps, and l
 - **Steps 1 to 3**, without the Hosting Bundle in step 2.
 - **Step 4**: copy the folder with `index.html`. The site writes nothing, so the folder `data` stays empty.
 - **Steps 5, 6, 8 and 9** as they are. Ask for `/` in the place of `/health`.
-- **Steps 10 and 13**. There is nothing to back up: your project has all of it.
+- **Steps 10, 13 and 14**. There is nothing to back up: your project has all of it. In [Go live on Windows](go-live-windows.md), leave out
+  the backup in step 2. The restore in step 3 is then a second installation.
 
 When the addresses of the application are not files, such as `/orders/17`, IIS answers 404 after a reload. This `web.config` next to
 `index.html` sends `index.html` for them. Put it into your project, so that every version has it:
@@ -369,5 +381,3 @@ keeps an empty entry `<location path="my-app">`, which does nothing.
 
 **What was tested:** a test runs every command of this page on Windows Server 2025, with a small application. It does not cover Windows 10 and
 11, a restart of the server, a certificate of a real company, and a share on another server.
-
-What a server needs besides: [Production on Windows Server](../production/windows.md#2-a-safe-server).

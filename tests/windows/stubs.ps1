@@ -25,11 +25,30 @@ function Register-ScheduledTask($TaskName, $Action) { [System.IO.File]::WriteAll
 function Unregister-ScheduledTask($TaskName) { [System.IO.File]::Delete((Get-StubFile "$TaskName.task")) }
 function Disable-ScheduledTask { return }
 function Enable-ScheduledTask { return }
-function Get-ScheduledTaskInfo { return [pscustomobject]@{ NextRunTime = 'tomorrow' } }
+function Get-ScheduledTaskInfo($TaskPath, $TaskName) {
+    $file = Get-StubFile "$TaskName.result"
+    $result = if ([System.IO.File]::Exists($file)) { [int][System.IO.File]::ReadAllText($file) } else { 0 }
+    return [pscustomobject]@{ NextRunTime = 'tomorrow'; LastRunTime = [DateTime]'2020-01-02T03:30:00'; LastTaskResult = $result }
+}
+# What is in a JSON file for one test, or what is normal
+function Get-StubLook([string]$Name, [hashtable]$Look) {
+    $file = Get-StubFile "$Name.look"
+    if ([System.IO.File]::Exists($file)) { foreach ($property in ([System.IO.File]::ReadAllText($file) | ConvertFrom-Json).PSObject.Properties) { $Look[$property.Name] = $property.Value } }
+    return [pscustomobject]$Look
+}
 function Get-ScheduledTask($TaskName) {
     $file = Get-StubFile "$TaskName.task"
     if ([System.IO.File]::Exists($file)) {
-        return [pscustomobject]@{ State = $(if (Get-StubProcess $TaskName) { 'Running' } else { 'Ready' }); Actions = @([pscustomobject]@{ Arguments = [System.IO.File]::ReadAllText($file) }) }
+        $look = Get-StubLook $TaskName @{ State = $(if (Get-StubProcess $TaskName) { 'Running' } else { 'Ready' }); UserId = 'S-1-5-19'; Boot = $true; Interval = 'PT1M' }
+        return [pscustomobject]@{
+            State = $look.State
+            Actions = @([pscustomobject]@{ Arguments = [System.IO.File]::ReadAllText($file) })
+            Principal = [pscustomobject]@{ UserId = $look.UserId }
+            Triggers = @(
+                [pscustomobject]@{ Enabled = $look.Boot; Repetition = $null; CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskBootTrigger' } }
+                [pscustomobject]@{ Enabled = $true; Repetition = [pscustomobject]@{ Interval = $look.Interval }; CimClass = [pscustomobject]@{ CimClassName = 'MSFT_TaskTimeTrigger' } }
+            )
+        }
     }
 }
 function Start-ScheduledTask($TaskName) {
@@ -71,6 +90,7 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
         '*appcmd.exe' {
             # The site "web" with an application pool of its own, and the site "both" that shares one. The file holds the folder of web.
             $web = Get-StubFile 'web'
+            $look = Get-StubLook 'web' @{ State = 'Started'; AutoStart = 'true'; Identity = 'ApplicationPoolIdentity'; User = '' }
             $stopped = Get-StubFile 'stopped'
             if ("$Arguments" -match '\A(set|start|stop) ') {
                 switch -Wildcard ("$Arguments") {
@@ -82,6 +102,11 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
                 $text = switch -Wildcard ("$Arguments") {
                     'list site /name:web /text:id' { '8' }
                     'list site /name:both /text:id' { '9' }
+                    'list site *:state' { $look.State }
+                    'list site *:serverAutoStart' { 'true' }
+                    'list apppool *:autoStart' { $look.AutoStart }
+                    'list apppool *:processModel.identityType' { $look.Identity }
+                    'list apppool *:processModel.userName' { $look.User }
                     'list site *:bindings' { 'http/*:80:app.example.test,https/*:443:app.example.test' }
                     'list app /app.name:web/ *' { 'web' }
                     'list app /app.name:both/ *' { 'shared' }
@@ -96,6 +121,12 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
             }
         }
         '*curl.exe' {
+            if ($Arguments -contains '--ssl-revoke-best-effort') {
+                # production-check.ps1 asks as a visitor does. The file says who gets an answer: everybody, only this server ("here"), or nobody.
+                $public = [System.IO.File]::ReadAllText((Get-StubFile 'public'))
+                if ($public -like 'nobody*' -or ($public -like 'here*' -and $Arguments -notcontains '--resolve')) { return [pscustomobject]@{ Code = 7; Output = ''; Error = 'curl: (7) the error of this stub' } }
+                return [pscustomobject]@{ Code = 0; Output = $(if ($Arguments -contains '%{redirect_url}' -and $public -notlike '*plain*') { 'https://app.example.test/' }); Error = '' }
+            }
             $site = if ([System.IO.File]::Exists((Get-StubFile 'web'))) { 'web' } else { 'site' }
             $text = if ([System.IO.File]::Exists((Get-StubFile 'stopped'))) { '503 ' } elseif ([System.IO.File]::ReadAllText((Get-StubFile $site)) -like '*1.2.0') { '500 ' } else { '200 ' }
         }
@@ -134,10 +165,22 @@ ${function:Get-CimInstance} = {
         $name = $Matches[1]
         if ([System.IO.File]::Exists((Get-StubFile "$name.service"))) {
             $process = Get-StubProcess $name
-            return [pscustomobject]@{ Name = $name; PathName = [System.IO.File]::ReadAllText((Get-StubFile "$name.service")); ProcessId = $(if ($process) { $process.Id } else { 0 }) }
+            return Get-StubLook $name @{
+                Name = $name; PathName = [System.IO.File]::ReadAllText((Get-StubFile "$name.service")); ProcessId = $(if ($process) { $process.Id } else { 0 })
+                State = $(if ($process) { 'Running' } else { 'Stopped' }); StartMode = 'Auto'; StartName = 'NT AUTHORITY\LocalService'
+            }
         }
     }
     return CimCmdlets\Get-CimInstance @PSBoundParameters
+}
+# What the registry says about this service. Three restarts, as sc.exe writes them.
+${function:Get-ItemProperty} = {
+    param($LiteralPath)
+    $name = Split-Path $LiteralPath -Leaf
+    if ($LiteralPath -like 'HKLM:\SYSTEM\CurrentControlSet\Services\*' -and [System.IO.File]::Exists((Get-StubFile "$name.service"))) {
+        return Get-StubLook $name @{ FailureActions = [byte[]](@(0) * 12 + 3, 0, 0, 0, 20, 0, 0, 0 + @(1, 0, 0, 0, 136, 19, 0, 0) * 3); FailureActionsOnNonCrashFailures = 1 }
+    }
+    return Microsoft.PowerShell.Management\Get-ItemProperty @PSBoundParameters
 }
 ${function:Invoke-CimMethod} = {
     param([Parameter(ValueFromPipeline)]$InputObject, $MethodName, $Arguments)
@@ -160,10 +203,32 @@ ${function:Test-Path} = {
 }
 ${function:Get-Service} = {
     param($Name)
-    if ('WAS', 'W3SVC' -contains $Name) { return [pscustomobject]@{ Name = $Name; Status = 'Running' } }
+    if ('WAS', 'W3SVC' -contains $Name) { return [pscustomobject]@{ Name = $Name; Status = 'Running'; StartType = 'Automatic' } }
     if ([System.IO.File]::Exists((Get-StubFile "$Name.service"))) {
         return [pscustomobject]@{ Name = $Name; Status = $(if (Get-StubProcess $Name) { 'Running' } else { 'Stopped' }); DependentServices = @() }
     }
     return Microsoft.PowerShell.Management\Get-Service -Name $Name -ErrorAction SilentlyContinue
 }
-function Get-NetTCPConnection { return }
+# The slow part of what the checks ask about the server, when a test does not need the real one.
+${function:Get-NetFirewallProfile} = {
+    param([Parameter()]$PolicyStore)
+    if (-not [System.IO.File]::Exists((Get-StubFile 'server'))) { return NetSecurity\Get-NetFirewallProfile @PSBoundParameters }
+    foreach ($name in 'Domain', 'Private', 'Public') { [pscustomobject]@{ Name = $name; Enabled = $true } }
+}
+# The file holds the numbers of the administrators, or "broken", as for a group with an account that is deleted.
+${function:Get-LocalGroupMember} = {
+    param([Parameter()]$SID, $Name)
+    if (-not $SID -or -not [System.IO.File]::Exists((Get-StubFile 'members'))) { return Microsoft.PowerShell.LocalAccounts\Get-LocalGroupMember @PSBoundParameters }
+    $lines = [System.IO.File]::ReadAllLines((Get-StubFile 'members'))
+    if ($lines -contains 'broken') { throw 'Failed to compare two elements in the array.' }
+    foreach ($line in $lines) { [pscustomobject]@{ SID = [pscustomobject]@{ Value = $line } } }
+}
+# The file holds an address and a port in each line, for the programs of these tests.
+function Get-NetTCPConnection {
+    param([Parameter()]$State, $LocalPort, $OwningProcess)
+    if (-not [System.IO.File]::Exists((Get-StubFile 'listen'))) { return }
+    foreach ($line in [System.IO.File]::ReadAllLines((Get-StubFile 'listen'))) {
+        $address, $number = $line -split ' '
+        if (-not $LocalPort -or $LocalPort -contains $number) { [pscustomobject]@{ LocalAddress = $address; LocalPort = [int]$number } }
+    }
+}

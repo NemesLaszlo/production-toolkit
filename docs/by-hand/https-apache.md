@@ -1,4 +1,4 @@
-# HTTPS with Apache by hand
+# HTTPS with Apache
 
 Apache in front of your application on Linux: a certificate, HTTPS, uploads and WebSockets, step by step. Take this page when Apache
 already runs on the server, or when you know it better. Otherwise [nginx](https.md) is the simpler choice. It fits the guides for a
@@ -128,6 +128,8 @@ curl -s --max-time 5 http://app.example.com:8080 || echo "closed, good"
 With Let's Encrypt, try the renewal once on the server: `sudo certbot renew --dry-run`. `systemctl list-timers` has to show a timer for
 certbot. When there is none: `sudo systemctl enable --now certbot-renew.timer`. A certificate of your company does not renew
 itself: write its end into the calendar of the team. For the next one, repeat the two lines of step 2, and reload Apache.
+
+**The next page:** [Go live on Linux](go-live-linux.md).
 
 ## 6 Later: only HTTPS
 
