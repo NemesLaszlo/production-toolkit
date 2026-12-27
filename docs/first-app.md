@@ -6,15 +6,15 @@ wrong. Two questions lead you to the right page. Then follow that page from top 
 ## 1 Where should it run, and how do you want to work?
 
 There are two ways, and both end with the same kind of service. **Step by step:** you take a ready file or a small script for each step, and
-see what happens. **With one file:** you describe the application in `service.conf`, and one command does all steps.
+see what happens. **With one command:** you describe the application in `service.conf`, and one command does all steps.
 
-| You have | Step by step | With one file |
+| You have | Step by step | With one command |
 |---|---|---|
-| A Linux server, and a program (.NET, Node.js, Python, Java, Go, ...) | [Linux service by hand](by-hand/linux.md) | [Linux service](deploy/linux-service.md) |
-| A Docker image, or an application that should become one | [Docker by hand](by-hand/docker.md) | [Docker image](deploy/docker-image.md) |
-| A Windows server with IIS, and a web application | [IIS by hand](by-hand/iis.md) | [Windows with IIS](deploy/iis.md) |
-| A Windows server, and any other program | [Windows service by hand](by-hand/windows-service.md) | [Windows service](deploy/windows-service.md) |
-| A Kubernetes cluster | [Kubernetes by hand](by-hand/kubernetes.md) | [Kubernetes](deploy/kubernetes.md), with a `values.yaml` |
+| A Linux server, and a program (.NET, Node.js, Python, Java, Go, ...) | [Deploy on Linux](by-hand/linux.md) | [Linux service](deploy/linux-service.md) |
+| A Docker image, or an application that should become one | [Deploy with Docker](by-hand/docker.md) | [Docker image](deploy/docker-image.md) |
+| A Windows server with IIS, and a web application | [Deploy to IIS](by-hand/iis.md) | [Windows with IIS](deploy/iis.md) |
+| A Windows server, and any other program | [Deploy on Windows](by-hand/windows-service.md) | [Windows service](deploy/windows-service.md) |
+| A Kubernetes cluster | [Deploy to Kubernetes](by-hand/kubernetes.md) | [Kubernetes](deploy/kubernetes.md), with a `values.yaml` |
 
 **Not sure where?** One server and one application: take Docker on Linux. [Which way to run it](choosing.md) compares them.
 
@@ -32,9 +32,9 @@ servers, `service.conf` saves work. [Which script does what](scripts.md) shows b
 | Put HTTPS in front | Until then, only the server itself reaches it |
 | Make a backup, and restore it once | A server can be lost |
 
-The rest of this page is about the way with one file.
+The rest of this page is about the way with one command.
 
-## With one file: the idea
+## With one command: the idea
 
 Three things, on every server:
 
@@ -92,4 +92,4 @@ So you can always try. The worst result of an update that fails is a gap of some
 
 A running application is not yet one that people can rely on. `audit` shows what is missing on this server, with the command that
 repairs it. What it cannot see, such as HTTPS from outside, a backup that was restored once, and an alert that reaches a
-person, is in the [production guides](production/README.md), step by step.
+person, is in the guides [Production in depth](production/README.md), step by step.

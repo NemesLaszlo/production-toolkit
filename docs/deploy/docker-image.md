@@ -3,7 +3,7 @@
 Your application becomes an image: built, checked and published on your computer or in a pipeline. Then it runs as a service on
 a server, and an update that fails is taken back. About 20 minutes.
 
-This is the way with one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/docker.md).
+This is the way with one command and one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/docker.md).
 
 **You need** Docker on your computer, a server with Docker, and a registry such as `ghcr.io`. The example is called `my-app` and
 listens on port 8080: use your own name and port. On Windows, run the scripts for the image in Git Bash. On

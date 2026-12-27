@@ -5,12 +5,12 @@ what it does, when you use it, and what it changes.
 
 There are two ways to work with it. Both end with the same kind of service:
 
-| | Step by step | With one file |
+| | Step by step | With one command |
 |---|---|---|
 | **What you do** | You take one file or script for each step, and see what it does | You describe the application in `service.conf`, and one command does all steps |
 | **Good when** | It is your first service, or you want to decide about every line | You have several applications or servers, or a pipeline does the updates |
 | **You use** | [`by-hand/`](../by-hand), [`docker/`](../docker), [`reverse-proxy/`](../reverse-proxy) | `toolkit.sh` on Linux, `toolkit.ps1` on Windows |
-| **Guides** | [Linux](by-hand/linux.md), [Docker](by-hand/docker.md), [Kubernetes](by-hand/kubernetes.md), HTTPS with [nginx](by-hand/https.md) or [Apache](by-hand/https-apache.md), [IIS](by-hand/iis.md), [Windows service](by-hand/windows-service.md) | [Linux](deploy/linux-service.md), [Docker](deploy/docker-image.md), [Kubernetes](deploy/kubernetes.md), [IIS](deploy/iis.md), [Windows service](deploy/windows-service.md) |
+| **Guides** | [Linux](by-hand/linux.md), [Docker](by-hand/docker.md), [Kubernetes](by-hand/kubernetes.md), HTTPS with [nginx](by-hand/https.md) or [Apache](by-hand/https-apache.md), [IIS](by-hand/iis.md), [Windows](by-hand/windows-service.md). Then go live on [Linux](by-hand/go-live-linux.md) or [Windows](by-hand/go-live-windows.md) | [Linux](deploy/linux-service.md), [Docker](deploy/docker-image.md), [Kubernetes](deploy/kubernetes.md), [IIS](deploy/iis.md), [Windows service](deploy/windows-service.md) |
 
 Choose one way for each application. The commands of the second way do not know a service that you have set up by hand, and leave it alone.
 
@@ -25,13 +25,14 @@ None of these needs a `service.conf`. Each script explains itself in its first l
 | Run a program on Windows | The files in [`by-hand/windows`](../by-hand/windows) | One task, service or site for each script |
 | Start a new version, and go back when it fails | `update.sh` in [`linux`](../by-hand/linux/update.sh) or [`docker`](../by-hand/docker/update.sh), and the scripts `update-...` in [`windows`](../by-hand/windows) | The version that runs |
 | Back up, and restore | The backup files in the same folders | They write copies, and delete their own after some time. Only `restore.sh` replaces data, and it keeps the old data in an archive |
+| Find out what is missing for production | [`production-check.sh`](../by-hand/linux/production-check.sh) on Linux, also for Docker, and [`production-check.ps1`](../by-hand/windows/production-check.ps1) on Windows | Nothing |
 | Build an image | [`docker/build.sh`](../docker/build.sh), with a Dockerfile from [`docker/`](../docker/README.md) | An image on your computer. With `--push`, the registry too |
 | Find out whether an image fits | [`docker/check.sh`](../docker/check.sh) | Nothing. It starts the image in containers of its own, and removes them |
 | Put HTTPS in front, on Linux | [`nginx/app.conf`](../reverse-proxy/nginx/app.conf) or [`apache/app.conf`](../reverse-proxy/apache/app.conf), files to copy | Nothing by themselves |
 | Put HTTPS in front, on Windows | [`reverse-proxy/iis/setup.ps1`](../reverse-proxy/iis/setup.ps1) | One site in IIS |
 | Run it on Kubernetes | [`by-hand/kubernetes/values.yaml`](../by-hand/kubernetes/values.yaml), a file to copy, with [`helm`](../helm) itself or with [`kubernetes/deploy.sh`](../kubernetes/deploy.sh) | One application in the cluster |
 
-## With one file: the commands
+## With one command
 
 `toolkit.sh` does no work itself. It finds the `service.conf` of a name, and calls one script. On Windows, `toolkit.ps1` and the folder
 `windows/` do the same.

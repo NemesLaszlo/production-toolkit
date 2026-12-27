@@ -3,7 +3,7 @@
 Your program runs as a systemd service. It starts with the server, comes back after a crash, has an account of its own, and an
 update that fails is taken back. About 15 minutes.
 
-This is the way with one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/linux.md).
+This is the way with one command and one file, `service.conf`. To do and see each step yourself: [step by step](../by-hand/linux.md).
 
 **You need** a server with systemd (Ubuntu, Debian, Rocky, AlmaLinux, RHEL) and `sudo`. The example is called `my-app` and
 listens on port 8080: use your own name and port.
