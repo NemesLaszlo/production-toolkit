@@ -695,7 +695,7 @@ Describe 'Scripts' {
     }
 
     # ByHand.Tests.ps1 runs them, but only on the build machine.
-    It 'are written without a mistake in docs/by-hand/<_>, and a test runs them' -ForEach 'iis.md', 'windows-service.md' {
+    It 'are written without a mistake in docs/by-hand/<_>, and a test runs them' -ForEach 'iis.md', 'windows-service.md', 'go-live-windows.md' {
         . "$PSScriptRoot\guide.ps1"
         $test = [System.IO.File]::ReadAllText("$PSScriptRoot\ByHand.Tests.ps1")
         $blocks = @(Get-GuideBlock "$repo\docs\by-hand\$_")
@@ -704,11 +704,15 @@ Describe 'Scripts' {
             $errors = $null
             $null = [System.Management.Automation.Language.Parser]::ParseInput($block.Text, [ref]$null, [ref]$errors)
             $errors | Should -BeNullOrEmpty -Because "$($block.Name), line $($block.Line)"
+            # Windows PowerShell prints all of them with the columns of the first one, so the others are empty lines. Format-Table is not.
+            $printed = @([System.Management.Automation.Language.Parser]::ParseInput($block.Text, [ref]$null, [ref]$null).EndBlock.Statements |
+                    Where-Object { $_ -is [System.Management.Automation.Language.PipelineAst] -and $_.PipelineElements[-1].Extent.Text -match '^Select-Object (?!-)' })
+            $printed.Count | Should -BeLessThan 2 -Because "$($block.Name), line $($block.Line) prints different columns"
             $block.Text | Should -Not -Match '[^\x00-\x7F]' -Because "$($block.Name), line $($block.Line)"
             $test.Contains("'$($block.Heading)'") | Should -BeTrue -Because "ByHand.Tests.ps1 has to run what is below '$($block.Heading)'"
         }
-        # At its end, each of the two guides fails there when a block was neither run nor named with a reason.
-        [regex]::Matches($test, '(?m)^        Assert-Complete @\{').Count | Should -Be 2
+        # At its end, each of the three guides fails there when a block was neither run nor named with a reason.
+        [regex]::Matches($test, '(?m)^        Assert-Complete @\{').Count | Should -Be 3
     }
     # Some of these files only run on the build machine, where a wrong name would show up late.
     It 'use only commands that exist: <_>' -ForEach 'ByHand', 'IisApp', 'Iis', 'Services', 'Run', 'Scripts' {
@@ -718,8 +722,8 @@ Describe 'Scripts' {
         $test = & $parse $file
         # What it loads with a dot in front, and what it defines itself
         $loaded = @([regex]::Matches($test.Extent.Text, '(?m)^\s*\. \(Join-Path \$(\w+) ''([^'']+)''\)') | ForEach-Object { Join-Path $(if ($_.Groups[1].Value -eq 'repo') { $repo } else { $PSScriptRoot }) $_.Groups[2].Value })
-        # Scripts.Tests.ps1 takes some functions out of this one.
-        if ($_ -eq 'Scripts') { $loaded += "$PSScriptRoot\stubs.ps1" }
+        # Scripts.Tests.ps1 takes some functions out of these.
+        if ($_ -eq 'Scripts') { $loaded += "$PSScriptRoot\stubs.ps1", "$repo\by-hand\windows\backup.ps1" }
         $defined = foreach ($ast in @($test) + @($loaded | ForEach-Object { & $parse $_ })) { & $find $ast ([System.Management.Automation.Language.FunctionDefinitionAst]) | ForEach-Object { $_.Name } }
         $names = & $find $test ([System.Management.Automation.Language.CommandAst]) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-[A-Za-z]+$' } | Sort-Object -Unique
         $names.Count | Should -BeGreaterThan 5

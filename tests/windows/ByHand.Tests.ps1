@@ -1,6 +1,6 @@
-# Follows docs/by-hand/iis.md and docs/by-hand/windows-service.md from the first step to the last: it takes the commands out of the
+# Follows docs/by-hand/iis.md, windows-service.md and go-live-windows.md from the first step to the last: it takes the commands out of the
 # pages and runs them in one Windows PowerShell, as a reader would. It uses the names of the pages, installs features of IIS, the .NET
-# Hosting Bundle, URL Rewrite and Application Request Routing, and needs the .NET 10 SDK, Node.js, Python and Git. Run it on a machine for tests, such as a CI runner.
+# Hosting Bundle, URL Rewrite and Application Request Routing, turns the firewall on, and needs the .NET 10 SDK, Node.js, Python and Git. Run it on a machine for tests, such as a CI runner.
 BeforeAll {
     $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     . (Join-Path $repo 'windows\lib.ps1')
@@ -115,6 +115,33 @@ BeforeAll {
         Get-ChildItem "$env:TEMP\restored\data" | Should -Not -BeNullOrEmpty
         Remove-Item "$env:TEMP\restored" -Recurse
     }
+    # The .pfx file of the company. The certificate itself is only in the store after the reader has imported it.
+    function New-Certificate {
+        $new = New-SelfSignedCertificate -DnsName app.example.com -CertStoreLocation Cert:\LocalMachine\My
+        $null = Export-PfxCertificate -Cert $new -FilePath "$work\app.pfx" -Password (New-Object Net.NetworkCredential '', $secret).SecurePassword -Force
+        Remove-Item "Cert:\LocalMachine\My\$($new.Thumbprint)" -DeleteKey
+        return $new.Thumbprint
+    }
+    # Windows knows the account of a new pool a moment later. A reader is never that fast.
+    function Wait-Account([string]$Name) {
+        Wait-Answer { try { (New-Object Security.Principal.NTAccount $Name).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$_" } } 'S-1-5-82-*'
+    }
+    # curl.exe and production-check.ps1 ask Windows whom to trust, and nobody else has signed the certificates of these tests.
+    function Add-Trust([string]$Thumbprint) {
+        $store = New-Object System.Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+        $store.Open('ReadWrite')
+        # Without the private key
+        try { $store.Add((New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (, (Get-Item "Cert:\LocalMachine\My\$Thumbprint").RawData))) } finally { $store.Close() }
+    }
+    function Remove-Trust([string]$Thumbprint) { Remove-Item "Cert:\LocalMachine\Root\$Thumbprint" -ErrorAction SilentlyContinue }
+    # What production-check.ps1 prints. Its exit code also depends on this server, so it only has to come to its end.
+    function Invoke-Check([string[]]$Arguments) {
+        $result = Invoke-Tool $PowerShellExe (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$toolkit\by-hand\windows\production-check.ps1") + $Arguments)
+        Write-Host $result.Output
+        $result.Error | Should -BeNullOrEmpty
+        $result.Code | Should -BeIn 0, 1
+        return $result.Output
+    }
     function Get-Rule([string]$Path, [string]$Sid) {
         return (Get-Acl $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq $Sid }
     }
@@ -161,22 +188,11 @@ app.Run();
         try { dotnet publish MyApp.csproj --configuration Release --output "$work\built" | ForEach-Object { Write-Host $_ } } finally { Pop-Location }
         if ($LASTEXITCODE) { throw 'The application could not be built.' }
 
-        # The .pfx file of the company. The certificate itself is only in the store after the reader has imported it.
-        function New-Certificate {
-            $new = New-SelfSignedCertificate -DnsName app.example.com -CertStoreLocation Cert:\LocalMachine\My
-            $null = Export-PfxCertificate -Cert $new -FilePath "$work\app.pfx" -Password (New-Object Net.NetworkCredential '', $secret).SecurePassword -Force
-            Remove-Item "Cert:\LocalMachine\My\$($new.Thumbprint)" -DeleteKey
-            return $new.Thumbprint
-        }
         function Get-Page([string]$Url, [switch]$Head) {
             $name = ([uri]$Url).Host
             $options = @('--silent', '--insecure', '--noproxy', '*', '--max-time', '30', '--resolve', "${name}:80:127.0.0.1", '--resolve', "${name}:443:127.0.0.1")
             if ($Head) { $options += '--dump-header', '-', '--output', 'NUL' }
             return (Invoke-Tool "$env:SystemRoot\System32\curl.exe" ($options + $Url)).Output
-        }
-        # Windows knows the account of a new pool a moment later. A reader is never that fast.
-        function Wait-Account([string]$Name) {
-            Wait-Answer { try { (New-Object Security.Principal.NTAccount $Name).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$_" } } 'S-1-5-82-*'
         }
         $script:thumbprints = @(New-Certificate)
     }
@@ -186,7 +202,7 @@ app.Run();
         $null = netsh.exe http delete sslcert hostnameport=app.example.com:443
         Unregister-ScheduledTask -TaskName my-app-backup, my-app-logs -Confirm:$false -ErrorAction SilentlyContinue
         # With the path right here: only then does Remove-Item know -DeleteKey.
-        foreach ($thumbprint in $thumbprints) { Remove-Item "Cert:\LocalMachine\My\$thumbprint" -DeleteKey -ErrorAction SilentlyContinue }
+        foreach ($thumbprint in $thumbprints) { Remove-Trust $thumbprint; Remove-Item "Cert:\LocalMachine\My\$thumbprint" -DeleteKey -ErrorAction SilentlyContinue }
         Remove-Item $app, "$env:ProgramFiles\my-files" -Recurse -Force -ErrorAction SilentlyContinue
         $window.Dispose()
     }
@@ -289,6 +305,15 @@ app.Run();
     }
 
     It 'backs up the data, and brings it back' { Assert-Backup }
+
+    It 'passes the check for production, once its certificate is trusted' {
+        Invoke-Check 'my-app', 'https://app.example.com/health' | Should -BeLike '*FIX   https://app.example.com/health does not work*'
+        Add-Trust $thumbprints[0]
+        $output = Invoke-Check 'my-app', 'https://app.example.com/health'
+        ($output -csplit 'This server')[0] | Should -Not -Match '(?m)^  FIX '
+        $output | Should -BeLike ('my-app, a site in IIS*ok    It runs*ok    It starts with the server*ok    It runs as IIS AppPool\my-app, an account*It runs 1.0.0*ok    Only administrators can change its files*' +
+            'ok    https://app.example.com/health answers on this server*LOOK  https://app.example.com/health does not work from here: curl: *ok    The certificate is good until*ok    http://app.example.com leads to HTTPS*ok    The backup ran without an error*LOOK  Nobody gets a message*')
+    }
 
     It 'takes a new certificate' {
         $script:thumbprints += New-Certificate
@@ -429,6 +454,21 @@ require('http').createServer((request, response) => response.end(answer)).listen
         Invoke-Step '4 Start it, also after a crash' 3 | Should -BeLike '*200 OK*version 1.0.0*'
     }
 
+    It 'passes the check for production as a service, apart from HTTPS' {
+        $address = 'https://app.example.com/health'
+        $output = Invoke-Check 'my-app', $address
+        @($output -split '\r?\n' | Where-Object { $_ -like '  FIX *' })[0] | Should -BeLike "*$address does not work"
+        $output | Should -BeLike ('my-app, a Windows service*ok    It runs*ok    It starts with the server*ok    Windows starts it again after a crash*ok    It runs as NT SERVICE\my-app*It runs 1.0.0*' +
+            '*ok    Only administrators can change its files*ok    No secret in its environment variables*ok    Only administrators and the application can read *secrets.json*ok    It listens only on this server*LOOK  There is no task named my-app-backup*')
+        $output.Contains($secret) | Should -BeFalse
+        # What it says about a gap closes the gap.
+        Remove-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\my-app -Name FailureActions, FailureActionsOnNonCrashFailures
+        $output = Invoke-Check 'my-app', $address
+        $output | Should -BeLike '*FIX   Windows does not start it again after every crash*'
+        foreach ($command in [regex]::Matches($output, '(?m)^ +(?:Run|Then): (sc\.exe [^\r\n]+)')) { $null = & ([scriptblock]::Create($command.Groups[1].Value)) }
+        Invoke-Check 'my-app', $address | Should -BeLike '*ok    Windows starts it again after a crash*'
+    }
+
     It 'takes the service back from a broken version by itself, and updates to one that works' {
         Set-Release 'service' 'broken'
         $null = Invoke-Step '5 Update, and go back' 1
@@ -482,6 +522,14 @@ require('http').createServer((request, response) => response.end(answer)).listen
 
     It 'starts the program again after a crash' {
         Invoke-Step '4 The task' 3 | Should -BeLike '*200 OK*version 1.0.0*'
+    }
+
+    It 'passes the check for production as a task, apart from HTTPS' {
+        $output = Invoke-Check 'my-app', 'https://app.example.com/health', '-Port', "$port"
+        @($output -split '\r?\n' | Where-Object { $_ -like '  FIX *' })[0] | Should -BeLike '*https://app.example.com/health does not work'
+        $output | Should -BeLike ('my-app, a scheduled task*ok    It runs*ok    It starts with the server*ok    Windows starts it again after a crash*ok    It runs as *LOCAL SERVICE*It runs 1.0.0*' +
+            '*ok    Only administrators can change its files*ok    Only administrators and the application can read *settings.env*ok    It listens only on this server*')
+        $output.Contains($secret) | Should -BeFalse
     }
 
     It 'stops the program until somebody starts it' {
@@ -621,6 +669,131 @@ Describe 'HTTPS in front of a program by hand' {
             '2 Settings and passwords, block 2' = $reason
             '3 The file that starts it, block 2' = $reason
             '4 Look at it, block 2' = 'It is for another computer, and there is none. The test looks at the address where the program listens.'
+        }
+    }
+}
+
+Describe 'Go live on Windows' {
+    BeforeAll {
+        # What the reader has from the other page: a site made of files, with HTTPS.
+        Open-Window 'iis.md' ([ordered]@{ })
+        $null = Invoke-Step '1 Get the toolkit' 2
+        if (-not (Test-Path $appcmd)) { $null = Invoke-Step '2 Prepare IIS' 1 }
+        $script:thumbprints = @(New-Certificate)
+        $null = New-Item -ItemType Directory "$work\live" -Force
+        Set-Content "$work\live\index.html" 'the page'
+        Set-Release 'live' '1.0.0'
+        foreach ($step in '3 Import the certificate', '4 Copy your application to the server', '5 Create the application pool') { $null = Invoke-Step $step }
+        Wait-Account 'IIS AppPool\my-app'
+        $null = Invoke-Step '6 Give it its rights'
+        $null = Invoke-Step '8 Create the site' 1
+        $null = Invoke-Step '9 Switch on HTTPS' 1
+        Set-Content "$app\data\file.txt" 'the data'
+        $window.Dispose()
+
+        # The monitoring. It writes down who calls.
+        $free = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+        $free.Start()
+        $script:monitoring = "http://127.0.0.1:$($free.LocalEndpoint.Port)/"
+        $free.Stop()
+        $script:listener = New-Object System.Net.HttpListener
+        $listener.Prefixes.Add($monitoring)
+        $listener.Start()
+        $script:calls = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+        $null = [powershell]::Create().AddScript({
+                param($Listener, $Calls)
+                while ($Listener.IsListening) {
+                    $context = $Listener.GetContext()
+                    $null = $Calls.Add($context.Request.RawUrl)
+                    $context.Response.Close()
+                }
+            }).AddArgument($listener).AddArgument($calls).BeginInvoke()
+
+        $script:profiles = @(Get-NetFirewallProfile | Select-Object Name, Enabled, DefaultInboundAction)
+        Open-Window 'go-live-windows.md' ([ordered]@{
+                # There is no second server. The task writes into a folder.
+                '\\backup.example.com\my-app' = $share
+                'https://monitoring.example.com/' = $monitoring
+                '--resolve' = '--insecure --resolve'
+                '/health' = '/'
+            })
+        Remove-Item "$share\*"
+    }
+
+    AfterAll {
+        foreach ($entry in $profiles) { Set-NetFirewallProfile -Name $entry.Name -Enabled $entry.Enabled -DefaultInboundAction $entry.DefaultInboundAction }
+        Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' | Set-NetFirewallRule -RemoteAddress Any
+        $listener.Close()
+        Unregister-ScheduledTask -TaskName my-app-backup -Confirm:$false -ErrorAction SilentlyContinue
+        if (Test-Path $appcmd) { $null = & $appcmd delete site my-app; $null = & $appcmd delete apppool my-app }
+        $null = netsh.exe http delete sslcert hostnameport=app.example.com:443
+        foreach ($thumbprint in $thumbprints) {
+            Remove-Trust $thumbprint
+            # With the path right here: only then does Remove-Item know -DeleteKey.
+            Remove-Item "Cert:\LocalMachine\My\$thumbprint" -DeleteKey -ErrorAction SilentlyContinue
+        }
+        Remove-Item $app -Recurse -Force -ErrorAction SilentlyContinue
+        $window.Dispose()
+    }
+
+    It 'makes the server safe' {
+        $null = Invoke-Step 'Go live on Windows'
+        Invoke-Step '1 Make the server safe' 2 | Should -Not -BeNullOrEmpty
+        # Nobody uses Remote Desktop here, so this prints nothing, and no error either.
+        $null = Invoke-Step '1 Make the server safe' 3, 4, 5
+        $output = Invoke-Step '1 Make the server safe' 6
+        foreach ($name in 'Domain', 'Private', 'Public') { $output | Should -Match "(?m)^$name\s+True\s+Block" }
+        $output | Should -Match '10\.0\.0\.0/'
+        # The virus scanner can be off on a build machine.
+        $null = Invoke-Step '1 Make the server safe' 7 -MayFail
+        foreach ($entry in Get-NetFirewallProfile) { "$($entry.Enabled) $($entry.DefaultInboundAction)" | Should -Be 'True Block' -Because $entry.Name }
+        (Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' | Get-NetFirewallAddressFilter).RemoteAddress | Should -Not -Contain 'Any'
+        (Get-Service W32Time).Status | Should -Be 'Running'
+    }
+
+    It 'tells the monitoring about a backup' {
+        $null = Invoke-Step '2 Get a message when something is down' 1
+        Wait-Answer { $calls -join ' ' } '/ping/my-app'
+        Wait-Answer { Invoke-Step '2 Get a message when something is down' 2 } '*LastTaskResult*: 0*'
+        @(Get-ChildItem $share).Count | Should -Be 1
+        # By hand, it says what happened.
+        Invoke-Step '2 Get a message when something is down' 3 | Should -BeLike '*.zip, * KB*Reported to 127.0.0.1*'
+        $calls.Count | Should -Be 2
+        @(Get-ChildItem $share).Count | Should -Be 2
+    }
+
+    It 'brings the data back' {
+        Remove-Item "$app\data\file.txt"
+        Invoke-Step '3 Bring the backup back on another computer' 1 | Should -BeLike '*file.txt*'
+        Get-Content "$app\data\file.txt" | Should -Be 'the data'
+        # The folder has kept its rights.
+        Get-Rule "$app\data" 'S-1-5-32-545' | Should -BeNullOrEmpty
+        Get-Rule "$app\data\file.txt" (Get-AccountSid 'IIS AppPool\my-app') | Should -Not -BeNullOrEmpty
+        Wait-Answer { Invoke-Step '3 Bring the backup back on another computer' 2 } '*200 *the page*'
+    }
+
+    It 'passes the check, until the site is stopped' {
+        Add-Trust $thumbprints[0]
+        $output = Invoke-Step '4 Run the check'
+        Get-ExitCode | Should -BeIn 0, 1
+        ($output -csplit 'This server')[0] | Should -Not -Match '(?m)^  FIX '
+        $output | Should -BeLike '*ok    The backup ran without an error the last time*ok    The backup reports to your monitoring*ok    The firewall is on*ok    The time service runs*'
+        $output | Should -Not -BeLike '*/ping*'
+        $null = & $appcmd stop site my-app
+        Invoke-Check 'my-app', 'https://app.example.com/' | Should -BeLike '*FIX   The site is stopped*FIX   https://app.example.com/ does not work*'
+        $null = & $appcmd start site my-app
+    }
+
+    It 'deletes an old version' {
+        $null = New-Item "$app\releases\0.9.0\old.txt" -Force
+        Invoke-Step '6 Every month' 2 | Should -BeLike '*0.9.0*'
+        Get-ChildItem "$app\releases" -Directory -Name | Should -Be '1.0.0'
+    }
+
+    It 'has run every command that is safe here' {
+        Assert-Complete @{
+            '1 Make the server safe, block 1' = 'It opens a menu, and nobody is there to choose.'
+            '6 Every month, block 1' = 'It restarts the build machine.'
         }
     }
 }

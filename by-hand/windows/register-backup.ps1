@@ -5,7 +5,8 @@ Creates the scheduled task that runs backup.ps1 every night.
 .DESCRIPTION
 Run it as an administrator. The task is called like the application, with "-backup" at the end. It runs as the system, which is the
 account of the computer on the network, such as EXAMPLE\SERVER01$: this one has to be allowed to write to the target.
-Run it again to change a value. Guides: docs/by-hand/iis.md and docs/by-hand/windows-service.md
+To change a value, run it again with all of them. Guides: docs/by-hand/iis.md, docs/by-hand/windows-service.md and
+docs/by-hand/go-live-windows.md
 
 Exit codes: 0 = done, 1 = Windows did not accept the task, 2 = nothing was changed.
 
@@ -24,11 +25,17 @@ When it runs.
 .PARAMETER Keep
 How many files stay.
 
+.PARAMETER Report
+An address of your monitoring, http or https, that is called after each success. The monitoring complains when no call comes.
+
 .EXAMPLE
 .\by-hand\windows\register-backup.ps1 my-app 'C:\Program Files\my-app\data' '\\backup.example.com\my-app'
+
+.EXAMPLE
+.\by-hand\windows\register-backup.ps1 my-app 'C:\Program Files\my-app\data' '\\backup.example.com\my-app' -Report 'https://monitoring.example.com/ping/my-app'
 #>
 [CmdletBinding()]
-param([string]$Name, [string]$Folder, [string]$Target, [string]$At = '03:30', [int]$Keep = 14)
+param([string]$Name, [string]$Folder, [string]$Target, [string]$At = '03:30', [int]$Keep = 14, [string]$Report)
 
 . (Join-Path $PSScriptRoot 'shared.ps1')
 
@@ -38,6 +45,7 @@ try {
     if ($At -notmatch '\A([01]\d|2[0-3]):[0-5]\d\z') { Stop-Check "'$At' is not a time such as 03:30" }
     if ($Keep -lt 1) { Stop-Check 'At least one file has to stay.' }
     if ($Target -notmatch '\A(?:[A-Za-z]:\\|\\\\)[^"%*?<>|]+\z') { Stop-Check "'$Target' is not the whole path of a folder, such as \\backup.example.com\my-app" }
+    if ($Report -and -not (Test-ReportAddress $Report)) { Stop-Check 'What follows -Report is not an address that can be called. It starts with http:// or https://, and has no spaces and quotes.' }
     $Folder = Resolve-Existing $Folder 'folder'
     Assert-Administrator
     # The letter of a share belongs to whoever is signed in. The system does not have it.
@@ -47,6 +55,8 @@ try {
     $base = Split-Path $Folder -Parent
     $script = Join-Path $base 'backup.ps1'
     if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { Stop-Check "There is no $script. Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'" }
+    # An older copy would refuse the value, and every backup would fail.
+    if ($Report -and [System.IO.File]::ReadAllText($script) -notmatch '\[string\]\$Report') { Stop-Check "$script is older than -Report. Run:`n  Copy-Item '$(Join-Path $PSScriptRoot 'backup.ps1')' '$base'" }
     # The system runs this file, so nobody else may change it.
     Assert-SafePath $base, $script
     $task = "$Name-backup"
@@ -54,6 +64,7 @@ try {
     if ($old -and "$(@($old.Actions)[0].Arguments)" -notmatch '\\backup\.ps1(?:"|\s|\z)') { Stop-Check "There is a task $task already that does something else." }
 
     $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Folder', $Folder, '-Target', $Target.TrimEnd('\'), '-Keep', "$Keep")
+    if ($Report) { $arguments += '-Report', $Report }
     $job = @{
         TaskPath = '\'
         TaskName = $task
@@ -66,6 +77,6 @@ try {
     $code = 1
     $null = Register-ScheduledTask @job -Force
     $code = 0
-    Write-Host "The task $task writes $Folder to $Target every day at $At, and keeps $Keep files. Run it now: Start-ScheduledTask $task"
+    Write-Host "The task $task writes $Folder to $Target every day at $At, and keeps $Keep files.$(if ($Report) { " After each success, it calls $(([uri]$Report).Host)." }) Run it now: Start-ScheduledTask $task"
 } catch { Write-Host "ERROR: $($_.Exception.Message)" }
 exit $code

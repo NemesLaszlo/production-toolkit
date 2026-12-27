@@ -29,16 +29,24 @@ function Resolve-Existing([string]$Path, [string]$Kind) {
     return $Path.TrimEnd('\')
 }
 
+# The same as in backup.ps1, which needs no other file. Whether it can be called. Nobody prints it: whoever knows this
+# address can report a success, so it is as good as a password.
+function Test-ReportAddress([string]$Address) {
+    if ($Address -notmatch '\Ahttps?://[^\s"'']+\z' -or -not [uri]::IsWellFormedUriString($Address, [UriKind]::Absolute)) { return $false }
+    try { return [bool]([uri]$Address).Host } catch { return $false }
+}
+
 # Whoever can change these files and folders decides what the server runs. Assert-FolderSafety expects a plan, as install.ps1 has
 # one. Without its Folder, it does not offer a command that would also take away the rights of the application.
 function Assert-SafePath([string[]]$Paths) {
     Assert-FolderSafety ([pscustomobject]@{ Folder = ''; WorkingFolder = ''; SiteFolder = ''; ReadFiles = $Paths; Program = '' })
 }
 
-# What install.ps1 has set up follows its service.conf. A change by hand would be gone at the next installation.
-function Assert-ByHand([string]$Name) {
+# What install.ps1 has set up follows its service.conf. A change by hand would be gone at the next installation. $Command is what
+# toolkit.ps1 does in the place of the script.
+function Assert-ByHand([string]$Name, [string]$Command = "update $Name VERSION") {
     if (Test-Path -LiteralPath (Join-Path (Get-InstallFolder $Name) 'service.json')) {
-        Stop-Check "$Name was installed with a service.conf. Use: $ToolkitCommand update $Name VERSION"
+        Stop-Check "$Name was installed with a service.conf. Use: $ToolkitCommand $Command"
     }
 }
 
@@ -47,6 +55,23 @@ function Invoke-AppCmd([string[]]$Arguments) {
     if ($result.Code -ne 0) { throw "appcmd.exe $($Arguments -join ' ') failed: $("$($result.Output) $($result.Error)".Trim())" }
     return $result.Output
 }
+
+# ----------------------------------------------------------------------------------------------------------------------
+# A Windows service
+# ----------------------------------------------------------------------------------------------------------------------
+
+# The version in the command line of a service. It can be in the program and in each of its arguments, with or without quotes, behind
+# a folder "releases". Nothing when there is none, or more than one.
+function Get-ServiceRelease([string]$Path) {
+    $found = @([regex]::Matches($Path, '(?i)([A-Z]:\\[^"]*?\\releases)\\([^\\" ]+)\\'))
+    if (@($found | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)" } | Sort-Object -Unique).Count -ne 1) { return }
+    return [pscustomobject]@{ Text = $found[0].Value; Releases = $found[0].Groups[1].Value; Version = $found[0].Groups[2].Value }
+}
+
+function Get-ServiceProgram([string]$Path) { return $(if ($Path -match '\A"([^"]+)"') { $Matches[1] } else { ($Path -split ' ')[0] }) }
+
+# Windows tries C:\Program.exe first when the path C:\Program Files\... has no quotes.
+function Test-MissingQuote([string]$Path) { return $Path -notmatch '\A"[^"]+"' -and $Path -match '\A[^"]*? [^"]*?\.exe' }
 
 # ----------------------------------------------------------------------------------------------------------------------
 # A program that a scheduled task runs with start.cmd
@@ -93,6 +118,24 @@ function Stop-Program([string]$Name, [string]$File) {
 function Start-Program([string]$Name) {
     $null = Enable-ScheduledTask -TaskPath '\' -TaskName $Name
     Start-ScheduledTask -TaskPath '\' -TaskName $Name
+}
+
+# ----------------------------------------------------------------------------------------------------------------------
+# A certificate
+# ----------------------------------------------------------------------------------------------------------------------
+
+# When the certificate ends that a server shows for a name. Fails when Windows does not accept it. $Server can be this computer.
+function Get-CertificateEnd([string]$HostName, [string]$Server, [int]$Port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        if (-not $client.ConnectAsync($Server, $Port).Wait(10000)) { throw "$Server does not answer on port $Port." }
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = 10000
+        $secure = New-Object System.Net.Security.SslStream $stream
+        # None leaves the choice of TLS to Windows.
+        $secure.AuthenticateAsClient($HostName, $null, [System.Security.Authentication.SslProtocols]::None, $false)
+        return ([System.Security.Cryptography.X509Certificates.X509Certificate2]$secure.RemoteCertificate).NotAfter
+    } finally { $client.Dispose() }
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
