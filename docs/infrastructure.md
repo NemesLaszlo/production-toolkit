@@ -11,8 +11,7 @@ Read it before you order servers. Afterwards you can draw the picture of your ow
 | How it looks in the network of a client, only for people inside | [At a client](#at-a-client-on-premises) |
 | The same, but users also come from the internet | [At a client, open to the internet](#at-a-client-and-open-to-the-internet) |
 | How it looks when your company runs it, in its own closed network | [Hosted by your company](#hosted-by-your-company) |
-| How it reaches data in a network that lets nobody in | [Data that stays at the client](#hosted-but-the-data-stays-at-the-client) |
-| How sign-in with Active Directory, LDAP or Entra ID works | [Sign-in](#sign-in) |
+| Where the accounts of the users are, and how Active Directory or LDAP comes in | [Sign-in](#sign-in) |
 | Where the database belongs | [The internal database](#the-internal-database) |
 
 **Three places where it can run.** The application is the same in all of them. What changes is who may reach it, and who does the work:
@@ -21,9 +20,13 @@ Read it before you order servers. Afterwards you can draw the picture of your ow
 |---|---|---|---|
 | **Users come from** | The network of the client | Inside, and from the internet | The internet |
 | **The door for them** | The reverse proxy on the server | A second reverse proxy in the DMZ | The reverse proxy or a load balancer |
-| **Sign-in** | Active Directory, LDAP or an identity provider | An identity provider, with a second factor | The identity provider of the client |
+| **Users inside sign in with** | Active Directory or LDAP of the client | Active Directory or LDAP of the client | Active Directory or LDAP of **your** company |
+| **Users from outside sign in with** | There are none | An account in the user store of the application | An account in the user store of the application |
 | **Who updates it** | The client | The client, and quickly: everybody can reach it | You |
 | **Who saves the data** | The client | The client | You |
+
+**What we recommend for all three:** an application only talks to the network in which it runs. Hosted by you, it does not ask the Active Directory, a database or anything else of a client. That would need
+a door into a network that is not yours, and a mistake there would be your fault. The sign-in in this table is a good way to begin, and not the only one: [how to decide](#which-way-fits).
 
 **How to read the arrows.** In the pictures of servers and networks, an arrow starts at the side that **opens** the connection. The answer comes back through the same
 connection and has no arrow. So each arrow that goes from one computer to another is one line in the request to the firewall team. A dashed box is a part that not every
@@ -40,7 +43,8 @@ application needs.
 | **Internal database** | What your application itself has to remember: users, settings, orders | Nearly always | [The internal database](#the-internal-database) |
 | **File storage** | Uploads and reports. A folder for one server, a share or object storage such as S3 for several | When users upload something | [Several servers](production/several-servers.md#2-is-the-application-ready) |
 | **Cache** | What several servers must know at the same time, such as sessions | With several servers | [Several servers](production/several-servers.md#2-is-the-application-ready) |
-| **Identity provider** or **directory** | Users sign in with the account of their company | When a company uses it | [Sign-in](#sign-in) |
+| **Directory** or **identity provider** | Your own users sign in with the account they have in the company that runs the application | When this company has one | [Sign-in](#sign-in) |
+| **User store** | The accounts of users from outside. A part of the internal database, or a database of its own | When people from outside use it | [Users from outside](#users-from-outside-the-user-store) |
 | **Mail server** | Invitations, reports, alerts | Often | [The firewall list](production/company.md#2-the-list-for-the-firewall) |
 | **Other systems** | Data that belongs to somebody else, and that your application reads or changes | Depends on what it does | |
 | **Monitoring** | Asks from outside whether the application works | Yes | [Monitoring](operations.md#monitoring) |
@@ -56,7 +60,7 @@ The same version of your application should fit every picture on this page. What
 |---|---|---|---|
 | Database | SQLite, or PostgreSQL next to it | The database server of the client | A database service with a second copy |
 | Files | A folder | A folder or a share | S3 or Azure Blob |
-| Sign-in | Accounts in your application | Active Directory, LDAP, or the provider of the client | The provider of each client |
+| Sign-in | The user store | Active Directory or LDAP of the client. The user store for others | Your own Active Directory or LDAP. The user store for all others |
 | Sessions and cache | In memory | In memory, or in the database | Redis |
 | Mail | Any mail service | The relay of the client | A mail service |
 
@@ -94,10 +98,10 @@ On-premises means that the application runs on servers of the client, and people
 
 ## At a client, and open to the internet
 
-The servers still belong to the client, but some users are not in its network: they work at home, or for another company. Then the application needs a door to the internet, and that
+The servers still belong to the client, but some users are not in its network: customers, partners, or people of another company. Then the application needs a door to the internet, and that
 door must not lead straight into the internal network.
 
-![The network of the client with two parts. In the DMZ is a reverse proxy, the only door from the internet. Behind it, the application server has its own reverse proxy and the application. Users outside reach the proxy in the DMZ over 443, and this proxy reaches the application server over 443. Users inside go to the application server directly. The database server, file share, domain controller, mail relay, backup and logs are only reached by the application. Users outside sign in at an identity provider, and the application gets the token from there](diagrams/on-premises-internet.png)
+![The network of the client with two parts. In the DMZ is a reverse proxy, the only door from the internet. Behind it, the application server has its own reverse proxy and the application. Users outside reach the proxy in the DMZ over 443, and this proxy reaches the application server over 443. Users inside go to the application server directly. The database server, the user store with the accounts of users from outside, the file share, the domain controller for the users inside, the mail relay, backup and logs are only reached by the application](diagrams/on-premises-internet.png)
 
 **The word:** a *DMZ* is a small network between the internet and the internal network, with a firewall on both sides. A server in it can be reached from outside, and can reach only what somebody has
 opened for it. Somebody who breaks into this server is still not inside.
@@ -109,9 +113,9 @@ opened for it. Somebody who breaks into this server is still not inside.
 **What to do on top of the setup inside:**
 
 - **Do you need the door at all?** When only employees of the client work from outside, their VPN is simpler and safer. The application then stays inside, as in the picture before.
-- **Sign-in with an identity provider and a second factor.** A form that asks Active Directory for the password lets the whole internet guess passwords, and lock the accounts of the company.
-- **One name for both ways,** such as `app.example.com`. Inside, the DNS of the client answers with the address of the application server, outside with the one of the DMZ. Links and the return address of the sign-in then work
-  everywhere.
+- **Two kinds of accounts.** People inside sign in with Active Directory, users from outside with an account in [the user store](#users-from-outside-the-user-store). The form for Active Directory only answers inside. On the
+  internet, anybody could guess passwords with it, and lock the accounts of the company.
+- **One name for both ways,** such as `app.example.com`. Inside, the DNS of the client answers with the address of the application server, outside with the one of the DMZ. Links then work everywhere.
 - **Two proxies stand in a row now.** The application server has to know the address of the first one, and trust only this one. Otherwise all users seem to come from one address, or somebody can invent theirs: [Another proxy in front](reverse-proxy.md#another-proxy-in-front).
 - **Administrators never come in this way.** SSH and Remote Desktop stay inside, and pages for administrators too, when the application has some.
 - **Updates cannot wait.** Agree with the client who installs a security update, and within how many days.
@@ -120,9 +124,9 @@ opened for it. Somebody who breaks into this server is still not inside.
 ## Hosted by your company
 
 Here the application is not at the client any more. It runs in your network or your cloud account, and the clients only need a browser. All the work that the client had is now yours: updates, backup, alerts at night.
-Your network is closed. Two doors are open: one for users, one for your administrators.
+Your network is closed. Two doors are open: one for users, one for your administrators. The networks of your clients are not in the picture, because nothing here reaches into them.
 
-![Two networks. In the network of the client are only the computer of a user and Active Directory. In your network are the application server with the reverse proxy and the application, the logs, the file storage and the database server. Users reach the reverse proxy over HTTPS 443, and your administrators come in through a VPN. The browser and the application both reach the identity provider of the client. The mail service and the backup are outside of your network](diagrams/hosted-network.png)
+![Your network, closed except for two doors. Users from outside reach the reverse proxy on the application server over HTTPS 443, and your administrators come in through a VPN. Your own users in the office reach the same reverse proxy from inside. The application reaches the database server, the user store with the accounts of users from outside, your own Active Directory for your own users, the file storage and the logs. The mail service and the backup are outside of your network](diagrams/hosted-network.png)
 
 **What is open, and what is locked:**
 
@@ -132,16 +136,18 @@ Your network is closed. Two doors are open: one for users, one for your administ
 | The internet | VPN | Yes, with a second factor |
 | The internet | SSH, Remote Desktop, the port of the application, the database | **No** |
 | The application server | Database, files, logs | Only the ports in the picture |
-| The application server | Mail service, identity provider | Yes, outgoing |
-| Your network | Network of the client | **No.** When you need data from there: [the connector](#hosted-but-the-data-stays-at-the-client) |
+| The application server | Your own Active Directory | Yes, LDAPS 636 |
+| The application server | Mail service | Yes, outgoing |
+| Your network | Any network of a client | **No** |
 
-- **Active Directory of the client cannot be reached from here,** and that is right. The client sends its accounts to an identity provider, such as Entra ID, and people sign in there.
-- **It is the same application** as at a client. The certificate, the backup and the updates are now your work.
+- **Your own users** sign in with your Active Directory or LDAP, from the office or over the VPN.
+- **Everybody else** gets an account in the user store of the application. You create it, and you can block it. This is a good approach for many applications, and [Sign-in](#sign-in) helps to decide for yours.
+- **It is the same application** as at a client. Only the settings are different. The certificate, the backup and the updates are now your work.
 - **The backup belongs to another account.** Somebody who gets the password of your cloud account could otherwise delete the data and the backup together.
 
 ### When it grows: several servers in zones
 
-![Users of all clients reach a load balancer in the entrance zone over HTTPS 443. It passes the requests to two servers in the zone for applications. These reach the database, Redis and the file storage in the zone for data. The browser signs in at the identity provider of the client, and the application gets the token from there, the signed proof who somebody is. The monitoring asks from outside. Administrators come in through a VPN or a jump server. The backup is in another place, with another account](diagrams/hosted.png)
+![Users of all clients reach a load balancer in the entrance zone over HTTPS 443. Your own users reach it from inside. It passes the requests to two servers in the zone for applications. These reach the database, the user store, Redis and the file storage in the zone for data, and your own Active Directory. The monitoring asks from outside. Administrators come in through a VPN or a jump server. The backup is in another place, with another account](diagrams/hosted.png)
 
 - **Three zones.** Only the entrance and the VPN have an address on the internet. Behind them are the applications, and then the data. Somebody who breaks into one zone still has a closed door
   in front of the next one. In a cloud, a zone is a subnet with its own rules.
@@ -175,46 +181,83 @@ toolkit gives each one an account of its own, so that none can read the files of
 
 Write a test that signs in as client A and asks for something of client B, for every page.
 
-**Where the client comes from:** the address, such as `client-a.example.com`, may only choose the provider to which the browser goes to sign in. Which data somebody sees is decided by the provider that
-signed the answer, and never by the address or a field that the browser sends.
+**Where the client comes from:** the account in the user store says to which client somebody belongs. The address, such as `client-a.example.com`, or a field that the browser sends never decide which data somebody sees.
 
-## Hosted, but the data stays at the client
+### When you need data of a client
 
-Sometimes your hosted application needs data out of the network of a client. Nobody there will open a port for you, and they are right. The way around is a small service of yours in the network
-of the client, here called connector. It calls out, and not the other way around.
+**The client sends it, and you do not fetch it.** Somebody uploads a file in the application, or a program of the client calls the API of your application over HTTPS 443, with a key that only counts for this client.
+You need no password, no VPN and no program in the network of the client.
 
-![The connector in the network of the client opens a connection over HTTPS 443 to your application. Through this connection, your application sends questions and gets answers. The connector asks the database and the file share of the client](diagrams/connector.png)
-
-1. **The connector opens the connection**, over HTTPS 443, often as a WebSocket that stays open. For the firewall, it looks like a browser. It proves who it is with a key of its own.
-2. **Your application sends its questions through it.** When the connection breaks, the connector opens it again, and waits a little longer after each attempt that fails.
-   Both sides send a short sign of life every minute. Otherwise a proxy closes the silent connection, or nobody notices that it is dead.
-3. **The connector asks the database**, with an account that can only read what is needed. This password is in a file at the client, and you never see it.
-
-**What makes it safe:** the connector only does things from a fixed list, such as "read the orders of this day". It never runs a command or a query that comes from outside as text. Otherwise
-somebody who breaks into your application is in the network of each client. Each connector has its own key, which you can block, and it writes down what it was asked.
-
-**With several servers,** the connector is connected to only one of them. The others pass their questions on through Redis. Show in your application when each connector was there the last time.
-
-With this toolkit, the connector is a [service on Linux](deploy/linux-service.md) or [on Windows](deploy/windows-service.md) like any other program. It listens on no port, so it has no `HEALTH_URL`. `audit`
-names this as missing. For a connector that is fine: write the reason into its `service.conf`.
+When the data must not leave the client at all, the application belongs [to the client](#at-a-client-on-premises), and not into your network.
 
 ## Sign-in
 
-Companies want one account for each person. Somebody who leaves is then blocked in one place, and gets into no application any more once the open sessions end. There are four ways:
+Where the accounts are is a decision for each application. It depends on who uses it, and on what is there already. **A good approach for many** has two kinds of users, and each kind has its accounts in one place:
 
-| Way | What it is | Second factor | Take it when |
-|---|---|---|---|
-| **Accounts in your application** | Names and password hashes in your database | You have to build it | There is no company behind the users. Also as one administrator for emergencies |
-| **Identity provider** (OpenID Connect) | The browser goes to Entra ID, Okta, Keycloak or AD FS and comes back with a signed proof, called a token | The provider does it | **The first choice**, on-premises and hosted |
-| **Directory** (LDAP, Active Directory) | Your application takes the password and asks the directory whether it is right | No | The client has only a directory, and the application runs in the same network |
-| **Windows Authentication** (Kerberos) | The browser proves who is signed in to Windows, without any form | The one of Windows | Computers and server are in one domain, with IIS |
+![Your own users are in the network in which the application runs, and their name and password go through the application to Active Directory or LDAP over LDAPS 636. Users from outside send name, password and a second factor, and the application compares them with the user store, a database of the application](diagrams/sign-in-stores.png)
+
+| Who | Where the account is | Who creates and blocks it |
+|---|---|---|
+| **Users of the company that runs the application** | Its Active Directory or LDAP | Its IT, as for every other program. Somebody who leaves is blocked in one place |
+| **Everybody else:** clients, partners | The user store, a database of your application | Your people, in the application |
+
+"The company that runs the application" is the client on-premises, and you when you host it.
+
+### Which way fits?
+
+| Your application | Take |
+|---|---|
+| Only people of one company use it, and the company has a directory | Active Directory or LDAP alone. You need no user store, except for one account for emergencies |
+| Only people from outside use it, such as a shop | The user store alone |
+| Both use it | Both, as in the picture |
+| A small tool, and no directory is there | The user store alone |
+| The company already has an identity provider, or runs many applications | [The identity provider](#in-detail-when-your-company-has-an-identity-provider) for its own users |
+| All computers are in one Windows domain, and nobody should type a password | [Windows Authentication](#your-own-users-without-a-form-windows-authentication) |
+| Several of your applications have the same users from outside | One user store for all of them, as a database or a service of its own |
+
+Make it a setting, so that the same application fits at a client and in your network. Write down what you have chosen and why.
 
 **The words:** *Active Directory* is the directory of Microsoft for a Windows network, with all users, groups and computers. A *domain controller* is a server on which it runs. *LDAP* is the language in which programs ask a
 directory, and Active Directory understands it. *Entra ID* (once Azure Active Directory) is something else: a service in the cloud, which speaks OpenID Connect and not LDAP.
 
-### With an identity provider
+### Your own users: Active Directory or LDAP
 
-Your application never sees the password.
+![Eight steps between browser, application and directory. The browser sends name and password. The application signs in to the directory with its own account, looks for the name and gets one entry with its groups. It then signs in as this entry with the password of the user. When that works, a group becomes a role, and the browser gets a cookie](diagrams/sign-in-directory.png)
+
+- **Ask for:** the names of two domain controllers, the place in the directory where the users are (such as `DC=example,DC=com`), an account that can only read, and one group for each role in your application.
+- **Always encrypted:** LDAPS on port 636, or StartTLS, which begins on port 389 and switches to encryption before the password is sent. Without it, passwords go through the network as readable text, and newer domain controllers refuse it. The certificate often comes from the authority of the company, so
+  the server has to [trust it](production/company.md#5-certificates-from-your-own-authority). Never switch the check of the certificate off.
+- **Only the directory of the network in which the application runs.** At a client, this is the one of the client, and the client sets it up. Hosted by you, it is your own. Never the other way around.
+- **Only from inside.** The form for these accounts answers in the office and over the VPN, not on the internet. Give it an address of its own, such as `/signin/company`, and let the reverse proxy accept it
+  only from your internal addresses. With a DMZ, the proxy there does not pass it on at all.
+
+### Users from outside: the user store
+
+These accounts are yours, so their protection is your work too. Use the user management of your framework, such as ASP.NET Core Identity or the one of Django. Do not write it yourself.
+
+- **No open registration** when you know your users. Somebody of your company creates the account, and the user gets a link by mail that works once and only for some hours. There the user sets the password.
+- **A password is never stored,** only its hash, with Argon2id, bcrypt or PBKDF2. Your framework does that. SHA-256 alone is not enough, because it is much too fast to guess.
+- **A second factor,** such as a code from an app on the phone or a passkey. These accounts can be used from the whole internet.
+- **Slow down guessing:** a limit for each name and for each address, in the application and in [the reverse proxy](reverse-proxy.md#limits-to-adapt).
+- **The same answer for a wrong name and a wrong password.** Otherwise anybody can find out who your clients are. The same counts for "I forgot my password".
+- **Every account says to which client it belongs,** what it may do, and until when. Block an account that nobody has used for a long time, such as 90 days.
+- **A new password ends all open sessions** of this user. Blocking an account does too.
+- **Write down** each sign-in, each failed one and each change of an account, without the password.
+
+**A separate database, or tables in the internal one?** Tables of their own are enough at the beginning. A database of its own, with its own account, is better when several applications share these users, or when the rest
+of the application should not be able to read the hashes.
+
+### Keep the two apart
+
+- **The user chooses,** with two buttons such as "Company account" and "External account", or two addresses. The application asks only this one place. If it tried one after the other, passwords of users from outside
+  would go to your Active Directory.
+- **The same name can exist in both.** So the application remembers the place together with the number of the account, and never only the name or the mail address.
+- **Users from outside get fewer rights.** A role such as administrator is only for accounts from the directory, except for the one in the next line.
+- **One account for emergencies** in the user store, for the day on which the directory does not answer. Its password is in a safe place, and each use of it sends an alert.
+
+### In detail: when your company has an identity provider
+
+It is a server for sign-ins that your own company runs or rents, such as Entra ID, Keycloak or AD FS. Your own users go there instead of typing their password into the application.
 
 ![Nine steps between browser, application and identity provider. The browser opens a page and is sent to the provider. The user signs in there. The provider sends the browser back with a code. The application exchanges the code at the provider and gets a signed statement who it is. It checks the signature, creates a session and gives the browser a cookie](diagrams/sign-in-provider.png)
 
@@ -228,15 +271,6 @@ Your application never sees the password.
 - **Behind a reverse proxy,** the application has to know that users come over HTTPS. Otherwise it builds a return address with `http://`, and the provider refuses it. [Reverse proxy](reverse-proxy.md) has
   the headers for it.
 
-### With Active Directory or LDAP
-
-![Eight steps between browser, application and directory. The browser sends name and password. The application signs in to the directory with its own account, looks for the name and gets one entry with its groups. It then signs in as this entry with the password of the user. When that works, a group becomes a role, and the browser gets a cookie](diagrams/sign-in-directory.png)
-
-- **Ask for:** the names of two domain controllers, the place in the directory where the users are (such as `DC=example,DC=com`), an account that can only read, and one group for each role in your application.
-- **Always encrypted:** LDAPS on port 636, or StartTLS, which begins on port 389 and switches to encryption before the password is sent. Without it, passwords go through the network as readable text, and newer domain controllers refuse it. The certificate comes from the authority of the client, so
-  the server has to [trust it](production/company.md#5-certificates-from-your-own-authority). Never switch the check of the certificate off.
-- **Only inside one network.** Do not open the directory of a client to the internet for a hosted application. Use the identity provider there.
-
 ### In detail: mistakes that let the wrong person in
 
 | Mistake | What happens | Instead |
@@ -249,11 +283,11 @@ Your application never sees the password.
 | Groups inside of groups | `memberOf` shows only the direct ones, so somebody is missing | In Active Directory, search with the rule `1.2.840.113556.1.4.1941` |
 | The session lives for weeks | Somebody who has left is still in | Some hours, then sign in again |
 | You renew a session and ask only for the groups | A disabled account keeps its groups, so it stays in | Ask also whether the account is active. In Active Directory, the flag with the value 2 in `userAccountControl` means that it is disabled |
-| Your form accepts any number of attempts | Somebody guesses passwords, or locks the Windows accounts of the whole company | Limit the attempts for each name and each address, below the limit of the client |
+| Your form accepts any number of attempts | Somebody guesses passwords, or locks the Windows accounts of the whole company | Limit the attempts for each name and each address, below the limit of the directory |
 
-### With Windows Authentication
+### Your own users without a form: Windows Authentication
 
-The user sees no form at all. It needs a domain, IIS and some features of Windows: [Windows Authentication](by-hand/iis.md#windows-authentication) has every step, with commands and with the mouse.
+The browser proves who is signed in to Windows, and nobody types a password. It needs a domain, IIS and some features of Windows: [Windows Authentication](by-hand/iis.md#windows-authentication) has every step, with commands and with the mouse.
 
 ## The internal database
 
@@ -271,7 +305,7 @@ It can begin small and move later. Each step to the right costs more, and takes 
 **Everywhere the same:**
 
 - **A database of its own, and an account of its own** for your application, which is no administrator.
-- **Better two accounts:** one that owns the tables and changes them during an update, and one for the daily work that cannot. With the data of several clients in one database, you need both.
+- **Better two accounts for the database:** one that owns the tables and changes them during an update, and one for the daily work that cannot. With the data of several clients in one database, you need both.
 - **A backup every night, in another place,** and once a quarter you bring it back on another server. [Backups](operations.md#backups).
 - **Order of an update:** save, then change the tables, then start the new version. When the tables only get something added that the old version can leave empty, it still works with them, and you can
   [go back](operations.md#what-a-rollback-cannot-do).
