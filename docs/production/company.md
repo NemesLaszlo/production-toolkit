@@ -6,6 +6,8 @@ of a scanner. This page collects what then comes up, on Linux, Windows, with Doc
 
 ![Users reach the application through a load balancer or reverse proxy. The application reaches the database, the company directory and the mail server, and the internet only through a proxy. Registry, vault and certificate authority belong to the company](../diagrams/company.png)
 
+More pictures, also for an application that you host for clients, and how sign-in with Active Directory works: [Plan the infrastructure](../infrastructure.md).
+
 ## 1 Ask first, install later
 
 Most of the time before the first day goes into waiting for others. Send these requests before you set up the first server:

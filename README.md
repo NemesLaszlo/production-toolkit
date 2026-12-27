@@ -16,6 +16,7 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 | Make an application ready for a server: health check, settings, logs, data, stop | [Prepare your application](docs/prepare-app.md) |
 | **Get an application onto a server or a cluster, today** | **[Deploy your first app](docs/first-app.md)** |
 | Begin something new, from the idea to production | [Start a new project](docs/new-project.md) |
+| See which parts belong around an application, at a client or hosted: databases, Active Directory, networks | [Plan the infrastructure](docs/infrastructure.md) |
 | Make it ready for real users | [Go live on Linux](docs/by-hand/go-live-linux.md) or [on Windows](docs/by-hand/go-live-windows.md) |
 | Add AI to an application: answers from your own documents (RAG), matching, document workflows | [AI in an application](docs/ai/README.md) |
 | Let coding agents work in a repository | [Coding agents](docs/ai/coding-agents.md) |
@@ -204,6 +205,7 @@ can add the toolkit to your project as a Git submodule, or keep it once on the s
 | **Deploy step by step** | [Linux service](docs/by-hand/linux.md) · [Docker](docs/by-hand/docker.md) · [Kubernetes](docs/by-hand/kubernetes.md) · HTTPS with [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md) · [IIS](docs/by-hand/iis.md) · [Windows](docs/by-hand/windows-service.md) · Go live on [Linux](docs/by-hand/go-live-linux.md) or [Windows](docs/by-hand/go-live-windows.md) |
 | **Deploy with one command, and `service.conf`** | [Linux service](docs/deploy/linux-service.md) · [Docker image](docs/deploy/docker-image.md) · [Kubernetes](docs/deploy/kubernetes.md) · [Windows with IIS](docs/deploy/iis.md) · [Windows service](docs/deploy/windows-service.md) |
 | **[Start a new project](docs/new-project.md)** | From the idea to production, in seven steps |
+| **[Plan the infrastructure](docs/infrastructure.md)** | At a client or hosted by you, clients kept apart, sign-in with Active Directory or an identity provider, the internal database |
 | **[Prepare your application](docs/prepare-app.md)** | The six things that an application needs on a server, with examples for Node.js, Python, .NET and Java |
 | **[Production in depth](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
 | **[AI in an application](docs/ai/README.md)** | [Services and models](docs/ai/configuration.md) · [Calling a model](docs/ai/model-calls.md) · [RAG with Azure AI Search](docs/ai/rag.md) · [Matching](docs/ai/matching.md) · [Document workflows](docs/ai/documents.md) · [Safety](docs/ai/safety.md) · [Quality](docs/ai/quality.md) · [Coding agents](docs/ai/coding-agents.md) |

@@ -1,0 +1,239 @@
+# Plan the infrastructure
+
+An application is never alone. It has a database, it sends mails, and users want to sign in with the account they already have. This page shows
+these parts as pictures: which ones there are, how they are connected, and what changes between the network of a client and your own.
+
+Read it before you order servers. Afterwards you can draw the picture of your own application, and you know what to ask the others for.
+
+| You want to know | Go to |
+|---|---|
+| Which parts an application can have | [The parts](#the-parts) |
+| How it looks in the network of a client | [At a client](#at-a-client-on-premises) |
+| How it looks when your company runs it for many clients | [Hosted by your company](#hosted-by-your-company) |
+| How it reaches data in a network that lets nobody in | [Data that stays at the client](#hosted-but-the-data-stays-at-the-client) |
+| How sign-in with Active Directory, LDAP or Entra ID works | [Sign-in](#sign-in) |
+| Where the database belongs | [The internal database](#the-internal-database) |
+
+**How to read the arrows.** In the pictures of servers and networks, an arrow starts at the side that **opens** the connection. The answer comes back through the same
+connection and has no arrow. So each arrow that goes from one computer to another is one line in the request to the firewall team. A dashed box is a part that not every
+application needs.
+
+## The parts
+
+![Users and the monitoring reach the reverse proxy over HTTPS 443, and it passes the requests to the application on port 8080 of the same server. Administrators and the pipeline reach the server over SSH or Remote Desktop. The application opens connections to an identity provider, a directory, its internal database, a cache, a file storage, a mail server and other systems. The browser also reaches the identity provider itself](diagrams/infrastructure.png)
+
+| Part | What it is for | Do you need it? | In this toolkit |
+|---|---|---|---|
+| **Reverse proxy** | The only door for users. It holds the certificate | Yes, for every application with users | [nginx, Apache, IIS](reverse-proxy.md) |
+| **Your application** | One program, or a website and a job that runs in the background | Yes | [Deploy your first app](first-app.md) |
+| **Internal database** | What your application itself has to remember: users, settings, orders | Nearly always | [The internal database](#the-internal-database) |
+| **File storage** | Uploads and reports. A folder for one server, a share or object storage such as S3 for several | When users upload something | [Several servers](production/several-servers.md#2-is-the-application-ready) |
+| **Cache** | What several servers must know at the same time, such as sessions | With several servers | [Several servers](production/several-servers.md#2-is-the-application-ready) |
+| **Identity provider** or **directory** | Users sign in with the account of their company | When a company uses it | [Sign-in](#sign-in) |
+| **Mail server** | Invitations, reports, alerts | Often | [The firewall list](production/company.md#2-the-list-for-the-firewall) |
+| **Other systems** | Data that belongs to somebody else, and that your application reads or changes | Depends on what it does | |
+| **Monitoring** | Asks from outside whether the application works | Yes | [Monitoring](operations.md#monitoring) |
+
+**Internal database and other systems are two different things.** The internal database belongs to your application: only your application writes into it, and an update may
+change its tables. A database of the client belongs to the client. Use an account there that can only do what your application needs, best only read, and never put your own tables into it.
+
+### In detail: one build, and settings for the rest
+
+The same version of your application should fit every picture on this page. What differs is in the settings, never in the code:
+
+| Setting | One small server | At a client | Hosted by you |
+|---|---|---|---|
+| Database | SQLite, or PostgreSQL next to it | The database server of the client | A database service with a second copy |
+| Files | A folder | A folder or a share | S3 or Azure Blob |
+| Sign-in | Accounts in your application | Active Directory, LDAP, or the provider of the client | The provider of each client |
+| Sessions and cache | In memory | In memory, or in the database | Redis |
+| Mail | Any mail service | The relay of the client | A mail service |
+
+For each line, your application needs one setting that says which kind it is, and the address and password that belong to it. [Prepare your application](prepare-app.md) shows how it reads them.
+
+## At a client (on-premises)
+
+On-premises means that the application runs on servers of the client, and people of the client install and update it. You deliver a package and a guide.
+
+![Everything is inside the network of the client. Users reach the reverse proxy on the application server. The application reaches the database server, a file share, the domain controller, the mail relay, and the backup and logs of the client. The monitoring of the client asks the reverse proxy. The administrator of the client downloads your release and installs it. Connections to the internet go through a proxy. No arrow comes in from outside](diagrams/on-premises.png)
+
+**What is different from your own servers:**
+
+- **You cannot look at it.** When something is wrong, you get a log and a description. So the log has to say what is wrong, `/health/ready` has to name the part that fails in the log, and the
+  version has to be easy to find. No passwords and no personal data in the log: it will be sent to you by mail.
+- **The client decides about the rest:** which database server, which certificate, when to update. Write down what you need, with versions.
+- **There may be no internet.** Then the application must not need any: no fonts from other servers, no license check that stops everything. The package holds all that belongs to
+  it. See [servers without internet](production/company.md#6-servers-without-internet).
+- **Versions get old.** A client can jump from version 2 to version 5. The update of the database has to work across all versions in between.
+- **The account of the application** can be one of the domain. On Windows, a managed service account (gMSA) signs in to SQL Server and to file shares, and nobody has to keep its password:
+  [Accounts](windows.md#accounts).
+
+**What belongs into your delivery:**
+
+| | |
+|---|---|
+| The package or image | With a version, and a checksum so that the client can see that it arrived complete |
+| What it needs | Processor, memory, disk, operating system, database with its versions |
+| The list of connections | From, to, port, what for. [An example to copy](production/company.md#2-the-list-for-the-firewall) |
+| The guide | Install, update, go back, save, restore |
+| The settings | Each one with an example, and which of them are secret |
+| What it stores | Which personal data, where, and how to delete it. Somebody will ask |
+
+[In a company](production/company.md) goes through all of this step by step, also for the side of the client.
+
+## Hosted by your company
+
+Here you run the application, and the clients only need a browser. All the work that the client had is now yours: updates, backup, alerts at night.
+
+![Users of all clients reach a load balancer in the entrance zone over HTTPS 443. It passes the requests to two servers in the zone for applications. These reach the database, Redis and the file storage in the zone for data. The browser signs in at the identity provider of the client, and the application gets the token from there, the signed proof who somebody is. The monitoring asks from outside. Administrators come in through a VPN or a jump server. The backup is in another place, with another account](diagrams/hosted.png)
+
+- **Three zones.** Only the entrance and the VPN have an address on the internet. Behind them are the applications, and then the data. Somebody who breaks into one zone still has a closed door
+  in front of the next one. In a cloud, a zone is a subnet with its own rules.
+- **S3 and Azure Blob are not in your subnet.** They have addresses on the internet. Switch public access off, and allow only your own network ("private endpoint").
+- **A jump server** is the one server that administrators sign in to first. The others accept them only from there.
+- **Start smaller.** One server with everything on it is fine for the first clients, and all [guides here](first-app.md) begin like that. Add the second server when an
+  update must not be noticed: [Several servers](production/several-servers.md). On [Kubernetes](production/kubernetes.md), network rules draw the same borders.
+- **The backup belongs to another account.** Somebody who gets the password of your cloud account could otherwise delete the data and the backup together.
+
+### Keep the clients apart
+
+This is the most important decision for a hosted application, and the most expensive one to change later.
+
+![Three ways. An installation for each client: its own application and its own database. A database for each client: one application that knows the client from the sign-in. Everything together: one application and one database, with the client in each row](diagrams/clients-apart.png)
+
+| | An installation for each | A database for each | Everything together |
+|---|---|---|---|
+| **A mistake in your code shows the data of another client** | Very unlikely | Only when it opens the wrong database | One forgotten filter is enough |
+| **Restore the data of one client** | Easy | Easy | Hard: you have to pick rows out of a backup |
+| **An update** | One for each client, at a time that suits them | One, and then the tables of each database | One |
+| **Cost for one more client** | A whole installation | A database | Nearly nothing |
+| **Good for** | A few large clients, strict rules | Companies as clients | Many small clients |
+
+**When you are not sure,** begin with an installation for each client. It needs no special code, it is the same product that you deliver to a client on-premises, and with this toolkit one
+more installation is one more folder with its own `service.conf`, or one more release of the [Helm chart](kubernetes.md). Give each one its own name, port, database and passwords. The
+toolkit gives each one an account of its own, so that none can read the files of another. Do not set the same `ACCOUNT` for two of them.
+
+**With everything together,** do not rely on a filter that each query has to remember. PostgreSQL and SQL Server can add it themselves (row-level security). Two traps:
+
+- **In PostgreSQL, it does not count for the owner of the tables, nor for an administrator.** Nothing tells you. The application needs [the second account](#the-internal-database), which does not own the tables.
+- **Connections are used again.** Set the client at the start of each transaction, and only for this transaction. Otherwise the next user has the client of the one before.
+
+Write a test that signs in as client A and asks for something of client B, for every page.
+
+**Where the client comes from:** the address, such as `client-a.example.com`, may only choose the provider to which the browser goes to sign in. Which data somebody sees is decided by the provider that
+signed the answer, and never by the address or a field that the browser sends.
+
+## Hosted, but the data stays at the client
+
+Sometimes your hosted application needs data out of the network of a client. Nobody there will open a port for you, and they are right. The way around is a small service of yours in the network
+of the client, here called connector. It calls out, and not the other way around.
+
+![The connector in the network of the client opens a connection over HTTPS 443 to your application. Through this connection, your application sends questions and gets answers. The connector asks the database and the file share of the client](diagrams/connector.png)
+
+1. **The connector opens the connection**, over HTTPS 443, often as a WebSocket that stays open. For the firewall, it looks like a browser. It proves who it is with a key of its own.
+2. **Your application sends its questions through it.** When the connection breaks, the connector opens it again, and waits a little longer after each attempt that fails.
+   Both sides send a short sign of life every minute. Otherwise a proxy closes the silent connection, or nobody notices that it is dead.
+3. **The connector asks the database**, with an account that can only read what is needed. This password is in a file at the client, and you never see it.
+
+**What makes it safe:** the connector only does things from a fixed list, such as "read the orders of this day". It never runs a command or a query that comes from outside as text. Otherwise
+somebody who breaks into your application is in the network of each client. Each connector has its own key, which you can block, and it writes down what it was asked.
+
+**With several servers,** the connector is connected to only one of them. The others pass their questions on through Redis. Show in your application when each connector was there the last time.
+
+With this toolkit, the connector is a [service on Linux](deploy/linux-service.md) or [on Windows](deploy/windows-service.md) like any other program. It listens on no port, so it has no `HEALTH_URL`. `audit`
+names this as missing. For a connector that is fine: write the reason into its `service.conf`.
+
+## Sign-in
+
+Companies want one account for each person. Somebody who leaves is then blocked in one place, and gets into no application any more once the open sessions end. There are four ways:
+
+| Way | What it is | Second factor | Take it when |
+|---|---|---|---|
+| **Accounts in your application** | Names and password hashes in your database | You have to build it | There is no company behind the users. Also as one administrator for emergencies |
+| **Identity provider** (OpenID Connect) | The browser goes to Entra ID, Okta, Keycloak or AD FS and comes back with a signed proof, called a token | The provider does it | **The first choice**, on-premises and hosted |
+| **Directory** (LDAP, Active Directory) | Your application takes the password and asks the directory whether it is right | No | The client has only a directory, and the application runs in the same network |
+| **Windows Authentication** (Kerberos) | The browser proves who is signed in to Windows, without any form | The one of Windows | Computers and server are in one domain, with IIS |
+
+**The words:** *Active Directory* is the directory of Microsoft for a Windows network, with all users, groups and computers. A *domain controller* is a server on which it runs. *LDAP* is the language in which programs ask a
+directory, and Active Directory understands it. *Entra ID* (once Azure Active Directory) is something else: a service in the cloud, which speaks OpenID Connect and not LDAP.
+
+### With an identity provider
+
+Your application never sees the password.
+
+![Nine steps between browser, application and identity provider. The browser opens a page and is sent to the provider. The user signs in there. The provider sends the browser back with a code. The application exchanges the code at the provider and gets a signed statement who it is. It checks the signature, creates a session and gives the browser a cookie](diagrams/sign-in-provider.png)
+
+- **Ask for:** an entry for your application at the provider. You give the return address, such as `https://app.example.com/signin-oidc`, letter for letter. You get the address of the provider, a client id and
+  a secret. The secret has an end date, so write it into [your calendar](production/company.md#11-the-calendar).
+- **Ask also that the provider sends the groups or roles of the user.** Many do not do it by themselves, and then nobody gets in. Entra ID sends the ids of groups and not their names, and none at all
+  for somebody in more than 200 groups. Roles that belong to your application ("app roles") avoid both.
+- **Open in the firewall:** from the **browser** to the provider, and from the **server** to the provider, both 443. The provider does not call your application for a sign-in, so this also works for an application
+  that is only in the internal network.
+- **Use a library** that your framework recommends, with the "authorization code flow" and PKCE, a proof that the code is used by the same application that asked for it. Do not write the checks yourself.
+- **Behind a reverse proxy,** the application has to know that users come over HTTPS. Otherwise it builds a return address with `http://`, and the provider refuses it. [Reverse proxy](reverse-proxy.md) has
+  the headers for it.
+
+### With Active Directory or LDAP
+
+![Eight steps between browser, application and directory. The browser sends name and password. The application signs in to the directory with its own account, looks for the name and gets one entry with its groups. It then signs in as this entry with the password of the user. When that works, a group becomes a role, and the browser gets a cookie](diagrams/sign-in-directory.png)
+
+- **Ask for:** the names of two domain controllers, the place in the directory where the users are (such as `DC=example,DC=com`), an account that can only read, and one group for each role in your application.
+- **Always encrypted:** LDAPS on port 636, or StartTLS, which begins on port 389 and switches to encryption before the password is sent. Without it, passwords go through the network as readable text, and newer domain controllers refuse it. The certificate comes from the authority of the client, so
+  the server has to [trust it](production/company.md#5-certificates-from-your-own-authority). Never switch the check of the certificate off.
+- **Only inside one network.** Do not open the directory of a client to the internet for a hosted application. Use the identity provider there.
+
+### In detail: mistakes that let the wrong person in
+
+| Mistake | What happens | Instead |
+|---|---|---|
+| An empty password goes to the directory | Many directories answer "signed in", because they take it for an anonymous visit | Refuse an empty password before you ask |
+| The name goes into the search as it is | With `*` or `)(` in the name, somebody changes the search | Escape it with the function of your library |
+| The search finds two entries, and you take the first | Somebody signs in as another person | Exactly one entry, otherwise refuse |
+| You recognize a person by the mail address | An address can change, and can be given to somebody else | A number that stays: `objectGUID` in Active Directory, `iss` (which provider) together with `sub` (its number for this person) from an identity provider. In Entra ID, `sub` changes when your application gets a new entry there, `tid` with `oid` stays |
+| Everybody who can sign in may come in | The whole company is in | Without a group that you know, there is no access |
+| Groups inside of groups | `memberOf` shows only the direct ones, so somebody is missing | In Active Directory, search with the rule `1.2.840.113556.1.4.1941` |
+| The session lives for weeks | Somebody who has left is still in | Some hours, then sign in again |
+| You renew a session and ask only for the groups | A disabled account keeps its groups, so it stays in | Ask also whether the account is active. In Active Directory, the flag with the value 2 in `userAccountControl` means that it is disabled |
+| Your form accepts any number of attempts | Somebody guesses passwords, or locks the Windows accounts of the whole company | Limit the attempts for each name and each address, below the limit of the client |
+
+### With Windows Authentication
+
+The user sees no form at all. It needs a domain, IIS and some features of Windows: [Windows Authentication](by-hand/iis.md#windows-authentication) has every step, with commands and with the mouse.
+
+## The internal database
+
+It can begin small and move later. Each step to the right costs more, and takes one risk away.
+
+![Four stages. A file on the server. A database on the same server. A database on a server of its own. A database with a second copy that can take over](diagrams/database-stages.png)
+
+| Stage | Good for | What you have to know |
+|---|---|---|
+| **1 A file** (SQLite) | One server, a tool for a team | It belongs on a disk of the server, never on a network share: it can be damaged there. Save it with the command of SQLite, not as a copy of the file while the application runs |
+| **2 On the same server** | Most applications at the beginning | It listens on `127.0.0.1` only. Application and database share the memory |
+| **3 On a server of its own** | Several servers with the application, or a client that already has a database server | The connection goes through the network now: encrypted, and the certificate is checked |
+| **4 With a second copy** | When an hour without the application is expensive | The copy is **no backup**: a deleted row is deleted there a moment later. PostgreSQL does not switch by itself: that needs another program, or a database service that does it. The last changes can be missing, and the application has to find the new address. Try the switch before you need it |
+
+**Everywhere the same:**
+
+- **A database of its own, and an account of its own** for your application, which is no administrator.
+- **Better two accounts:** one that owns the tables and changes them during an update, and one for the daily work that cannot. With the data of several clients in one database, you need both.
+- **A backup every night, in another place,** and once a quarter you bring it back on another server. [Backups](operations.md#backups).
+- **Order of an update:** save, then change the tables, then start the new version. When the tables only get something added that the old version can leave empty, it still works with them, and you can
+  [go back](operations.md#what-a-rollback-cannot-do).
+
+**Moving from one stage to the next:** stop the application, save, restore in the new place, change the address in the settings, start. From 1 to 2 the kind of the database changes too, which is more work. Applications that
+will have many users better begin with 2.
+
+## Draw your own picture
+
+1. Take the picture of [the parts](#the-parts). The [`.drawio` file](diagrams/infrastructure.drawio) opens in [draw.io](https://www.drawio.com), which is free.
+2. Delete what you do not need, and write the names of your servers into the boxes.
+3. Put a frame around each network.
+4. Write a port on each arrow. Then [the list for the firewall](production/company.md#2-the-list-for-the-firewall) is nearly finished.
+
+A picture with the names of real servers belongs into your own documentation, and not into a public repository.
+
+## What this page does not do for you
+
+The toolkit runs the application, and the reverse proxy in front of it. It does not set up Active Directory, an identity provider, a database cluster, a VPN or a load balancer of a cloud. No test here uses a real directory or
+identity provider: these pictures show how the parts are usually connected, and the details of your provider are in its own documentation.
