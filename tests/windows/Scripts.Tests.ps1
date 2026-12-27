@@ -418,6 +418,25 @@ Describe 'By hand' {
             Get-PasswordSet | Should -Not -BeExactly $first
             Get-Registered | Should -BeExactly "$account $(Get-PasswordSet)"
 
+            # What else runs with this account would not start any more after a new password.
+            $before = Get-PasswordSet
+            Set-Content "$stubs\other.task" ''
+            Set-Content "$stubs\other.account" "$account x"
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike "*$account also runs the task \other.*new-account.ps1*"
+            Remove-Item "$stubs\other.*"
+            Set-Content "$stubs\other.service" 'C:\ptk nothing\app.exe'
+            [System.IO.File]::WriteAllText("$stubs\other.look", (ConvertTo-Json @{ StartName = ".\$env:USERNAME" }))
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike "*$account also runs the service other.*"
+            Remove-Item "$stubs\other.*"
+            Get-PasswordSet | Should -BeExactly $before
+            Wait-Answer { Get-Answer } '1.0.0' | Should -Be '1.0.0'
+
+            # The old program was stopped already, and comes back.
+            Set-Content "$stubs\refuse" ''
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 1 | Should -BeLike '*ERROR: Windows refuses this task*was told to start again*run this script again*'
+            Remove-Item "$stubs\refuse"
+            Wait-Answer { Get-Answer } '1.0.0' | Should -Be '1.0.0'
+
             # An account that somebody has given to the task by hand is not exchanged without a word.
             Set-Content "$stubs\account" 'the account of a person'
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike '*was not created by new-account.ps1*'
@@ -426,7 +445,7 @@ Describe 'By hand' {
         } finally {
             $null = Invoke-ByHand 'stop-task.ps1' 'own'
             Stop-StubProcess 'own'
-            Remove-Item "$stubs\own.*", "$stubs\account", "$stubs\password" -ErrorAction SilentlyContinue
+            Remove-Item "$stubs\own.*", "$stubs\other.*", "$stubs\refuse", "$stubs\account", "$stubs\password" -ErrorAction SilentlyContinue
         }
     }
 
@@ -761,6 +780,18 @@ Describe 'By hand' {
         $result.Output | Should -BeLike 'ERROR: *is not an address that can be called*'
         $result.Output | Should -Not -BeLike '*hidden*'
         @(Get-ChildItem $target).Count | Should -Be ($before + 1)
+    }
+
+    It 'knows a managed account by the end of its name, also where Windows lists the accounts of the domain as its own' {
+        $script = [System.Management.Automation.Language.Parser]::ParseFile("$copy\by-hand\windows\shared.ps1", [ref]$null, [ref]$null)
+        . ([scriptblock]::Create($script.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-TaskAccount' }, $false).Extent.Text))
+        function Get-CommandText { return 'new-account.ps1' }
+        function Get-LocalUser { return [pscustomobject]@{ Name = 'my-app$'; Description = ''; Enabled = $true } }
+        function Get-AccountName { return $fullName }
+        $script:AccountMarker = 'production-toolkit: runs one program' # which the function reads
+        $fullName = 'EXAMPLE\my-app$'
+        (Get-TaskAccount 'S-1-5-21-1-2-3-1104').Kind | Should -Be 'managed'
+        foreach ($fullName in 'EXAMPLE\somebody', "$env:COMPUTERNAME\my-app`$") { { Get-TaskAccount 'S-1-5-21-1-2-3-1104' } | Should -Throw '*was not created by new-account.ps1*' }
     }
 
     It 'knows an address that can be called, in <_>' -ForEach 'backup.ps1', 'shared.ps1' {

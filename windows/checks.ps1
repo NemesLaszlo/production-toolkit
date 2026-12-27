@@ -63,18 +63,27 @@ function Assert-FolderSafety([string[]]$Paths, [string]$Folder) {
     } else {
         $message += '  Take these rights away, or use a program below C:\Program Files, where only administrators can write.'
     }
+    # The commands for the folder of the application do not reach the ones above it.
+    foreach ($path in $problems.Values | Select-Object -Unique) {
+        if (($Folder -and (Test-Inside $path $Folder)) -or -not $problems.Contains("  $path  <-  $(Get-AccountName (Get-OwnerSid $path))")) { continue }
+        $message += "  The owner of $path can always change its rights. This makes the administrators the owner:", "    icacls `"$path`" /setowner `"*S-1-5-32-544`""
+    }
     Stop-Check ($message -join "`n")
 }
 
 $ReadRights = [int][Security.AccessControl.FileSystemRights]::ReadData -bor 0x80000000 -bor 0x10000000 # GENERIC_READ, GENERIC_ALL
 
-# Who can read a file or folder and is a group that every user of the server is in: everybody, whoever has signed in, whoever sits in front
-# of it, the users, the users of the domain. A single account does not count, because another service can need the same folder.
+# Groups that many programs of a server are in: the sites of IIS, scheduled tasks, services
+$ProgramGroups = 'S-1-5-32-568', 'S-1-5-3', 'S-1-5-6'
+
+# Who can read a file or folder and is one of these groups, or one that every user of the server is in: everybody, whoever has signed in,
+# whoever sits in front of it, the users, the users of the domain. A single account does not count, because another service can need the
+# same folder.
 function Get-WideReader([string]$Path, [switch]$Own) {
     $sids = foreach ($rule in Get-AccessRule $Path -Own:$Own) {
         $sid = $rule.IdentityReference.Value
         if ("$($rule.AccessControlType)" -eq 'Allow' -and ([int]$rule.FileSystemRights -band $ReadRights) -ne 0 -and
-            ('S-1-1-0', 'S-1-5-11', 'S-1-5-4', 'S-1-5-32-545' -contains $sid -or $sid -match '\AS-1-5-21-.+-513\z')) { $sid }
+            ($ProgramGroups + 'S-1-1-0' + 'S-1-5-11' + 'S-1-5-4' + 'S-1-5-32-545' -contains $sid -or $sid -match '\AS-1-5-21-.+-513\z')) { $sid }
     }
     return $sids | Sort-Object -Unique
 }
@@ -122,7 +131,7 @@ function Test-CanRead([string]$File, [string]$Sid) {
             if ("$($rule.AccessControlType)" -eq 'Deny') { return $false }
             $allowed = $true
         } elseif ($who -eq 'S-1-5-32-544') {
-            $members = @(try { Get-LocalGroupMember -SID $who -ErrorAction Stop | ForEach-Object { $_.SID.Value } } catch { Write-Verbose "$_" })
+            $members = @(try { Get-LocalGroupMember -SID $who -ErrorAction Stop | ForEach-Object { "$($_.SID)" } } catch { Write-Verbose "$_" })
             if ($members -contains $Sid) { $allowed = $true }
         } elseif ($who -match '^S-1-5-21-' -and $who -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { $allowed = $true }
     }

@@ -29,6 +29,7 @@ param([string]$Name, [string]$Start, [string]$Account)
 . (Join-Path $PSScriptRoot 'shared.ps1')
 
 $code = 2
+$stopped = $false # the old task ran, and the new one is not there yet
 try {
     Assert-AppName $Name
     $Start = Resolve-Existing $Start 'file'
@@ -47,6 +48,13 @@ try {
         if (-not (Test-CanRead $path $user.Sid)) { Stop-Check "$($user.Name) cannot read $path. Run:`n  icacls.exe '$folder' /grant '*$($user.Sid):(OI)(CI)RX'$(if ($user.Kind -eq 'service') { "`nIf the application has an account of its own, name it at the end of the command instead." })" }
     }
     if ($runtime -and -not (Test-CanRead $runtime $user.Sid)) { Stop-Check "$($user.Name) cannot read $runtime. Install it for all users, below C:\Program Files." }
+    if ($user.Kind -eq 'local') {
+        $others = @(Get-OtherUse $user $Name)
+        if ($others) {
+            Stop-Check ("$($user.Name) also runs $($others -join ', '). The account gets a new password here, so that would not start any more.`n" +
+                "Give each program an account of its own. This creates one: $(Get-CommandText 'new-account.ps1') NAME")
+        }
+    }
 
     $task = @{
         TaskPath = '\'
@@ -55,19 +63,30 @@ try {
         Trigger = New-ServiceTrigger
         Settings = New-TaskSetting
     }
-    switch ($user.Kind) {
-        'service' { $task.Principal = New-ScheduledTaskPrincipal -UserId $user.Sid -LogonType ServiceAccount }
-        # Windows gets the password from the domain.
-        'managed' { $task.Principal = New-ScheduledTaskPrincipal -UserId $user.Name -LogonType Password }
-        # Task Scheduler needs the password once, and keeps it. Nobody else ever does, so it is a new one each time.
-        'local' { $task += @{ User = $user.Name; Password = New-RandomPassword } }
-    }
+    # Windows gets the password of a managed account from the domain.
+    if ($user.Kind -eq 'managed') { $task.Principal = New-ScheduledTaskPrincipal -UserId $user.Name -LogonType Password }
+    if ($user.Kind -eq 'service') { $task.Principal = New-ScheduledTaskPrincipal -UserId $user.Sid -LogonType ServiceAccount }
     $code = 1
-    if ($old) { Stop-Program $Name $old }
-    if ($user.Kind -eq 'local') { Set-LocalUser -SID $user.Sid -Password (New-Object Net.NetworkCredential '', $task.Password).SecurePassword -ErrorAction Stop }
-    $null = Register-ScheduledTask @task -Force
+    if ($old) {
+        $stopped = "$((Get-ScheduledTask -TaskPath '\' -TaskName $Name).State)" -ne 'Disabled'
+        Stop-Program $Name $old
+    }
+    if ($user.Kind -eq 'local') {
+        # Task Scheduler needs the password once, and keeps it. Nobody else ever does, so it is a new one each time.
+        $password = New-RandomPassword
+        Set-LocalUser -SID $user.Sid -Password $password -ErrorAction Stop
+        Register-PasswordTask $task $user.Name $password
+    } else { $null = Register-ScheduledTask @task -Force }
+    $stopped = $false
     Start-Program $Name
     $code = 0
     Write-Host "The task $Name runs $Start as $($user.Name), with the server and again after a crash."
-} catch { Write-Host "ERROR: $($_.Exception.Message)" }
+} catch {
+    Write-Host "ERROR: $($_.Exception.Message)"
+    if ($stopped) {
+        try { Start-Program $Name } catch { Write-Host "ERROR: The old task did not start again: $($_.Exception.Message)" }
+        Write-Host "The task $Name is still the old one, and was told to start again. It cannot when its account has the new password already."
+        Write-Host 'When the cause of the error is gone, run this script again.'
+    }
+}
 exit $code

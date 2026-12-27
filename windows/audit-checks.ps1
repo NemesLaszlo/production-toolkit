@@ -74,9 +74,10 @@ function Get-CloseCommand([string]$Folder, [string]$Release, [string]$Account, [
 function Test-ProgramReader([string]$Folder, [string]$Release, [string]$Account, [switch]$Installed) {
     if (-not $Release -or -not (Test-Path -LiteralPath $Release)) { return }
     if (-not (Test-Inside $Release $Folder)) { $Folder = $Release }
-    $readers = @(Get-WideReader $Release | ForEach-Object { Get-AccountName $_ })
+    $readers = @(Get-WideReader $Release)
     if (-not $readers) { Write-Ok 'Ordinary users of this server cannot read the program'; return }
-    Write-Fix "Every user of this server can read the program: $($readers -join ', ')" (@(Get-CloseCommand $Folder $Release $Account -Installed:$Installed | ForEach-Object { "Run: $_" }) +
+    $who = if ($readers | Where-Object { $ProgramGroups -notcontains $_ }) { 'Every user' } else { 'Other programs' }
+    Write-Fix "$who of this server can read the program: $(@($readers | ForEach-Object { Get-AccountName $_ }) -join ', ')" (@(Get-CloseCommand $Folder $Release $Account -Installed:$Installed | ForEach-Object { "Run: $_" }) +
         "Then only administrators and accounts with a right of their own can open $Folder. If another program reads files in there, move those out first")
 }
 

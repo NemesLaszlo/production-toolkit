@@ -60,8 +60,8 @@ function Get-FullAccount([string]$Account) {
 function Test-RunAccount([string]$Account, [string]$Todo) {
     $sid = Get-AccountSid $Account
     if ($sid -eq 'S-1-5-18') { Write-Fix 'It runs as the system, which may do everything on this server' $Todo; return }
-    # Windows cannot list a group with an account that is deleted. net.exe can.
-    try { $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { $_.SID.Value }) } catch {
+    # Windows cannot list a group with an account that is deleted. net.exe can. In PowerShell 7, a SID can be text without a Value.
+    try { $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { "$($_.SID)" }) } catch {
         Write-Look "It runs as $Account. Who is an administrator could not be read" 'It must not be in this list: net.exe localgroup (Get-LocalGroup -SID S-1-5-32-544).Name'
         return
     }

@@ -28,6 +28,12 @@ function Register-ScheduledTask($TaskName, $Action, $Principal) {
     [System.IO.File]::WriteAllText((Get-StubFile "$TaskName.task"), $Action.Arguments)
     [System.IO.File]::WriteAllText((Get-StubFile "$TaskName.account"), $(if ($more['User']) { "$($more['User']) $($more['Password'])" } else { $Principal }))
 }
+# The file "refuse" stands for a Windows that does not take the task.
+function Register-PasswordTask($Task, $User, [securestring]$Password) {
+    if ([System.IO.File]::Exists((Get-StubFile 'refuse'))) { throw 'Windows refuses this task' }
+    [System.IO.File]::WriteAllText((Get-StubFile "$($Task.TaskName).task"), $Task.Action.Arguments)
+    [System.IO.File]::WriteAllText((Get-StubFile "$($Task.TaskName).account"), "$User $([Net.NetworkCredential]::new('', $Password).Password)")
+}
 function Unregister-ScheduledTask($TaskName) { [System.IO.File]::Delete((Get-StubFile "$TaskName.task")) }
 function Disable-ScheduledTask { return }
 function Enable-ScheduledTask { return }
@@ -43,12 +49,13 @@ function Get-StubLook([string]$Name, [hashtable]$Look) {
     return [pscustomobject]$Look
 }
 function Get-ScheduledTask($TaskName) {
+    if (-not $TaskName) { return Get-ChildItem $env:PTK_STUBS -Filter '*.task' | ForEach-Object { Get-ScheduledTask $_.BaseName } }
     $file = Get-StubFile "$TaskName.task"
     if ([System.IO.File]::Exists($file)) {
         $account = if ([System.IO.File]::Exists((Get-StubFile "$TaskName.account"))) { ([System.IO.File]::ReadAllText((Get-StubFile "$TaskName.account")) -split ' ')[0] } else { 'S-1-5-19' }
         $look = Get-StubLook $TaskName @{ State = $(if (Get-StubProcess $TaskName) { 'Running' } else { 'Ready' }); UserId = $account; Boot = $true; Interval = 'PT1M' }
         return [pscustomobject]@{
-            State = $look.State
+            TaskPath = '\'; TaskName = $TaskName; State = $look.State
             Actions = @([pscustomobject]@{ Arguments = [System.IO.File]::ReadAllText($file) })
             Principal = [pscustomobject]@{ UserId = $look.UserId }
             Triggers = @(
@@ -170,6 +177,9 @@ function Invoke-IisTool([string]$Action, [string]$Name) {
 ${function:Get-CimInstance} = {
     param($ClassName, $Filter)
     if ($ClassName -eq 'Win32_ComputerSystem') { return [pscustomobject]@{ DomainRole = $(if ([System.IO.File]::Exists((Get-StubFile 'controller'))) { 5 } else { 2 }) } }
+    if ($ClassName -eq 'Win32_Service' -and -not $Filter) {
+        return Get-ChildItem $env:PTK_STUBS -Filter '*.service' | ForEach-Object { Get-CimInstance Win32_Service -Filter "Name='$($_.BaseName)'" }
+    }
     if ($ClassName -eq 'Win32_Service' -and $Filter -match "\AName='(.+)'\z") {
         $name = $Matches[1]
         if ([System.IO.File]::Exists((Get-StubFile "$name.service"))) {
@@ -230,7 +240,8 @@ ${function:Get-LocalGroupMember} = {
     if (-not $SID -or -not [System.IO.File]::Exists((Get-StubFile 'members'))) { return Microsoft.PowerShell.LocalAccounts\Get-LocalGroupMember @PSBoundParameters }
     $lines = [System.IO.File]::ReadAllLines((Get-StubFile 'members'))
     if ($lines -contains 'broken') { throw 'Failed to compare two elements in the array.' }
-    foreach ($line in $lines) { [pscustomobject]@{ SID = [pscustomobject]@{ Value = $line } } }
+    # In PowerShell 7, new-account.ps1 leaves the module of Windows PowerShell behind, whose objects hold the number as text.
+    foreach ($line in $lines) { [pscustomobject]@{ SID = $(if ($PSVersionTable.PSVersion.Major -ge 6) { $line } else { [Security.Principal.SecurityIdentifier]$line }) } }
 }
 # This server has one account of its own: the one that runs the tests, because the scripts ask Windows for its number. Without the file it
 # is not there. The first line is its description, and a second one says that it is switched off.

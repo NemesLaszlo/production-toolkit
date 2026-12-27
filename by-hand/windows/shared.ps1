@@ -92,7 +92,8 @@ function Get-TaskAccount([string]$Account) {
         return [pscustomobject]@{ Kind = 'local'; Name = "$env:COMPUTERNAME\$($user.Name)"; Sid = $sid }
     }
     $name = Get-AccountName $sid
-    if (-not $user -and $name.EndsWith('$')) { return [pscustomobject]@{ Kind = 'managed'; Name = $name; Sid = $sid } }
+    # On a domain controller, Get-LocalUser finds the accounts of the domain, so $user says nothing about it.
+    if ($name.EndsWith('$') -and $name -notlike "$env:COMPUTERNAME\*") { return [pscustomobject]@{ Kind = 'managed'; Name = $name; Sid = $sid } }
     Stop-Check ("$name was not created by new-account.ps1, and is no managed account of a domain, whose name ends in `$. Nobody here knows its password, so the task stays as it is.`n" +
         "Name another account at the end of the command. This creates one: $(Get-CommandText 'new-account.ps1') NAME")
 }
@@ -108,19 +109,19 @@ function Get-CurrentAccount([string]$Name) {
 }
 
 # 48 characters that nobody sees. The first four are there because Windows can ask for a letter of each kind, a digit and a sign.
+# "New-Object" in the place of "new" would write them into the event log of a server that logs what modules do.
 function New-RandomPassword {
     $bytes = New-Object byte[] 33
     $random = [Security.Cryptography.RandomNumberGenerator]::Create()
     try { $random.GetBytes($bytes) } finally { $random.Dispose() }
-    return 'aZ9!' + [Convert]::ToBase64String($bytes)
+    return [Net.NetworkCredential]::new('', 'aZ9!' + [Convert]::ToBase64String($bytes)).SecurePassword
 }
 
 # In no group, so it has the rights of an ordinary user and nothing else.
 function New-ProgramAccount([string]$Name) {
     # PowerShell 7 cannot run New-LocalUser itself, and hands it to Windows PowerShell.
     if ($PSVersionTable.PSVersion.Major -ge 6) { Import-Module Microsoft.PowerShell.LocalAccounts -UseWindowsPowerShell -Force -WarningAction SilentlyContinue }
-    $password = (New-Object Net.NetworkCredential '', (New-RandomPassword)).SecurePassword
-    $null = New-LocalUser -Name $Name -Password $password -Description $AccountMarker -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
+    $null = New-LocalUser -Name $Name -Password (New-RandomPassword) -Description $AccountMarker -PasswordNeverExpires -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
 }
 
 # A task can only start with an account that has the right "Log on as a batch job". This adds one line to the rights of this server, and
@@ -176,6 +177,15 @@ function Get-Runtime([string]$File) {
     $path = [Environment]::ExpandEnvironmentVariables(($name -replace '%VERSION%', (Get-StartVersion $File)))
     if ($path -match '\A([A-Za-z]:|\\)\\[^%]+\z') { return $path }
     Stop-Check "The last line of $File names '$name' without its path. Write the whole path there.$(if ($name -match '\A[\w.-]+\z') { " This prints it: where.exe $name" })"
+}
+
+# What else runs with an account of this server. It would not start any more after a new password.
+function Get-OtherUse($User, [string]$TaskName) {
+    $short = $User.Name.Split('\')[1]
+    $names = $User.Sid, $User.Name, $short, ".\$short"
+    Get-ScheduledTask | Where-Object { $names -contains $_.Principal.UserId } | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" } |
+        Where-Object { $_ -ne "\$TaskName" } | ForEach-Object { "the task $_" }
+    Get-CimInstance Win32_Service | Where-Object { $names -contains $_.StartName } | ForEach-Object { "the service $($_.Name)" }
 }
 
 # "End" in Task Scheduler leaves the program alone that cmd.exe has started, and the task would start again within a minute.

@@ -517,6 +517,40 @@ Describe 'The file with the secrets' {
     }
 }
 
+Describe 'The folder of the application' {
+    BeforeAll {
+        . (Join-Path $repo 'windows\audit-checks.ps1')
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $script:above = Join-Path $TestDrive 'above'
+        $script:app = Join-Path $above 'app'
+        $null = New-Item -ItemType Directory $app
+        $null = icacls.exe $above /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "*${me}:(OI)(CI)F"
+    }
+
+    It 'is not closed when a group of programs can read it: <Sid>' -ForEach @{ Sid = 'S-1-5-32-568' }, @{ Sid = 'S-1-5-3' }, @{ Sid = 'S-1-5-6' } {
+        (Test-ProgramReader $app $app 'LOCAL SERVICE').Kind | Should -Be 'ok'
+        $null = icacls.exe $app /grant "*${Sid}:(OI)(CI)RX"
+        try {
+            $check = Test-ProgramReader $app $app 'LOCAL SERVICE'
+            $check.Text | Should -BeLike 'Other programs of this server can read the program: *'
+            "$($check.Todo)" | Should -BeLike "*/remove:g `"``*$Sid`"*"
+            $null = icacls.exe $app /grant '*S-1-5-32-545:(OI)(CI)RX'
+            (Test-ProgramReader $app $app 'LOCAL SERVICE').Text | Should -BeLike 'Every user of this server can read the program: *, *'
+        } finally { $null = icacls.exe $app /remove:g "*$Sid" '*S-1-5-32-545' }
+    }
+
+    It 'gets a command when somebody else owns the folder above' {
+        { Assert-FolderSafety $app $app } | Should -Not -Throw
+        Mock Get-OwnerSid { if ($Path -eq $above) { 'S-1-5-32-545' } else { 'S-1-5-32-544' } }
+        foreach ($folder in $app, '') {
+            { Assert-FolderSafety $app $folder } | Should -Throw "*Other users can change*$above  <-  *icacls `"$above`" /setowner `"``*S-1-5-32-544`"*"
+        }
+        # The folder of the application itself is fine, so there is no command for it.
+        $message = try { Assert-FolderSafety $app $app } catch { $_.Exception.Message }
+        $message | Should -Not -BeLike "*icacls `"$app`"*"
+    }
+}
+
 Describe 'HEALTH_URL of a site' {
     It 'follows the site, but not to another one: <Answers>' -ForEach @(
         @{ Answers = @('200 '); From = 'https'; Problem = '' }
@@ -747,7 +781,7 @@ Describe 'Scripts' {
         # What it loads with a dot in front, and what it defines itself
         $loaded = @([regex]::Matches($test.Extent.Text, '(?m)^\s*\. \(Join-Path \$(\w+) ''([^'']+)''\)') | ForEach-Object { Join-Path $(if ($_.Groups[1].Value -eq 'repo') { $repo } else { $PSScriptRoot }) $_.Groups[2].Value })
         # Scripts.Tests.ps1 takes some functions out of these.
-        if ($_ -eq 'Scripts') { $loaded += "$PSScriptRoot\stubs.ps1", "$repo\by-hand\windows\backup.ps1" }
+        if ($_ -eq 'Scripts') { $loaded += "$PSScriptRoot\stubs.ps1", "$repo\by-hand\windows\backup.ps1", "$repo\by-hand\windows\shared.ps1" }
         $defined = foreach ($ast in @($test) + @($loaded | ForEach-Object { & $parse $_ })) { & $find $ast ([System.Management.Automation.Language.FunctionDefinitionAst]) | ForEach-Object { $_.Name } }
         $names = & $find $test ([System.Management.Automation.Language.CommandAst]) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-[A-Za-z]+$' } | Sort-Object -Unique
         $names.Count | Should -BeGreaterThan 5

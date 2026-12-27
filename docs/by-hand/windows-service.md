@@ -449,7 +449,8 @@ It creates a scheduled task that runs `start.cmd` with this account, and starts 
   the program back. "If the task fails, restart" in Task Scheduler does not do this: it is about tasks that could not be started.
 - The defaults of a task are made for small chores. They end it after three days and on battery power, and give it a low priority. The
   script changes these.
-- Each time you run the script, the local account gets a new password. What your program has encrypted with the password of its account (DPAPI) can
+- Each time you run the script, the local account gets a new password. So it refuses an account that another task or a service uses, because that
+  would not start any more. What your program has encrypted with the password of its account (DPAPI) can
   be lost then. An update and a restart do not change it.
 
 **It worked when** it answers, also after it was killed. After a crash, it takes up to a minute. `/health` is the

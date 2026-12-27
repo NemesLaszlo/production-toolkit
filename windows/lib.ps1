@@ -131,6 +131,19 @@ function New-ServiceTrigger {
     New-ScheduledTaskTrigger -Once -At ([DateTime]::Now) -RepetitionInterval (New-TimeSpan -Minutes 1)
 }
 
+# For an account with a password. Register-ScheduledTask -Password would write it into the event log of a server that logs what modules do,
+# and other accounts can read that log. This is the call that the command makes itself. Of a table, the log shows no value.
+function Register-PasswordTask([hashtable]$Task, [string]$User, [securestring]$Password) {
+    $arguments = $Task.Clone()
+    $arguments.Action = [ciminstance[]]@($Task.Action)
+    $arguments.Trigger = [ciminstance[]]@($Task.Trigger)
+    $arguments.User = $User
+    $arguments.Password = [Net.NetworkCredential]::new('', $Password).Password
+    $arguments.Force = $true
+    $result = Invoke-CimMethod -Namespace Root/Microsoft/Windows/TaskScheduler -ClassName PS_ScheduledTask -MethodName RegisterByUser -Arguments $arguments
+    if ($result.ReturnValue -ne 0) { throw "Windows did not accept the task, RegisterByUser returned $($result.ReturnValue)." }
+}
+
 function Test-TaskRunning([string]$Name) {
     $task = Get-ServiceTask $Name
     return $task -and "$($task.State)" -eq 'Running'

@@ -136,8 +136,11 @@ function Register-Task($Plan, [string]$Sid, [pscredential]$Credential) {
         Settings = New-TaskSetting
     }
     if (Test-PasswordAccount $Plan) {
-        $task += @{ User = $Credential.UserName; Password = $Credential.GetNetworkCredential().Password; RunLevel = 'Highest' }
-    } elseif ($Plan.Account.EndsWith('$')) {
+        $task.RunLevel = 1 # Highest
+        Register-PasswordTask $task $Credential.UserName $Credential.Password
+        return
+    }
+    if ($Plan.Account.EndsWith('$')) {
         $task.Principal = New-ScheduledTaskPrincipal -UserId $Plan.Account -LogonType Password -RunLevel Highest
     } else {
         $task.Principal = New-ScheduledTaskPrincipal -UserId $Sid -LogonType ServiceAccount -RunLevel Highest
