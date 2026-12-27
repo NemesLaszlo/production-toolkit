@@ -1,13 +1,13 @@
-# HTTPS by hand
+# HTTPS with nginx
 
 nginx in front of your application on Linux: a certificate, HTTPS, uploads and WebSockets, step by step. It fits the guides
 for a [Linux service](linux.md) and for [Docker](docker.md). About 20 minutes. On Windows, IIS does it:
-[Windows service by hand](windows-service.md#https), or your application runs [in IIS itself](iis.md).
+[Deploy on Windows](windows-service.md#https), or your application runs [in IIS itself](iis.md).
 
 **You need** an application that answers on `http://127.0.0.1:8080` of the server, and a name such as `app.example.com` that leads to this
 server. Ask whoever manages DNS. The toolkit is in `/opt/production-toolkit`, from the first step of those guides.
 
-Apache already runs on this server? Then use it instead of nginx: [HTTPS with Apache by hand](https-apache.md).
+Apache already runs on this server? Then use it instead of nginx: [HTTPS with Apache](https-apache.md).
 
 ## 1 Install nginx
 
@@ -95,6 +95,8 @@ curl -s --max-time 5 http://app.example.com:8080 || echo "closed, good"
 With Let's Encrypt, try the renewal once on the server: `sudo certbot renew --dry-run`. `systemctl list-timers` has to show a timer for
 certbot. When there is none: `sudo systemctl enable --now certbot-renew.timer`. A certificate of your company does not renew
 itself: write its end into the calendar of the team. For the next one, repeat the two lines of step 2, and `sudo systemctl reload nginx`.
+
+**The next page:** [Go live on Linux](go-live-linux.md).
 
 ## 6 Later: only HTTPS
 

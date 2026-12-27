@@ -1,10 +1,11 @@
-# Linux service by hand
+# Deploy on Linux
 
 Your program as a systemd service, step by step. For each step there is a ready file or a small script in the folder
-[`by-hand/linux`](../../by-hand/linux): you copy it, change a few lines, and see what happens. About 30 minutes.
+[`by-hand/linux`](../../by-hand/linux): you copy it, change a few lines, and see what happens. About 30 minutes. Then come [HTTPS](https.md) and
+[Go live on Linux](go-live-linux.md), and your application is ready for its users.
 
 There is also a shorter way, in which one file, `service.conf`, describes everything and one command does all steps:
-[Linux service](../deploy/linux-service.md).
+[Linux service with one command](../deploy/linux-service.md).
 
 **You need** a server with systemd (Ubuntu, Debian, Rocky, AlmaLinux, RHEL) and `sudo`. The example is a .NET application called
 `my-app` on port 8080, and the files of version 1.0.0 are in `/tmp/publish` on the server.
@@ -20,6 +21,7 @@ sudo git clone https://github.com/NemesLaszlo/production-toolkit.git /opt/produc
 | [`my-app.service`](../../by-hand/linux/my-app.service) | Tells systemd how to run your program, with few rights | 4 |
 | [`update.sh`](../../by-hand/linux/update.sh) | Starts another version, and goes back when it does not answer | 6 |
 | [`my-app-backup.service`](../../by-hand/linux/my-app-backup.service), [`.timer`](../../by-hand/linux/my-app-backup.timer) | An encrypted backup every night | 7 |
+| [`production-check.sh`](../../by-hand/linux/production-check.sh) | Shows what is still missing for production | 8 |
 
 Your application has another name, such as `shop`? Write it in the place of `my-app` in every command, and copy the files like this:
 `sed 's/my-app/shop/g' FILE | sudo tee TARGET`. A name has up to 31 lower-case letters, digits and hyphens, and starts with a letter.
@@ -119,7 +121,8 @@ To go back later, run the same line with the old number. The data does not go ba
 ## 7 A backup every night
 
 A backup on the same server is lost together with it. This one goes to another place, encrypted, with [restic](https://restic.net).
-The [example](../../examples/files-backup/restic.env.example) shows what to write into `restic.env` for each kind of storage:
+The [example](../../examples/files-backup/restic.env.example) shows what to write into `restic.env` for each kind of storage. Write the values without
+quotes:
 
 ```bash
 sudo apt-get install -y restic                    # RHEL family: sudo dnf install -y epel-release, then restic with dnf
@@ -140,19 +143,20 @@ sudo systemctl start my-app-backup                # a run right now
 
 The time is in the `.timer`, and what is saved in the `.service`: change both as you need them.
 
-**It worked when** `systemctl status my-app-backup` says `status=0/SUCCESS`, and the files come back on another computer. How to try that, and
-why a database needs a dump first: [Backup and restore](../production/linux.md#8-backup-and-restore). Keep a copy of `restic.env` somewhere
-else: without its password, nobody can read the backup.
+**It worked when** `systemctl status my-app-backup` says `status=0/SUCCESS`, and the files come back on another computer:
+[step 3 of Go live](go-live-linux.md#3-bring-the-backup-back-on-another-computer). Keep a copy of `restic.env` somewhere else: without its password,
+nobody can read the backup.
 
-## 8 Make it ready for production
+**A database** that writes at this moment cannot be copied as files. Let it write a dump into `/var/lib/my-app` first, for example with an
+`ExecStartPre=` line that runs `pg_dump`.
 
-| Step | Guide |
-|---|---|
-| HTTPS with nginx. Until then, only the server itself reaches the application | [HTTPS by hand](https.md) |
-| Updates of the system, SSH, firewall, a log that survives a restart | [A safe server](../production/linux.md#2-a-safe-server) |
-| A message when it is down | [Monitoring](../production/linux.md#9-monitoring) |
+## 8 HTTPS, and then go live
 
-How well is it closed? `systemd-analyze security my-app` gives 0 for best and 10 for worst. This file gets less than 2.
+Until now, only the server itself reaches the application. Two pages are left:
+
+1. **HTTPS**, with [nginx](https.md), or with [Apache](https-apache.md) when it already runs on this server.
+2. **[Go live on Linux](go-live-linux.md)**: a safe server, a message when it is down, the restore of the backup, and `production-check.sh`, which
+   shows what is still missing.
 
 ## 9 Remove it
 

@@ -1,0 +1,183 @@
+# Go live on Linux
+
+Your application runs, has HTTPS and a backup. This page brings it from there to the first users: a safe server, a message when something is
+down, a backup that has come back once, and a check that shows what is still missing. About an hour.
+
+It goes on where these pages end: [Deploy on Linux](linux.md) or [Deploy with Docker](docker.md), and then HTTPS with [nginx](https.md) or
+[Apache](https-apache.md). You need no `service.conf`.
+
+**You need** `sudo`, a key for SSH, the console of your provider in case SSH fails, and a place for the monitoring that is not this server.
+
+## 1 Make the server safe
+
+**Updates that install themselves.** Most servers are taken over through mistakes that were repaired long ago.
+
+Ubuntu and Debian:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y unattended-upgrades
+printf '%s\n' 'APT::Periodic::Update-Package-Lists "1";' 'APT::Periodic::Unattended-Upgrade "1";' |
+  sudo tee /etc/apt/apt.conf.d/20auto-upgrades
+```
+
+Rocky, AlmaLinux and RHEL:
+
+```bash
+sudo dnf install -y dnf-automatic
+sudo systemctl enable --now dnf-automatic-install.timer
+```
+
+**A firewall that lets three ports in.** When your cloud has a firewall in front of the server, set it up as well, and allow SSH there only
+from your network.
+
+Ubuntu and Debian:
+
+```bash
+sudo apt-get install -y ufw
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw --force enable
+```
+
+Rocky, AlmaLinux and RHEL, where the firewall lets SSH in already. Some clouds leave it out of their images, so the first line installs it:
+
+```bash
+sudo dnf install -y firewalld
+sudo systemctl enable --now firewalld
+sudo firewall-cmd --permanent --add-service=http --add-service=https
+sudo firewall-cmd --reload
+```
+
+**Does your SSH listen on another port than 22?** Then allow that one before you switch the firewall on, or you lock yourself out:
+`sudo ufw allow 2222/tcp`, or `sudo firewall-cmd --permanent --add-port=2222/tcp`. **Does Docker run already?** Restart it after the firewall has
+started for the first time, because its own rules are gone then: `sudo systemctl restart docker`.
+
+**SSH only with keys, and not as root.** Passwords are guessed around the clock. Before you run this, sign in once with your key, with an account of your own
+that may use `sudo`. Otherwise you lock yourself out.
+
+```bash
+printf '%s\n' 'PermitRootLogin no' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' |
+  sudo tee /etc/ssh/sshd_config.d/00-hardening.conf
+sudo sshd -t && sudo systemctl reload "$([ -e /etc/debian_version ] && echo ssh || echo sshd)"
+```
+
+The name starts with `00`, because SSH takes the first value that it finds. **Leave this window open**, and check in a second one that you
+still get in.
+
+**Logs that survive a restart**, so that you can see why the server went down:
+
+```bash
+sudo mkdir -p /var/log/journal
+sudo systemctl restart systemd-journald
+```
+
+The check in step 4 looks at all of this again.
+
+## 2 Get a message when something is down
+
+| Question | Who asks |
+|---|---|
+| Does it answer? | A check **from outside**, every minute, on `https://app.example.com/health`. It should also warn before the certificate ends. [Uptime Kuma](https://github.com/louislam/uptime-kuma) on another server does it, and so do the services of the clouds |
+| Did the backup run? | A check that expects a call after every backup, and complains when none comes: a "push" monitor in Uptime Kuma, or [healthchecks.io](https://healthchecks.io) |
+| Is the disk full? | The agent of your cloud or your company. Let it warn at 80 %: a full disk is a frequent reason why everything stops |
+
+For the second one, the monitoring gives you an address. Write it into the line `ExecStartPost` of the backup, and remove the `#` in front of it:
+
+```bash
+sudoedit /etc/systemd/system/my-app-backup.service
+sudo systemctl daemon-reload
+sudo systemctl start my-app-backup                # the monitoring shows the call now
+```
+
+**With Docker** there are two jobs, and each needs an address of its own. With one for both, nobody would notice when only the first one fails. Do the
+same with `my-app-offsite`.
+
+**It worked when** a failure on purpose reaches a person. Tell the others before you do it. Stop the application, wait for the message, and start
+it again:
+
+```text
+sudo systemctl stop my-app              # with Docker: cd /opt/my-app && sudo docker compose stop
+sudo systemctl start my-app             # with Docker: sudo docker compose start
+```
+
+An intruder deletes the logs, and a broken server keeps them to itself. When you need them later, let an agent send the journal to another computer.
+
+## 3 Bring the backup back on another computer
+
+A backup that nobody has restored is a hope. Take a computer with [restic](https://restic.net), and your copy of `restic.env`: that is all you would have left after a
+fire. The first line reads the file without running what is in it:
+
+```bash
+while IFS= read -r line || [ -n "$line" ]; do case $line in [A-Z]*) export "$line" ;; esac; done < restic.env
+restic snapshots
+restic restore latest --target ./restored
+```
+
+Now set up the application there with these files, as in the guide, and measure the time. This is how long you are down when the server is gone.
+
+- **A Linux service:** the data is in `restored/var/lib/my-app`, the passwords are in `restored/opt/my-app`.
+- **Docker:** copy `restored/opt/my-app` to `/opt/my-app`, start it, and give the newest file in `restored/var/backups/my-app` to `restore.sh`.
+
+**Protect the backup from this server.** Somebody who takes it over finds the keys in `restic.env`. Let the storage refuse to delete for some
+weeks (object lock), or keep old versions.
+
+## 4 Run the check
+
+It changes nothing. The address is the one that your visitors use:
+
+```bash
+sudo /opt/production-toolkit/by-hand/linux/production-check.sh my-app https://app.example.com/health
+```
+
+```text
+my-app
+  ok    It runs
+  ok    It starts with the server
+  ok    It listens only on this server
+What visitors see
+  ok    The certificate is good for more than 14 days
+This server
+  FIX   SSH accepts passwords, which can be guessed
+        Sign in with a key, and then set: PasswordAuthentication no
+```
+
+`FIX` is something to repair, and the line below says how. `LOOK` is something that a script cannot know. Repeat it until there is no `FIX` left, or until
+you have written down why one of them stays.
+
+**Is every port closed that should be?** Only another computer can tell. It has to show 22, 80 and 443, and nothing else: `nmap -Pn app.example.com`.
+
+## 5 Before the first users
+
+A line without a proof is not done:
+
+| Done when | Proof |
+|---|---|
+| The check has no `FIX` | Step 4 |
+| It comes back after a restart | `sudo reboot`, then the address answers without anybody touching the server |
+| A bad version does no harm | `update.sh` with a broken version on a test server: it ends with exit code 1, and the old version answers |
+| The backup can be restored | Step 3, not older than three months |
+| The backup survives an intruder | The storage refuses to delete with the keys of `restic.env` |
+| A message reaches a person | The failure on purpose in step 2 |
+| It holds the expected load | A load test on a test server, with `systemd-cgtop` or `docker stats` next to it |
+| Somebody is responsible | The names, and what to do for each message, are written down where the person on call finds them |
+
+## 6 Every month
+
+- Run the check of step 4 again.
+- Restart the server when an update waits for it. On Ubuntu and Debian the check says so, on the RHEL family `sudo dnf needs-restarting -r`. Try
+  it on a test server first.
+- Delete old versions and images, and keep the last three.
+- Every three months, step 3.
+
+## When this is not enough
+
+- **A server that fails must not be noticed:** [Several servers](../production/several-servers.md), or [Kubernetes](kubernetes.md).
+- **Updates from a pipeline:** let it copy the files, and run `update.sh` over SSH, with a key that may do nothing else. The script `deploy.sh` for that
+  works with a `service.conf`: [Update from a pipeline](../production/linux.md#10-update-from-a-pipeline).
+- **A firewall list, a proxy, certificates of your own:** [In a company](../production/company.md).
+- **Hardening after a standard, audit logs, encrypted disks:** these are the rules of your company, and no page here decides them.
+
+**What was tested:** a test runs the commands of steps 1 to 4 on Ubuntu, Debian and Rocky Linux, with stand-ins for the installation of packages and for the
+firewall. It does not cover a monitoring from outside, a restart of the server, and storage in a cloud.

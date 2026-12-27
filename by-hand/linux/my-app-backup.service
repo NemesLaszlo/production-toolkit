@@ -18,6 +18,9 @@ ExecStart=/usr/bin/restic backup --host my-app /var/lib/my-app /opt/my-app/my-ap
 ExecStart=/usr/bin/restic forget --host my-app --keep-daily 14 --keep-monthly 6 --prune
 # Can it still be read? Another part of it every night
 ExecStart=/usr/bin/restic check --read-data-subset=5%%
+# The monitoring gets a call after a success, and complains when none comes. Write its address here, and remove the first #.
+# The "-" means: when the monitoring does not answer, the backup is still good.
+#ExecStartPost=-/usr/bin/curl --fail --silent --show-error --output /dev/null --max-time 20 --retry 3 https://hc-ping.com/YOUR-ID
 TimeoutStartSec=2h
 # Not "strict": the backup may go to a folder of this server.
 ProtectSystem=full

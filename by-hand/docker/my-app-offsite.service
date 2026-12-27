@@ -1,0 +1,26 @@
+# An encrypted copy of the files from my-app-backup in another place, with restic. my-app-offsite.timer starts it every night.
+# Guide: docs/by-hand/docker.md
+[Unit]
+Description=Copy of the backup of my-app in another place
+Wants=network-online.target
+After=network-online.target my-app-backup.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/my-app-offsite/restic.env
+Environment=RESTIC_CACHE_DIR=/var/cache/my-app-offsite
+CacheDirectory=my-app-offsite
+# What is saved: the copies of the volume, compose.yaml and the passwords. --host is the name in the list of backups
+ExecStart=/usr/bin/restic backup --host my-app /var/backups/my-app /opt/my-app
+# What stays: the last 14 days, and one for each of the last 6 months
+ExecStart=/usr/bin/restic forget --host my-app --keep-daily 14 --keep-monthly 6 --prune
+# Can it still be read? Another part of it every night
+ExecStart=/usr/bin/restic check --read-data-subset=5%%
+# The monitoring gets a call after a success, and complains when none comes. Write its address here, and remove the first #.
+# The "-" means: when the monitoring does not answer, the backup is still good.
+#ExecStartPost=-/usr/bin/curl --fail --silent --show-error --output /dev/null --max-time 20 --retry 3 https://hc-ping.com/YOUR-ID
+TimeoutStartSec=2h
+# Not "strict": the backup may go to a folder of this server.
+ProtectSystem=full
+PrivateTmp=yes
+NoNewPrivileges=yes

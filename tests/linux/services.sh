@@ -689,7 +689,7 @@ sudoedit() {
     [ -f "$1" ] || die "$1 does not exist"
     ! declare -F edit > /dev/null || edit "$1"
 }
-apt-get() { [[ "$*" =~ ^(update|install\ -y\ (restic|nginx|apache2))$ ]] || die "apt-get $*"; } # restic comes from its image, the others are in the machine
+apt-get() { [[ "$*" =~ ^(update|install\ -y\ (restic|nginx|apache2|ufw|unattended-upgrades))$ ]] || die "apt-get $*"; } # restic comes from its image, the others are in the machine
 
 # section <page> <start of the heading> [sed expression...]: runs the bash blocks below this heading, with changes
 # Below a line that starts with "Ubuntu and Debian" or "Rocky, AlmaLinux and RHEL", the blocks count for these systems only, until a line
@@ -722,8 +722,76 @@ git() { [ "$*" == "clone https://github.com/NemesLaszlo/production-toolkit.git /
 ln -sfn "$REPO" /opt/production-toolkit
 BY_HAND=/opt/production-toolkit/by-hand
 
+# What visitors reach: HTTPS on port 443 with a certificate that curl accepts, port 80 that leads there, and on port 8099 a monitoring that
+# writes down who calls. visitors <days that the certificate is good for>
+visitors() {
+    systemctl stop ptk-visitors 2> /dev/null || true
+    mkdir -p /tmp/visitors
+    grep -q app.example.com /etc/hosts || echo "127.0.0.1 app.example.com" >> /etc/hosts
+    openssl req -x509 -newkey rsa:2048 -nodes -days "$1" -subj /CN=app.example.com -addext subjectAltName=DNS:app.example.com \
+        -keyout /tmp/visitors/key.pem -out /tmp/visitors/cert.pem 2> /dev/null
+    export CURL_CA_BUNDLE=/tmp/visitors/cert.pem
+    cat > /tmp/visitors/server.py << 'EOT'
+import http.server, ssl, threading
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        port = self.server.server_port
+        if port == 8099: open("/tmp/visitors/calls", "a").write(self.path + "\n")
+        self.send_response(301 if port == 80 else 200)
+        if port == 80: self.send_header("Location", "https://app.example.com" + self.path)
+        self.send_header("Content-Length", "0"); self.end_headers()
+servers = [http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler) for port in (80, 8099, 443)]
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("/tmp/visitors/cert.pem", "/tmp/visitors/key.pem")
+servers[2].socket = context.wrap_socket(servers[2].socket, server_side=True)
+for server in servers[:2]: threading.Thread(target=server.serve_forever).start()
+servers[2].serve_forever()
+EOT
+    touch /tmp/visitors/calls
+    systemd-run -q --collect --unit ptk-visitors python3 /tmp/visitors/server.py
+    wait_for 20 curl -fsS https://app.example.com/
+}
+calls() { grep -c "$1" /tmp/visitors/calls || true; }
+# shellcheck disable=SC2329 # the traps call it
+clean_visitors() {
+    systemctl stop ptk-visitors
+    rm -rf /tmp/visitors /etc/letsencrypt
+    hosts=$(grep -v app.example.com /etc/hosts)
+    echo "$hosts" > /etc/hosts
+}
+
+# The real restic, which is not in the packages of every test machine
+restic_from_image() {
+    docker create --name ptk-restic-binary restic/restic:0.20.0 > /dev/null
+    docker cp -q ptk-restic-binary:/usr/bin/restic /usr/bin/restic
+    docker rm ptk-restic-binary > /dev/null
+}
+
+# checked <expected exit code> <name>: what production-check.sh prints
+checked() {
+    local out code=0
+    out=$("$BY_HAND/linux/production-check.sh" "$2" https://app.example.com/health 2>&1) || code=$?
+    [ "$code" -eq "$1" ] || die "exit code $code instead of $1: $out"
+    echo "$out"
+}
+# has_line <output> <line>...
+has_line() {
+    local out=$1 line
+    shift
+    for line in "$@"; do [[ "$out" == *"$line"* ]] || die "'$line' is not in: $out"; done
+}
+# What is left to fix on a test machine does not come from the application: the clock belongs to the computer around it, and so does the disk.
+# only_the_machine <output> [what else may be left]
+only_the_machine() {
+    local left
+    left=$(grep '^  FIX' <<< "$1" | grep -v "The clock is not\\|The disk of\\|${2:-The clock is not}" || true)
+    [ -z "$left" ] || die "the page is done, and this is left: $left"
+}
+
 test_by_hand_linux() {
-    trap 'set +e; systemctl disable --now my-app my-app-backup.timer; rm -rf /etc/systemd/system/my-app* /opt/my-app /etc/my-app-backup /var/lib/my-app /tmp/publish /tmp/restored /mnt/ptk-repository /usr/bin/restic; systemctl daemon-reload; userdel my-app' EXIT
+    trap 'set +e; systemctl disable --now my-app my-app-backup.timer; rm -rf /etc/systemd/system/my-app* /opt/my-app /etc/my-app-backup /var/lib/my-app /tmp/publish /tmp/restored /mnt/ptk-repository /usr/bin/restic /tmp/other-computer /etc/ssh/sshd_config.d/00-hardening.conf /etc/apt/apt.conf.d/20auto-upgrades; systemctl daemon-reload; systemctl stop "$ssh"; clean_visitors; userdel my-app' EXIT
+    ssh=sshd # the trap needs it also after the end of this function
+    [ ! -e /etc/debian_version ] || ssh=ssh
     local version RAN=() out update=("$BY_HAND/linux/update.sh" my-app)
     local address=http://127.0.0.1:8080/health
     # publish <version>: what a person has built and copied to the server
@@ -745,6 +813,7 @@ EOT
     edit() {
         case "$1" in
             */my-app.env) grep -q SECRET "$1" || echo SECRET=from-the-file >> "$1" ;;
+            */my-app-backup.service) sed -i 's|^#\(ExecStartPost=.*\) https://.*|\1 http://127.0.0.1:8099/alive|' "$1" ;;
             */my-app.service) sed -i 's|^ExecStart=.*|ExecStart=/usr/bin/python3 server.py|' "$1" ;;
             */restic.env) printf '%s\n' RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x > "$1" ;;
         esac
@@ -822,19 +891,94 @@ EOT
     wait_for 20 curl -fsS http://127.0.0.1:8080/
 
     # The real restic, with a folder in the place of the storage
-    docker create --name ptk-restic-binary restic/restic:0.20.0 > /dev/null
-    docker cp -q ptk-restic-binary:/usr/bin/restic /usr/bin/restic
-    docker rm ptk-restic-binary > /dev/null
+    restic_from_image
     section linux.md 7
     expect "Result=success" systemctl show -p Result my-app-backup.service
     expect "my-app-backup.timer" systemctl list-timers --no-pager
     systemctl start my-app-backup || die "the second run fails: $(log my-app-backup)"
     RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x restic restore latest --target /tmp/restored > /dev/null
     cmp /var/lib/my-app/marker /tmp/restored/var/lib/my-app/marker || die "the restored data is different"
+    # The page after this one, with the application that runs now
+    go_live() {
+        local RAN=() out before
+        # What a test machine cannot do: install packages, and change the firewall of the computer around it
+        # shellcheck disable=SC2329 # the commands of the page call them
+        {
+            dnf() { [[ "$*" =~ ^install\ -y\ (dnf-automatic|firewalld)$ ]] || die "dnf $*"; }
+            ufw() { [[ "$*" =~ ^(allow\ (OpenSSH|80/tcp|443/tcp)|--force\ enable)$ ]] || die "ufw $*"; }
+            firewall-cmd() { [[ "$*" =~ ^(--permanent\ --add-service=http\ --add-service=https|--reload)$ ]] || die "firewall-cmd $*"; }
+        }
+        visitors 5
+        systemctl start "$ssh"
+        rm -rf /var/log/journal
+        out=$(checked 1 my-app)
+        has_line "$out" "FIX   Security updates are not installed by themselves" "FIX   The logs are gone after a restart" "FIX   The certificate ends within 14 days" \
+            "LOOK  Nobody gets a message when my-app-backup does not run any more"
+        section go-live-linux.md 1 "/enable --now firewalld/d"
+        expect "passwordauthentication no" sshd -T
+        expect "permitrootlogin no" sshd -T
+        section go-live-linux.md 2
+        [ "$(calls /alive)" -eq 1 ] || die "the monitoring got $(calls /alive) calls after one backup"
+        mkdir /tmp/other-computer
+        cp /etc/my-app-backup/restic.env /tmp/other-computer/
+        before=$PWD
+        cd /tmp/other-computer
+        section go-live-linux.md 3
+        cmp /var/lib/my-app/marker restored/var/lib/my-app/marker || die "the restored data is different"
+        [ -f restored/opt/my-app/my-app.env ] || die "the passwords are not where the page says"
+        cd "$before"
+        unset RESTIC_REPOSITORY RESTIC_PASSWORD
+        out=$(section go-live-linux.md 4 2>&1) || true
+        RAN+=(4)
+        has_line "$out" "FIX   The certificate ends within 14 days"
+        visitors 90
+        out=$("$BY_HAND/linux/production-check.sh" my-app https://app.example.com/health 2>&1) || true
+        only_the_machine "$out"
+        has_line "$out" "ok    It runs" "ok    It starts with the server" "ok    Each version has a folder of its own" "ok    No secret in the service file" \
+            "ok    Only root can read /opt/my-app/my-app.env" "ok    It runs as the account my-app" "ok    It listens only on this server" "ok    It has few rights" \
+            "ok    https://app.example.com/health answers, with a certificate that is accepted" "ok    The certificate is good for more than 14 days" \
+            "ok    http://app.example.com leads to HTTPS" "ok    The backup ran without an error the last time" "ok    The backup reports to your monitoring" \
+            "ok    SSH accepts no passwords" " to look at."
+        every_section_ran go-live-linux.md
+    }
+    go_live
+    # The public address does not work from here, but the proxy on this server does
+    hosts=$(sed 's/^127.0.0.1 app.example.com/127.0.0.2 app.example.com/' /etc/hosts)
+    echo "$hosts" > /etc/hosts
+    out=$("$BY_HAND/linux/production-check.sh" my-app https://app.example.com/health 2>&1) || true
+    has_line "$out" "LOOK  https://app.example.com/health does not work from here: curl:" "ok    https://app.example.com/health answers on this server" \
+        "ok    The certificate is good for more than 14 days" "ok    http://app.example.com leads to HTTPS"
+    hosts=$(sed 's/^127.0.0.2 app.example.com/127.0.0.1 app.example.com/' /etc/hosts)
+    echo "$hosts" > /etc/hosts
+    # What somebody can do wrong, and that no password is printed
+    chmod 644 /opt/my-app/my-app.env
+    mkdir -p /etc/systemd/system/my-app.service.d /etc/letsencrypt/live/app.example.com
+    printf '%s\n' '[Service]' 'User=' 'ProtectSystem=no' 'CapabilityBoundingSet=~' 'SystemCallFilter=' 'Environment=COLOR=red "API_TOKEN=do not print" DB_PASSWORD_FILE=/x' > /etc/systemd/system/my-app.service.d/test.conf
+    systemctl daemon-reload
+    systemctl disable -q my-app
+    systemctl stop my-app my-app-backup.timer ptk-visitors
+    out=$(checked 1 my-app)
+    has_line "$out" "FIX   It does not run" "every user of the server can read them in the service file: API_TOKEN" "FIX   Other users can read /opt/my-app/my-app.env" \
+        "FIX   It runs as root" "FIX   https://app.example.com/health does not work" "FIX   The backup is not scheduled"
+    [[ "$out" != *"do not print"* && "$out" != *from-the-file* && "$out" != *DB_PASSWORD_FILE* ]] || die "it prints too much: $out"
+    rm -r /etc/systemd/system/my-app.service.d
+    sed -i 's|http://127.0.0.1:8099/alive|https://hc-ping.com/YOUR-ID|' /etc/systemd/system/my-app-backup.service
+    systemctl daemon-reload
+    chmod 600 /opt/my-app/my-app.env
+    systemctl enable -q --now my-app my-app-backup.timer
+    visitors 90
+    out=$(checked 1 my-app)
+    has_line "$out" "FIX   Nothing renews the certificate" "LOOK  Nobody gets a message when my-app-backup does not run any more" # the address is still the example
+    refuse 2 "is not an address that starts with https://" "$BY_HAND/linux/production-check.sh" my-app http://app.example.com
+    refuse 2 "needs a name and the address" "$BY_HAND/linux/production-check.sh" my-app
+    refuse 2 "There is neither" "$BY_HAND/linux/production-check.sh" ptk-nosuch https://app.example.com
+    refuse 2 "is not a name" "$BY_HAND/linux/production-check.sh" ../x https://app.example.com
+
     # A place that is gone is an error, and not a new and empty repository
     mv /mnt/ptk-repository /mnt/ptk-away
     ! systemctl start my-app-backup 2> /dev/null || die "a backup without its place counts as good"
     [ ! -e /mnt/ptk-repository ] || die "it has created a new place"
+    [ "$(calls /alive)" -eq 1 ] || die "the monitoring hears of a success after a backup that failed"
     rm -rf /mnt/ptk-away
 
     section linux.md 9
@@ -844,7 +988,7 @@ EOT
 }
 
 test_by_hand_docker() {
-    trap 'set +e; cd /; docker rm -f ptk-other; docker compose -p my-app down -v; systemctl disable --now my-app-backup.timer; rm -rf /etc/systemd/system/my-app-backup* /opt/my-app /var/backups/my-app; systemctl daemon-reload; docker rmi $(docker images -q ghcr.io/me/my-app)' EXIT
+    trap 'set +e; cd /; docker rm -f ptk-other; docker compose -p my-app down -v; docker compose -p ptk-loose down -v; docker rmi ptk/loose:latest; clean_visitors; systemctl disable --now my-app-backup.timer my-app-offsite.timer; rm -rf /etc/systemd/system/my-app-* /opt/my-app /opt/ptk-loose /var/backups/my-app /etc/my-app-offsite /mnt/ptk-repository /tmp/restored /usr/bin/restic; systemctl daemon-reload; docker rmi $(docker images -q ghcr.io/me/my-app)' EXIT
     local version RAN=() out image=ghcr.io/me/my-app update=("$BY_HAND/docker/update.sh" /opt/my-app)
     # An application with a data folder of its own and a health check. In 9.0.0, the check never succeeds.
     # Nobody knows about 9.1.0 for a long time.
@@ -858,7 +1002,13 @@ HEALTHCHECK --interval=$([ "$version" == 9.1.0 ] && echo 600 || echo 1)s --retri
 EOT
     done
     # shellcheck disable=SC2329 # sudoedit calls it
-    edit() { [[ "$1" != *.env ]] || grep -q SECRET "$1" || echo "SECRET='from \$the #file'" >> "$1"; }
+    edit() {
+        case "$1" in
+            */restic.env) printf '%s\n' RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x > "$1" ;;
+            *.env) grep -q SECRET "$1" || echo "SECRET='from \$the #file'" >> "$1" ;;
+        esac
+    }
+    restic_from_image
     section docker.md 2
     section docker.md 2
     [ "$(stat -c '%U %a' /opt/my-app/my-app.env)" == "root 600" ] || die "others can read the passwords"
@@ -961,7 +1111,33 @@ EOT
     [ ! -e /var/backups/my-app/data-old.tar.gz ] || die "the old one is still there"
     ! docker volume inspect ptk_nosuch > /dev/null 2>&1 || die "it has created a volume"
 
-    section docker.md 8
+    # The copy in another place, and the check
+    section docker.md 7
+    expect "Result=success" systemctl show -p Result my-app-offsite.service
+    RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x restic restore latest --target /tmp/restored > /dev/null
+    expect ./marker tar -tzf "$(find /tmp/restored/var/backups/my-app -name 'data-*.tar.gz' | sort | tail -n 1)"
+    [ -f /tmp/restored/opt/my-app/my-app.env ] && [ -f /tmp/restored/opt/my-app/compose.yaml ] || die "the passwords or compose.yaml are not in the copy"
+    visitors 90
+    out=$("$BY_HAND/linux/production-check.sh" my-app https://app.example.com/health 2>&1) || true
+    only_the_machine "$out" 'The logs are gone\|Security updates\|SSH accepts' # step 1 of the next page repairs these
+    has_line "$out" "ok    Docker starts with the server" "ok    my-app-app-1 comes back after a crash" "ok    my-app-app-1 is healthy" "ok    ghcr.io/me/my-app:1.1.0 is a fixed version" \
+        "ok    No secret in compose.yaml" "ok    Only root can read /opt/my-app/my-app.env" "ok    my-app-app-1 has no special rights of root" "ok    my-app-app-1 cannot change its own files" \
+        "ok    https://app.example.com/health answers" "ok    The copy on this server ran" "ok    The copy in another place ran" \
+        "LOOK  Nobody gets a message when my-app-offsite does not run any more"
+    # An application without any of this
+    mkdir -p /opt/ptk-loose
+    docker tag nginx:1.31-alpine ptk/loose:latest
+    printf '%s\n' 'services:' '  web:' '    image: ptk/loose:latest' '    ports: ["18090:80"]' '    environment:' '      DB_PASSWORD: do-not-print' '      API_TOKEN: ${TOKEN:-}' '  prepare:' '    image: alpine:3.25' '    command: [sh, -c, exit 0]' '  broken:' '    image: alpine:3.25' '    command: [sh, -c, exit 1]' > /opt/ptk-loose/compose.yaml
+    docker compose -f /opt/ptk-loose/compose.yaml -p ptk-loose up -d > /dev/null 2>&1
+    wait_for 20 bash -c '[ "$(docker ps -aq --filter label=com.docker.compose.project=ptk-loose --filter status=exited | wc -l)" -eq 2 ]'
+    out=$(checked 1 ptk-loose)
+    has_line "$out" "LOOK  ptk-loose-prepare-1 has ended without an error" "FIX   ptk-loose-broken-1 is exited" "FIX   ptk-loose-web-1 does not come back after a restart" "FIX   ptk-loose-web-1 has no health check" "FIX   ptk/loose:latest is no fixed version" \
+        "These look like secrets in /opt/ptk-loose/compose.yaml: DB_PASSWORD" "FIX   ptk-loose-web-1 runs as root" "LOOK  There is no job named ptk-loose-backup"
+    [[ "$out" != *do-not-print* && "$out" != *API_TOKEN* ]] || die "it prints too much: $out"
+    docker compose -p ptk-loose down > /dev/null 2>&1
+    has_line "$(checked 1 ptk-loose)" "FIX   None of its containers runs"
+
+    section docker.md 9
     [ -z "$(docker ps -aq --filter label=com.docker.compose.project=my-app)" ] || die "it is still there"
     docker volume inspect my-app_data > /dev/null || die "the data is gone"
     every_section_ran docker.md
