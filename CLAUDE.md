@@ -6,8 +6,9 @@
 review questions. This file holds only what Claude Code needs on top of them.
 
 Scripts, a Helm chart, tested parts and guides that bring an application into production on Linux, Windows, Docker or
-Kubernetes, add AI features to it, and let coding agents work on it. People who have permission (`LICENSE`) copy from it into their
-own repositories, so everything here has to run once its placeholders are filled in, and explain itself. The guides are also published as a website.
+Kubernetes, add AI features to it, and let coding agents work on it. Others copy from it into their own repositories, which the license allows
+(PolyForm Shield, `LICENSE`), so everything here has to run once its placeholders are filled in, and explain itself. The guides are also
+published as a website.
 
 ## Where to work
 

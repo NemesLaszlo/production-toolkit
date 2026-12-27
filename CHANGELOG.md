@@ -4,6 +4,8 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 
 ## 2026-12-27
 
+- The [license](LICENSE) is PolyForm Shield 1.0.0, and no longer "all rights reserved". Everybody may use, copy and change the toolkit for free, also at
+  work, but not to make a product that competes with it.
 - [Kubernetes by hand](docs/by-hand/kubernetes.md): the chart and the files for the cluster step by step, with a `values.yaml` for production in
   [`by-hand/kubernetes`](by-hand/kubernetes/values.yaml). A test follows the page in a cluster, up to a request over HTTPS.
 

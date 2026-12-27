@@ -340,7 +340,7 @@ ${sidebar(current)}
 <div class="backdrop" data-menu hidden></div>
 <main id="content">
 ${main}
-<footer class="foot"><p>${NAME}, <a href="${REPO}/blob/main/LICENSE">© 2026 László Nemes, all rights reserved</a></p><p><a href="${REPO}/issues">Report a problem</a></p></footer>
+<footer class="foot"><p>${NAME}, <a href="${REPO}/blob/main/LICENSE">© 2026 László Nemes, PolyForm Shield license</a></p><p><a href="${REPO}/issues">Report a problem</a></p></footer>
 </main>
 <aside class="toc" aria-label="On this page">${toc ? `<p>On this page</p><ul>${toc}</ul>` : ''}</aside>
 </div>

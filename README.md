@@ -7,7 +7,7 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 
 [![CI](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml/badge.svg)](https://github.com/NemesLaszlo/production-toolkit/actions/workflows/codeql.yml)
-[![License: all rights reserved](https://img.shields.io/badge/license-all_rights_reserved-0b5a4c)](LICENSE)
+[![License: PolyForm Shield 1.0.0](https://img.shields.io/badge/license-PolyForm_Shield_1.0.0-0b5a4c)](LICENSE)
 
 **[Read the documentation as a website](https://nemeslaszlo.github.io/production-toolkit/)**, with search.
 
@@ -234,6 +234,12 @@ Bug reports and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## License
 
-© 2026 László Nemes, [all rights reserved](LICENSE). Everybody can read this repository and learn from it. To use, copy or change
-something, you need permission: [open an issue](https://github.com/NemesLaszlo/production-toolkit/issues) and say what you want to
-use and where. When a guide says "copy", it speaks to people who have this permission.
+© 2026 László Nemes, [PolyForm Shield 1.0.0](LICENSE). In short, and only the license itself counts:
+
+- **You may use, copy and change everything here for free**, also at work, and to run applications that you sell.
+- **You may not make a product out of it that competes with this toolkit**, not even a free one.
+- **When you pass parts of it on to others**, give them the address of the license, https://polyformproject.org/licenses/shield/1.0.0, and the line
+  that starts with `Required Notice:` in [`LICENSE`](LICENSE).
+
+This is not an open source license as the Open Source Initiative defines it. For anything else,
+[ask](https://github.com/NemesLaszlo/production-toolkit/issues).
