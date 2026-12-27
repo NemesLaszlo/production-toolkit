@@ -24,7 +24,7 @@ A file without a folder is in the same folder as the file named before it in tha
 | Proxies, several servers, deploy scripts | `reverse-proxy/`, `pipeline/` | `docs/reverse-proxy.md`, `docs/production/several-servers.md` | `tests/reverse-proxy.sh`, `tests/rollout.sh`; IIS and `pipeline/deploy.ps1` in the pipeline, `pipeline/deploy.sh` in `tests/linux/run-in-docker.sh` |
 | AI features | `ai/` | `docs/ai/README.md` | `ai/dotnet/AiParts.Tests`, `tests/ai/jobs.sh`, `tests/ai/search_test.py` |
 | The skeleton for coding agents in other repositories | `agents/` | `docs/ai/coding-agents.md` | `tests/ai/factory.sh`; the workflows only by actionlint in the pipeline |
-| A guide step by step, without `service.conf` | `docs/by-hand/`, `by-hand/` | the page next to it in `docs/deploy/` | `test_by_hand_*` in `tests/linux/services.sh`, `tests/windows/ByHand.Tests.ps1` in the pipeline. They run the commands of the page |
+| A guide step by step, without `service.conf` | `docs/by-hand/`, `by-hand/` | the page next to it in `docs/deploy/` | `test_by_hand_*` in `tests/linux/services.sh`, `tests/windows/ByHand.Tests.ps1` and `tests/by-hand-kubernetes.sh` in the pipeline. They run the commands of the page |
 | A guide or a diagram | `docs/` | the guide next to it | `npm --prefix site run build`, which finds broken links between the pages; the pipeline checks the others |
 | The website | `site/` | the comments in `site/build.mjs` | the same build, and a look at `npm --prefix site run preview` |
 

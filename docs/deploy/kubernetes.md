@@ -3,6 +3,8 @@
 Your image runs in a cluster, in several copies. One command checks everything first, waits until the new version works, and
 brings the old one back when it does not. About 30 minutes, with a cluster that exists.
 
+To do and see each step yourself, with `helm` and ready files: [step by step](../by-hand/kubernetes.md).
+
 **You need** a cluster with Kubernetes 1.35 or later, `kubectl` that is signed in to it, `helm` 3 or 4, and an image in a
 registry: [Docker image](docker-image.md), steps 1 to 4. On Windows, run the script in Git Bash. For one server,
 [Docker without Kubernetes](docker-image.md#5-run-it-on-a-server) is less work.

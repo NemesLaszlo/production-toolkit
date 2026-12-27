@@ -19,6 +19,7 @@ The tests install real services. Run them in containers or on a machine for test
 | `bash tests/kubernetes-deploy.sh` | Bash |
 | `bash tests/helm.sh` | Helm and Docker |
 | `bash tests/helm-install.sh` | Helm and a [kind](https://kind.sigs.k8s.io) cluster |
+| `bash tests/by-hand-kubernetes.sh` | Docker, Helm 4 and a new kind cluster. Runs the commands of [Kubernetes by hand](docs/by-hand/kubernetes.md) |
 | `bash tests/reverse-proxy.sh` | Docker and openssl |
 | `bash tests/rollout.sh` | Bash |
 | `dotnet run --project ai/dotnet/AiParts.Tests` | .NET 10 |

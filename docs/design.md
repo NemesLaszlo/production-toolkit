@@ -120,6 +120,7 @@ servers, no certificates, no monitoring. For each there are good tools, and they
 | `tests/docker-images.sh` | Docker | [`docker/`](../docker/README.md): builds every Dockerfile with a small application, checks it, and publishes to a registry of its own |
 | `tests/kubernetes-deploy.sh` | Bash | What `kubernetes/deploy.sh` refuses, asks and prints, without a cluster |
 | `tests/helm.sh`, `tests/helm-install.sh` | Helm, a kind cluster | [The chart](kubernetes.md#tests) |
+| `tests/by-hand-kubernetes.sh` | A kind cluster | The commands of [Kubernetes by hand](by-hand/kubernetes.md), taken from the page: Gateway, installation, an update without a gap, a version that does not start |
 | `tests/reverse-proxy.sh` | Docker and openssl | [nginx and Apache](reverse-proxy.md#tests), and HAProxy in front of two servers that stop one after the other |
 | `ai/dotnet/AiParts.Tests` | .NET 10 | [The parts for AI features](ai/README.md), with a small server that answers like the model |
 | `tests/ai/search_test.py` | Python, and Microsoft's description of the API | [The search templates](ai/rag.md) and `search.py`, with a small server that answers like the service |

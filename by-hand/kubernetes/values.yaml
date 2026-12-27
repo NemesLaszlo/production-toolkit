@@ -1,0 +1,53 @@
+# Settings for your application in Kubernetes, ready for production: three to ten copies, updates without a gap, few rights, a
+# closed network, and HTTPS through the Gateway of the cluster. The guide: docs/by-hand/kubernetes.md
+#
+# Change the lines with CHANGE. The rest can stay. No passwords in here: they are in the Secret "my-app".
+# Everything else that is possible: helm/service/values.yaml
+
+image:
+  repository: ghcr.io/me/my-app # CHANGE: your image
+  tag: "1.0.0" # CHANGE: its version. For an update, only this line changes
+#imagePullSecrets: [registry] # for a private registry
+
+containerPort: 8080 # CHANGE: the port of your application in the container
+
+probes:
+  readinessPath: /health # CHANGE: can it take requests? May ask the database. While the answer is no, the copy gets none
+  livenessPath: /health # CHANGE: does it hang? Must not ask the database: without an answer, the copy is restarted
+
+env: # CHANGE: your settings
+  - name: LOG_LEVEL
+    value: info
+envFromSecrets: [my-app]
+
+# What people type into the browser. The Gateway needs a listener for this name: kubernetes/gateway/gateway.yaml
+httpRoute:
+  enabled: true
+  parentRefs: [{ name: public, namespace: gateways }]
+  hostnames: [app.example.com] # CHANGE: your name
+
+# Three copies at least: one can be updated while another one fails, and the third still works. With more work, there are more.
+# Counting the work needs the metrics server, which most clusters have. Without it, there are always three.
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+
+# For each copy. Look at "kubectl top pod" after some days, and correct them.
+resources:
+  requests: { cpu: 100m, memory: 256Mi } # CHANGE: what it needs on a normal day
+  limits: { memory: 512Mi } # CHANGE: with more, it is stopped and started again
+
+# The namespace is closed. This opens only what the application needs.
+networkPolicy:
+  enabled: true
+  allowFrom: # who may connect: the proxies of the Gateway, which Envoy Gateway runs in this namespace
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+  restrictEgress: true
+  egress: [] # CHANGE: what it connects to, such as its database. Then remove the brackets:
+  #  - to: [{ ipBlock: { cidr: 10.0.0.5/32 } }]
+  #    ports: [{ protocol: TCP, port: 5432 }]
+
+# The file system is read-only. These folders are writable, and empty in every new copy.
+writablePaths: [/tmp]

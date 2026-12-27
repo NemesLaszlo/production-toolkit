@@ -28,6 +28,7 @@ const groups = [
   { title: 'Step by step', icon: 'terminal', lead: 'You take a ready file or a small script for each step, and see what happens.', pages: [
     ['docs/by-hand/linux.md', 'by-hand/linux', 'Linux service by hand', 'systemd, update, backup'],
     ['docs/by-hand/docker.md', 'by-hand/docker', 'Docker by hand', 'Image, Compose, backup'],
+    ['docs/by-hand/kubernetes.md', 'by-hand/kubernetes', 'Kubernetes by hand', 'Several copies, HTTPS'],
     ['docs/by-hand/https.md', 'by-hand/https', 'HTTPS by hand', 'nginx and a certificate'],
     ['docs/by-hand/https-apache.md', 'by-hand/https-apache', 'HTTPS with Apache', 'When Apache already runs'],
     ['docs/by-hand/iis.md', 'by-hand/iis', 'IIS by hand', 'Site, certificate, update'],
@@ -375,7 +376,7 @@ function homePage() {
   const ways = [
     ['by-hand/linux', 'Deploy on Linux', 'Any program, as a systemd service, step by step'],
     ['by-hand/docker', 'Deploy with Docker', 'Build an image, check it, run it on a server'],
-    ['deploy/kubernetes', 'Deploy to Kubernetes', 'One command that checks, installs and goes back'],
+    ['by-hand/kubernetes', 'Deploy to Kubernetes', 'Several copies and HTTPS, with ready files'],
     ['by-hand/iis', 'Deploy to IIS', 'ASP.NET Core or a static site, with HTTPS'],
     ['by-hand/windows-service', 'Deploy on Windows', 'Any other program, as a service'],
     ['production', 'Ready for real users', 'Backup, monitoring, several servers, company networks'],
