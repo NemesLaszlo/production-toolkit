@@ -317,7 +317,7 @@ Start-Sleep 1000
 
     It 'removes everything when the first installation fails, and says how the profile goes' {
         $null = New-App 'ptk-first' @() '"I am broken"; exit 5'
-        Install-App 'ptk-first' 1 | Should -BeLike "*I am broken*until the next restart*LocalPath -eq 'C:\Users\ptk-first*' | Remove-CimInstance*It was removed again*"
+        Install-App 'ptk-first' 1 | Should -BeLike "*I am broken*LocalPath -eq 'C:\Users\ptk-first*' | Remove-CimInstance*after the next restart*It was removed again*"
         Get-ServiceTask 'ptk-first' | Should -BeNullOrEmpty
         Test-Path (Get-InstallFolder 'ptk-first') | Should -BeFalse
         Get-OwnSid 'ptk-first' | Should -BeNullOrEmpty

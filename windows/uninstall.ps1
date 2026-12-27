@@ -73,7 +73,7 @@ try {
 
     Write-Host "$Name was removed. Its data was not deleted. When you are sure, delete what is left with:"
     foreach ($path in $plan.WritablePaths) { Write-Host "  Remove-Item -Recurse `"$path`"" }
-    if ($rest) { Write-Host "  $(Get-ProfileCommand $rest)   # after the next restart, because Windows can keep it open until then" }
+    if ($rest) { Write-Host "  $rest" }
     if ($volumes) { Write-Host "  docker volume rm $($volumes -join ' ')" }
     if ($plan.Image) { Write-Host "  docker rmi $($plan.Image)" }
     if (Test-Path -LiteralPath (Get-InstallFolder $Name)) {
