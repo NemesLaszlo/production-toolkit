@@ -715,6 +715,14 @@ Describe 'Scripts' {
         }
     }
 
+    # The pipeline runs these files tag by tag. A test without one of its tags would never run, and nobody would notice.
+    It 'have a tag that the pipeline runs: <_>' -ForEach 'Services', 'ByHand' {
+        $parts = [regex]::Match((Read-File "$repo\.github\workflows\ci.yml"), '(?m)^ +part: \[(.+)\]').Groups[1].Value -split ', *'
+        $groups = @([regex]::Matches((Read-File "$PSScriptRoot\$_.Tests.ps1"), "(?m)^Describe '([^']+)'(?: -Tag (\w+))? \{"))
+        $groups.Count | Should -BeGreaterThan 1
+        foreach ($group in $groups) { $group.Groups[2].Value | Should -BeIn $parts -Because $group.Groups[1].Value }
+    }
+
     # ByHand.Tests.ps1 runs them, but only on the build machine.
     It 'are written without a mistake in docs/by-hand/<_>, and a test runs them' -ForEach 'iis.md', 'windows-service.md', 'go-live-windows.md' {
         . "$PSScriptRoot\guide.ps1"

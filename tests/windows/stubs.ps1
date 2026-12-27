@@ -121,6 +121,7 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [hashtable]$Environmen
                     'list apppool *:processModel.userName' { $look.User }
                     'list site *:logFile.directory' { '%SystemDrive%\inetpub\logs\LogFiles' }
                     'list site *:bindings' { 'http/*:80:app.example.test,https/*:443:app.example.test' }
+                    'list apppool */processModel.userName:*' { if ($look.User -and "$Arguments" -like "*:$($look.User) /text:name") { 'web' } }
                     'list app /app.name:web/ *' { 'web' }
                     'list app /app.name:both/ *' { 'shared' }
                     'list app /apppool.name:web *' { 'web/' }

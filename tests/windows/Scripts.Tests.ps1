@@ -394,6 +394,9 @@ Describe 'By hand' {
             Write-Stub 'other.look' (ConvertTo-Json @{ StartName = ".\$env:USERNAME" })
             Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike "*$account also runs the service other.*"
             Remove-Item "$stubs\other.*"
+            Write-Stub 'web.look' (ConvertTo-Json @{ Identity = 'SpecificUser'; User = $account })
+            Invoke-ByHand 'register-task.ps1' @('own', "$folder\start.cmd") 2 | Should -BeLike "*$account also runs the application pool web.*"
+            Remove-Stub 'web.look'
             Get-PasswordSet | Should -BeExactly $before
             Wait-Version '1.0.0'
 
