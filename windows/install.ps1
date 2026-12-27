@@ -144,7 +144,7 @@ function Get-Trigger($Plan) {
     }
 }
 
-function Register-Task($Plan, [string]$Sid) {
+function Register-Task($Plan, [string]$Sid, [pscredential]$Credential) {
     $script = Join-Path (Get-InstallFolder $Plan.Name) 'run.ps1'
     # The defaults of a task are made for small chores: they stop it after three days and on battery power, and give it a
     # low priority for processor and disk.
@@ -168,7 +168,7 @@ function Register-Task($Plan, [string]$Sid) {
     $null = Register-ScheduledTask @task
 }
 
-function Set-NativeService($Plan) {
+function Set-NativeService($Plan, [pscredential]$Credential) {
     $command = ConvertTo-CommandLine (@($Plan.Program) + $Plan.Arguments)
     # Without quotes around a path with spaces, Windows would try C:\Program.exe first.
     if (-not $command.StartsWith('"')) { $command = '"' + $Plan.Program + '"' + $command.Substring($Plan.Program.Length) }
@@ -267,7 +267,7 @@ function Wait-Ready($Plan) {
     return $reason
 }
 
-function Install-Plan($Plan) {
+function Install-Plan($Plan, [pscredential]$Credential) {
     if ($Plan.Type -eq 'iis') {
         Initialize-Folder $Plan ''
         Write-Plan $Plan
@@ -277,7 +277,7 @@ function Install-Plan($Plan) {
     }
     $sid = ''
     if ($Plan.Native) {
-        Set-NativeService $Plan # Windows knows the name of its account only now
+        Set-NativeService $Plan $Credential # Windows knows the name of its account only now
         Initialize-Folder $Plan (Get-AccountSid $Plan.Account)
     } else {
         $sid = Get-AccountSid $Plan.Account
@@ -286,7 +286,7 @@ function Install-Plan($Plan) {
     Write-Plan $Plan
     # It starts with Start-Installed, and not already with the trigger of the next minute.
     if (-not $Plan.Native -and -not $Plan.Schedule) { [System.IO.File]::WriteAllText((Get-RequestFile $Plan.Name), 'stop') }
-    if (-not $Plan.Native) { Register-Task $Plan $sid }
+    if (-not $Plan.Native) { Register-Task $Plan $sid $Credential }
 }
 
 function Uninstall-Plan($Plan) {
@@ -302,7 +302,7 @@ function Uninstall-Plan($Plan) {
 }
 
 # Every step is tried, whatever happened to the one before.
-function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [DateTime]$Since) {
+function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [DateTime]$Since, [pscredential]$Credential) {
     Write-Host "ERROR: $($Plan.Name) did not come up: $Reason."
     try {
         if ($Plan.Type -eq 'iis') {
@@ -338,7 +338,7 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     Write-Host 'Putting the previous version back'
     try {
         Revoke-Access $Plan $Old
-        Install-Plan $Old
+        Install-Plan $Old $Credential
     } catch {
         Write-Host "  This did not work completely: $($_.Exception.Message)"
         $result = 'failed, and the previous version did not come back completely'
@@ -354,7 +354,7 @@ function Restore-Previous($Plan, $Old, [bool]$WasRunning, [string]$Reason, [Date
     Write-History $Plan $result
 }
 
-function Install-Service($Plan, $Old, [bool]$WasRunning) {
+function Install-Service($Plan, $Old, [bool]$WasRunning, [pscredential]$Credential) {
     $started = [DateTime]::Now
     $reason = 'the installation was interrupted'
     try {
@@ -369,7 +369,7 @@ function Install-Service($Plan, $Old, [bool]$WasRunning) {
             [System.IO.File]::WriteAllText((Get-UnfinishedFile $Plan.Name), '')
             Protect-Folder $Plan
         }
-        Install-Plan $Plan
+        Install-Plan $Plan $Credential
         if ($Plan.Schedule) { $reason = '' } else {
             Start-Installed $Plan
             $reason = Wait-Ready $Plan
@@ -379,7 +379,7 @@ function Install-Service($Plan, $Old, [bool]$WasRunning) {
         $reason = $_.Exception.Message
     } finally {
         # Also runs after Ctrl+C.
-        if ($reason) { Restore-Previous $Plan $Old $WasRunning $reason $started }
+        if ($reason) { Restore-Previous $Plan $Old $WasRunning $reason $started $Credential }
     }
     return -not $reason
 }
@@ -457,7 +457,7 @@ try {
             Stop-Check "The first installation of $($plan.Name) did not come to its end, and a part of it is still there. Remove that first: $ToolkitCommand uninstall $($plan.Name)"
         }
         Assert-Installed $plan $old
-        Assert-Account $plan $old
+        Assert-Account $plan $old $Credential
         Assert-NoLink $plan
         Assert-FolderSafety $plan
         Assert-SecretAccess $plan
@@ -480,7 +480,7 @@ try {
         exit 2
     }
 
-    if (-not (Install-Service $plan $old $wasRunning)) { exit 1 }
+    if (-not (Install-Service $plan $old $wasRunning $Credential)) { exit 1 }
     Write-History $plan 'installed'
     Show-Result $plan
     exit 0

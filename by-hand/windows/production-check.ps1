@@ -86,10 +86,18 @@ function Test-ProgramPort([int[]]$Ports) {
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
-# A Windows service. This function, and the two below for a task and a site, return the folders of the application, for the disks they are on.
+# A Windows service
 # ----------------------------------------------------------------------------------------------------------------------
 
-function Test-WindowsService($Service) {
+# The folder of the application: above its versions, or the one of its program
+function Get-ServiceFolder([string]$Path) {
+    $release = Get-ServiceRelease $Path
+    if ($release) { return Split-Path $release.Releases -Parent }
+    $program = if (-not (Test-MissingQuote $Path)) { Get-ServiceProgram $Path }
+    if ($program) { return Split-Path $program -Parent }
+}
+
+function Test-WindowsService([string]$Name, $Service, [string]$Folder, [string]$Port) {
     $guide = 'docs/by-hand/windows-service.md'
     $key = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
     if ($Service.State -eq 'Running') { Write-Ok 'It runs' }
@@ -121,32 +129,29 @@ function Test-WindowsService($Service) {
     $release = Get-ServiceRelease $Service.PathName
     if ($release) {
         Write-Ok "Each version has a folder of its own, so going back is possible. It runs $($release.Version)"
-        $folder = Split-Path $release.Releases -Parent
-        Test-Folder $folder, (Join-Path $release.Releases $release.Version), $program
-        Test-ProgramReader $folder (Join-Path $release.Releases $release.Version) $account
+        Test-Folder $Folder, (Join-Path $release.Releases $release.Version), $program
+        Test-ProgramReader $Folder (Join-Path $release.Releases $release.Version) $account
     } else {
         Write-Fix 'There is no folder for each version, so there is no way back after an update' "Put it into C:\Program Files\$Name\releases\1.0.0, and create the service with this path: $guide"
-        $folder = if ($program) { Split-Path $program -Parent }
-        Test-Folder $folder, $program
+        Test-Folder $Folder, $program
     }
 
     $names = @(Get-SecretName @(Get-PlanValue $key 'Environment' @()))
     if ($names) {
         Write-Fix "These look like secrets, and every user of the server can read them in the registry: $($names -join ', ')" "Move them to a file that only the service can read: $guide, step 3 of the service"
     } else { Write-Ok 'No secret in its environment variables' }
-    if ($folder) { Test-SecretFile $folder $account }
+    if ($Folder) { Test-SecretFile $Folder $account }
 
     Test-ProgramPort @(if ($Port) { $Port } elseif ($Service.ProcessId) {
             Get-NetTCPConnection -State Listen -OwningProcess $Service.ProcessId -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalPort } | Sort-Object -Unique
         })
-    return $folder
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
 # A scheduled task of register-task.ps1
 # ----------------------------------------------------------------------------------------------------------------------
 
-function Test-ProgramTask([string]$File) {
+function Test-ProgramTask([string]$Name, [string]$File, [string]$Port) {
     $folder = Split-Path $File -Parent
     $again = "Run: $(Get-CommandText 'register-task.ps1') $Name '$File'"
     $task = Get-ScheduledTask -TaskPath '\' -TaskName $Name
@@ -181,14 +186,16 @@ function Test-ProgramTask([string]$File) {
     Test-ProgramReader $folder $release $account
     Test-SecretFile $folder $account
     Test-ProgramPort @(if ($Port) { $Port })
-    return $folder
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
 # A site in IIS
 # ----------------------------------------------------------------------------------------------------------------------
 
-function Test-IisSite {
+# The folder with the version that runs
+function Get-SiteFolder([string]$Name) { return [Environment]::ExpandEnvironmentVariables((Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath')) }
+
+function Test-IisSite([string]$Name, [string]$Folder) {
     $guide = 'docs/by-hand/iis.md'
     $pool = Invoke-AppCmd 'list', 'app', "/app.name:$Name/", '/text:applicationPool'
     $ofSite = 'list', 'site', "/name:$Name"
@@ -216,20 +223,18 @@ function Test-IisSite {
     } else { Write-Ok "It runs as $(if ($user) { $user } else { "IIS AppPool\$pool" }), an account that no other site uses" }
 
     $account = if ($user) { $user } else { "IIS AppPool\$pool" }
-    $folder = [Environment]::ExpandEnvironmentVariables((Invoke-AppCmd 'list', 'vdir', "/vdir.name:$Name/", '/text:physicalPath'))
-    if ($folder -match '\A([A-Za-z]:\\.+)\\releases\\([^\\]+)\\?\z') {
+    if ($Folder -match '\A([A-Za-z]:\\.+)\\releases\\([^\\]+)\\?\z') {
         $base = $Matches[1]
         Write-Ok "Each version has a folder of its own, so going back is possible. It runs $($Matches[2])"
-        Test-Folder $base, $folder
+        Test-Folder $base, $Folder
         # The files of a site without a program are public anyway.
-        $config = Join-Path $folder 'web.config'
-        if ((Test-Path -LiteralPath $config) -and [System.IO.File]::ReadAllText($config) -match '<aspNetCore\b') { Test-ProgramReader $base $folder $account }
+        $config = Join-Path $Folder 'web.config'
+        if ((Test-Path -LiteralPath $config) -and [System.IO.File]::ReadAllText($config) -match '<aspNetCore\b') { Test-ProgramReader $base $Folder $account }
         Test-SecretFile $base $account
     } else {
-        Write-Fix "The site leads to $folder, so there is no way back after an update" "Put each version into a folder of its own, such as C:\Program Files\$Name\releases\1.0.0: $guide, steps 4 and 8"
-        Test-Folder $folder
+        Write-Fix "The site leads to $Folder, so there is no way back after an update" "Put each version into a folder of its own, such as C:\Program Files\$Name\releases\1.0.0: $guide, steps 4 and 8"
+        Test-Folder $Folder
     }
-    return $folder, (Get-SiteLogFolder $Name)
 }
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -241,7 +246,7 @@ function Invoke-Curl([string[]]$Arguments) {
     return Invoke-Tool (Join-Path $env:SystemRoot 'System32\curl.exe') (@('--silent', '--show-error', '--noproxy', '*', '--max-time', '10', '--output', 'NUL', '--ssl-revoke-best-effort') + $Arguments)
 }
 
-function Test-Address {
+function Test-Address([string]$Address) {
     $url = [uri]$Address
     $ask = '--fail', '--location', '--proto-redir', '=https', $Address
     $server = $url.Host
@@ -275,7 +280,7 @@ function Test-Address {
 # The backup
 # ----------------------------------------------------------------------------------------------------------------------
 
-function Test-BackupTask {
+function Test-BackupTask([string]$Name) {
     $job = "$Name-backup"
     $task = Get-ScheduledTask -TaskPath '\' -TaskName $job -ErrorAction SilentlyContinue
     if (-not $task) {
@@ -319,18 +324,22 @@ try {
     }
 
     Write-Host "$Name, $(if ($service) { 'a Windows service' } elseif ($site) { 'a site in IIS' } else { 'a scheduled task' })"
-    $folders = if ($service) { Test-WindowsService $service } elseif ($site) { Test-IisSite } else { Test-ProgramTask $start }
-    Write-Host ''
-    Write-Host 'What visitors see'
-    Test-Address
-    Write-Host ''
-    Write-Host 'The backup'
-    Test-BackupTask
-    Write-Host ''
-    Write-Host 'This server'
-    Test-Server $folders
-    Write-PersonPart
-    Complete-Audit 'write the reason where the next person finds it'
+    $folder = if ($service) { Get-ServiceFolder $service.PathName } elseif ($site) { Get-SiteFolder $Name } else { Split-Path $start -Parent }
+    $count = & {
+        if ($service) { Test-WindowsService $Name $service $folder $Port } elseif ($site) { Test-IisSite $Name $folder } else { Test-ProgramTask $Name $start $Port }
+        Write-Host ''
+        Write-Host 'What visitors see'
+        Test-Address $Address
+        Write-Host ''
+        Write-Host 'The backup'
+        Test-BackupTask $Name
+        Write-Host ''
+        Write-Host 'This server'
+        $logs = if ($site) { Get-SiteLogFolder $Name }
+        Test-Server $folder, $logs
+        Write-PersonPart
+    } | Show-Finding
+    Complete-Audit $count 'write the reason where the next person finds it'
 } catch {
     Write-Host "ERROR: $($_.Exception.Message)"
     exit 2

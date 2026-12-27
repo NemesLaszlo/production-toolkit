@@ -700,6 +700,24 @@ Describe 'Scripts' {
 
     # A function gets what it needs as a parameter and returns what it found. What it changes outside of itself is hard to follow, and a
     # variable with $global: stays in the window of whoever ran the script.
+    It 'have no variable that is shared with $global: or $script:' {
+        $find = {
+            param($Ast)
+            $Ast.FindAll({ $args[0] -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) | Where-Object {
+                # The exit code for whoever started a script can only be set this way.
+                ($_.VariablePath.IsGlobal -or $_.VariablePath.IsScript) -and $_.VariablePath.UserPath -ne 'global:LASTEXITCODE'
+            } | ForEach-Object { $_.Extent.Text }
+        }
+        $sample = 'function A { $script:B = "$global:C"; $global:LASTEXITCODE = 1; ${script:D}++; ''$script:E'' } # $script:F'
+        & $find ([System.Management.Automation.Language.Parser]::ParseInput($sample, [ref]$null, [ref]$null)) | Should -Be '$script:B', '$global:C', '${script:D}'
+
+        $files = @(Get-ChildItem "$repo\windows", "$repo\by-hand\windows", "$repo\pipeline", "$repo\reverse-proxy" -Recurse -Filter *.ps1) + @(Get-Item "$repo\toolkit.ps1")
+        $files.Count | Should -BeGreaterThan 20
+        foreach ($file in $files) {
+            & $find ([System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)) | Should -BeNullOrEmpty -Because $file.Name
+        }
+    }
+
     # ByHand.Tests.ps1 runs them, but only on the build machine.
     It 'are written without a mistake in docs/by-hand/<_>, and a test runs them' -ForEach 'iis.md', 'windows-service.md', 'go-live-windows.md' {
         . "$PSScriptRoot\guide.ps1"

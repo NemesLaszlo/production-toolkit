@@ -29,16 +29,16 @@ param([string]$Name, [string]$Version, [string]$Address, [int]$Seconds = 60)
 
 . (Join-Path $PSScriptRoot 'shared.ps1')
 
-function Get-ServiceEntry { return Get-CimInstance Win32_Service -Filter "Name='$Name'" }
+function Get-ServiceEntry([string]$Name) { return Get-CimInstance Win32_Service -Filter "Name='$Name'" }
 
 # A service that does not stop in time is ended. One that starts at this moment cannot be stopped yet, so this asks again.
-function Stop-App {
-    $id = (Get-ServiceEntry).ProcessId
+function Stop-App([string]$Name) {
+    $id = (Get-ServiceEntry $Name).ProcessId
     $end = [DateTime]::UtcNow.AddSeconds(60)
     while ("$((Get-Service -Name $Name).Status)" -ne 'Stopped') {
         if ([DateTime]::UtcNow -gt $end) {
             "$Name did not stop within 60 seconds and was ended."
-            $id = (Get-ServiceEntry).ProcessId
+            $id = (Get-ServiceEntry $Name).ProcessId
             if ($id) { Stop-Process -Id $id -Force }
             break
         }
@@ -52,7 +52,7 @@ function Stop-App {
 $code = 2
 try {
     Assert-Update $Name $Version $Address $Seconds
-    $service = Get-ServiceEntry
+    $service = Get-ServiceEntry $Name
     if (-not $service) { Stop-Check "There is no service $Name." }
     Assert-ByHand $Name
     $path = $service.PathName
@@ -70,11 +70,11 @@ try {
         Name = $Name
         Old = $release.Version
         Releases = $release.Releases
-        Stop = { Stop-App }
+        Stop = { Stop-App $Name }
         Set = {
             param($To)
             $text = & $getPath $path $To
-            $result = Get-ServiceEntry | Invoke-CimMethod -MethodName Change -Arguments @{ PathName = $text }
+            $result = Get-ServiceEntry $Name | Invoke-CimMethod -MethodName Change -Arguments @{ PathName = $text }
             if ($result.ReturnValue -ne 0) { throw "Windows did not accept the path $text (error $($result.ReturnValue) of Win32_Service.Change)" }
         }
         Start = { Start-Service -Name $Name }

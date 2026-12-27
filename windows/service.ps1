@@ -58,7 +58,7 @@ function Test-Healthy($Plan, $Status) {
 }
 
 # The task needs a moment until the program runs.
-function Show-State($Plan) {
+function Show-State($Plan, [string]$Action) {
     if ($Plan.Schedule) {
         if ($Action -eq 'stop') { Write-Host "$($Plan.Name) was stopped. Its next run: $(Get-NextRun $Plan)" }
         else { Write-Host "$($Plan.Name) runs now. Look at it with: $ToolkitCommand logs $($Plan.Name)" }
@@ -71,7 +71,7 @@ function Show-State($Plan) {
 }
 
 # IIS has no console output, so this shows the event log.
-function Show-SiteEvent($Plan) {
+function Show-SiteEvent($Plan, [int]$Lines, [switch]$Follow) {
     $events = @(Get-SiteEvent $Plan $Lines)
     if (-not $events) { Write-Host "Windows has no events about $($Plan.Name). Requests are in the log of IIS: $(Get-SiteLogFolder $Plan.Name)\W3SVC$($Plan.SiteId)" }
     $events | ForEach-Object { Format-SiteEvent $_ }
@@ -122,11 +122,11 @@ switch ($Action) {
         $status | Format-List
         if ($Strict -and -not (Test-Healthy $plan $status)) { exit 1 }
     }
-    'start' { Start-Installed $plan; Show-State $plan }
-    'stop' { Stop-Installed $plan; Show-State $plan }
-    'restart' { Stop-Installed $plan; Start-Installed $plan; Show-State $plan }
+    'start' { Start-Installed $plan; Show-State $plan $Action }
+    'stop' { Stop-Installed $plan; Show-State $plan $Action }
+    'restart' { Stop-Installed $plan; Start-Installed $plan; Show-State $plan $Action }
     'log' {
-        if ($plan.Type -eq 'iis') { Show-SiteEvent $plan }
+        if ($plan.Type -eq 'iis') { Show-SiteEvent $plan $Lines -Follow:$Follow }
         elseif ($Follow) { Get-Content -LiteralPath (Get-LogFile $Name) -Tail $Lines -Encoding UTF8 -Wait }
         else { Get-LogTail $Name $Lines }
     }

@@ -1,18 +1,22 @@
 # What audit.ps1, for a service with a service.conf, and by-hand\windows\production-check.ps1, for one that was set up step by step, look
 # at in the same way. Changes nothing. Needs lib.ps1.
 
-$script:Fixes = 0
-$script:Looks = 0
-function Write-Ok([string]$Text) { Write-Host "  ok    $Text" }
-function Write-Fix([string]$Text, [string[]]$Todo) {
-    $script:Fixes++
-    Write-Host "  FIX   $Text"
-    foreach ($line in $Todo) { Write-Host "        $line" }
-}
-function Write-Look([string]$Text, [string[]]$Todo) {
-    $script:Looks++
-    Write-Host "  LOOK  $Text"
-    foreach ($line in $Todo) { Write-Host "        $line" }
+# The checks print nothing themselves. Each one writes what it finds to its output, one object for each line, and Show-Finding at the end
+# of the pipeline prints and counts them, each as soon as it is known.
+function Write-Ok([string]$Text) { return [pscustomobject]@{ Kind = 'ok'; Text = $Text; Todo = @() } }
+function Write-Fix([string]$Text, [string[]]$Todo) { return [pscustomobject]@{ Kind = 'FIX'; Text = $Text; Todo = $Todo } }
+function Write-Look([string]$Text, [string[]]$Todo) { return [pscustomobject]@{ Kind = 'LOOK'; Text = $Text; Todo = $Todo } }
+
+# Returns how many there were to fix, and to look at.
+function Show-Finding {
+    param([Parameter(ValueFromPipeline)]$Finding)
+    begin { $count = [pscustomobject]@{ Fixes = 0; Looks = 0 } }
+    process {
+        if ($Finding.Kind -eq 'FIX') { $count.Fixes++ } elseif ($Finding.Kind -eq 'LOOK') { $count.Looks++ }
+        Write-Host "  $($Finding.Kind.PadRight(6))$($Finding.Text)"
+        foreach ($line in $Finding.Todo) { Write-Host "        $line" }
+    }
+    end { return $count }
 }
 
 # The names of variables that look like secrets. Never with the value.
@@ -105,10 +109,10 @@ function Write-PersonPart {
     Write-Look 'The next version was tried on another server first'
 }
 
-# The last line, and the exit code. $Exception says what to do about something that is that way on purpose.
-function Complete-Audit([string]$Exception) {
+# The last line, and the exit code. $Count comes from Show-Finding. $Exception says what to do about something that is that way on purpose.
+function Complete-Audit($Count, [string]$Exception) {
     Write-Host ''
-    if ($script:Fixes -eq 0) { Write-Host "Nothing to fix. $script:Looks to look at."; exit 0 }
-    Write-Host "$script:Fixes to fix, $script:Looks to look at. When one is that way on purpose, $Exception."
+    if ($Count.Fixes -eq 0) { Write-Host "Nothing to fix. $($Count.Looks) to look at."; exit 0 }
+    Write-Host "$($Count.Fixes) to fix, $($Count.Looks) to look at. When one is that way on purpose, $Exception."
     exit 1
 }

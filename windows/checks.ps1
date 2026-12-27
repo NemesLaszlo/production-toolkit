@@ -1,5 +1,5 @@
 # What install.ps1 checks before it changes anything, and audit.ps1 looks at again later. Changes nothing, except that a
-# missing Docker image is downloaded. Needs lib.ps1. install.ps1 sets $Credential.
+# missing Docker image is downloaded. Needs lib.ps1.
 
 # Names of these accounts differ between the languages of Windows, their SIDs do not.
 $BuiltinSids = @{
@@ -193,7 +193,7 @@ public static int Try(string user, string domain, string password, int type) {
     }
 }
 
-function Assert-Account($Plan, $Old) {
+function Assert-Account($Plan, $Old, [pscredential]$Credential) {
     $sid = ''
     if ($Plan.Account -ne "NT SERVICE\$($Plan.Name)") {
         try { $sid = Get-AccountSid $Plan.Account } catch {

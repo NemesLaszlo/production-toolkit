@@ -115,7 +115,7 @@ function Set-Site($Manager, $Plan) {
 }
 
 # The names that this site has a certificate for, before a change.
-function Get-SiteHost($Manager) {
+function Get-SiteHost($Manager, [string]$Name) {
     $site = $Manager.Sites[$Name]
     if ($null -eq $site) { return }
     foreach ($binding in $site.Bindings) { if ($binding.Protocol -eq 'https') { ($binding.BindingInformation -split ':')[-1] } }
@@ -170,7 +170,7 @@ function Revoke-SiteAccess($Plan) {
 
 # The state of the pool or the site. IIS needs a moment before it knows one that was just created, and answers with an error
 # until then.
-function Get-IisState([ValidateSet('ApplicationPools', 'Sites')][string]$Kind) {
+function Get-IisState([ValidateSet('ApplicationPools', 'Sites')][string]$Kind, [string]$Name) {
     for ($i = 0; $i -lt 20; $i++) {
         $manager = New-Object Microsoft.Web.Administration.ServerManager
         try {
@@ -184,22 +184,22 @@ function Get-IisState([ValidateSet('ApplicationPools', 'Sites')][string]$Kind) {
     return 'unknown'
 }
 
-function Wait-PoolState([string]$State, [int]$Seconds) {
+function Wait-PoolState([string]$Name, [string]$State, [int]$Seconds) {
     $end = [DateTime]::UtcNow.AddSeconds($Seconds)
-    while (($now = Get-IisState 'ApplicationPools') -ne $State) {
+    while (($now = Get-IisState 'ApplicationPools' $Name) -ne $State) {
         if ([DateTime]::UtcNow -gt $end) { throw "the application pool $Name is '$now' after $Seconds seconds and not '$State'" }
         Start-Sleep -Milliseconds 500
     }
 }
 
-function Invoke-Action {
+function Invoke-Action([string]$Action, [string]$Name) {
     $manager = New-Object Microsoft.Web.Administration.ServerManager
     switch ($Action) {
         'look' { return Get-Overview $manager }
         'set' {
             $folder = Get-InstallFolder $Name
             $plan = Read-Plan (Join-Path $folder 'service.json')
-            $before = @(Get-SiteHost $manager)
+            $before = @(Get-SiteHost $manager $Name)
             Grant-SiteAccess $plan
             Set-Pool $manager $plan @(Read-EnvFile (Join-Path $folder 'variables.env'))
             Set-Site $manager $plan
@@ -211,7 +211,7 @@ function Invoke-Action {
         'remove' {
             $plan = Read-Plan (Join-Path (Get-InstallFolder $Name) 'service.json')
             # Also the name from the plan, because a first try can have ended after the site was gone.
-            $before = @(Get-SiteHost $manager) + @(if ($plan.Certificate) { $plan.HostName }) | Sort-Object -Unique
+            $before = @(Get-SiteHost $manager $Name) + @(if ($plan.Certificate) { $plan.HostName }) | Sort-Object -Unique
             $site = $manager.Sites[$Name]
             if ($null -ne $site) { $site.Delete() }
             $pool = $manager.ApplicationPools[$Name]
@@ -223,20 +223,20 @@ function Invoke-Action {
             return [pscustomobject]@{ Notes = @(Revoke-SiteAccess $plan) }
         }
         'start' {
-            if ((Get-IisState 'Sites') -eq 'Stopped') { $null = $manager.Sites[$Name].Start() }
-            if ((Get-IisState 'ApplicationPools') -eq 'Stopped') { $null = $manager.ApplicationPools[$Name].Start() }
-            Wait-PoolState 'Started' 30
+            if ((Get-IisState 'Sites' $Name) -eq 'Stopped') { $null = $manager.Sites[$Name].Start() }
+            if ((Get-IisState 'ApplicationPools' $Name) -eq 'Stopped') { $null = $manager.ApplicationPools[$Name].Start() }
+            Wait-PoolState $Name 'Started' 30
         }
         # Only the pool. Visitors get the error 503 until it runs again. Without the site, they would see another one.
         'stop' {
-            $state = Get-IisState 'ApplicationPools'
+            $state = Get-IisState 'ApplicationPools' $Name
             if ('missing', 'Stopped' -contains $state) { return }
             if ($state -ne 'Stopping') { $null = $manager.ApplicationPools[$Name].Stop() }
-            Wait-PoolState 'Stopped' ((Read-Plan (Join-Path (Get-InstallFolder $Name) 'service.json')).StopTimeout + 20)
+            Wait-PoolState $Name 'Stopped' ((Read-Plan (Join-Path (Get-InstallFolder $Name) 'service.json')).StopTimeout + 20)
         }
         'state' {
-            $state = Get-IisState 'ApplicationPools'
-            $site = Get-IisState 'Sites'
+            $state = Get-IisState 'ApplicationPools' $Name
+            $site = Get-IisState 'Sites' $Name
             if ($state -eq 'Started') { $state = $site }
             $pool = $manager.ApplicationPools[$Name]
             $process = if ($null -ne $pool) { $pool.GetChildElement('processModel') }
@@ -251,7 +251,7 @@ function Invoke-Action {
 
 if ($Action -ne 'look' -and $Name -cnotmatch '^[a-z][a-z0-9-]{0,30}$') { throw 'iis.ps1 needs the name of a service.' }
 try {
-    $result = Invoke-Action
+    $result = Invoke-Action $Action $Name
     if ($result) { $result | ConvertTo-Json -Depth 5 -Compress }
 } catch {
     Write-Output $_.Exception.GetBaseException().Message
