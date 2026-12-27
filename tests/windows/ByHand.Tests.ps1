@@ -785,7 +785,7 @@ Describe 'HTTPS in front of a program by hand' -Tag ByHandService {
 
     # A new password for the account of a task would stop the pool.
     It 'finds an application pool that runs with an account' {
-        . "$toolkit\by-hand\windows\shared.ps1"
+        . (Join-Path $repo 'by-hand\windows\shared.ps1')
         $user = [pscustomobject]@{ Name = "$env:COMPUTERNAME\ptk-visitor"; Sid = (Get-LocalUser ptk-visitor).SID.Value }
         Get-OtherUse $user 'my-app' | Should -BeNullOrEmpty
         $null = & $appcmd add apppool /name:ptk-other
