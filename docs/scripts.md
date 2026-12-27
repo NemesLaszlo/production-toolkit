@@ -3,6 +3,8 @@
 The toolkit is a folder with files and scripts. Nothing in it runs by itself, and you need only a few of them. This page names each one:
 what it does, when you use it, and what it changes.
 
+![The folders in the order in which you use them. On your computer, docker/ makes an image out of your code, and a registry stores it. On the server you choose one of two ways: by-hand/ with one file or script for each step, or toolkit.sh and toolkit.ps1 with service.conf, which call the scripts in linux/ and windows/. Both end with your service, which runs without the toolkit. In a cluster, kubernetes/ installs the chart in helm/. Then come reverse-proxy/ for HTTPS, production-check and audit, and pipeline/. ai/ and agents/ are parts for your code](diagrams/toolkit-map.png)
+
 There are two ways to work with it. Both end with the same kind of service:
 
 | | Step by step | With one command |
@@ -23,6 +25,7 @@ None of these needs a `service.conf`. Each script explains itself in its first l
 | Run a program on Linux | [`by-hand/linux/my-app.service`](../by-hand/linux/my-app.service), a file to copy | Nothing by itself |
 | Run a container | [`by-hand/docker/compose.yaml`](../by-hand/docker/compose.yaml), a file to copy | Nothing by itself |
 | Run a program on Windows | The files in [`by-hand/windows`](../by-hand/windows) | One task, service or site for each script |
+| Give a program on Windows an account of its own | [`new-account.ps1`](../by-hand/windows/new-account.ps1) | One local account, and its right to run a task |
 | Start a new version, and go back when it fails | `update.sh` in [`linux`](../by-hand/linux/update.sh) or [`docker`](../by-hand/docker/update.sh), and the scripts `update-...` in [`windows`](../by-hand/windows) | The version that runs |
 | Back up, and restore | The backup files in the same folders | They write copies, and delete their own after some time. Only `restore.sh` replaces data, and it keeps the old data in an archive |
 | Find out what is missing for production | [`production-check.sh`](../by-hand/linux/production-check.sh) on Linux, also for Docker, and [`production-check.ps1`](../by-hand/windows/production-check.ps1) on Windows | Nothing |
@@ -42,7 +45,7 @@ None of these needs a `service.conf`. Each script explains itself in its first l
 | `new my-app` | `linux/new.sh` | Asks what runs, and writes `/opt/my-app/service.conf` with an explanation of each line | Two new files. Never one that is there |
 | `check my-app` | `linux/install.sh --check` | Looks for everything that could go wrong | Nothing. Images that are missing are downloaded |
 | `show my-app` | `linux/install.sh --print` | Prints the systemd file that `install` would write | Nothing |
-| `install my-app` | `linux/install.sh` | Checks, writes the systemd file, starts it, waits for an answer. Without one, it puts the old version back | The service |
+| `install my-app` | `linux/install.sh` | Checks, writes the systemd file, starts it, waits for an answer. Without one, it puts the old version back | The service. The first time also a user for the program, and the folder of the application, which it closes for other users |
 | `update my-app 1.1.0` | `linux/update.sh` | Writes the version into `service.conf`, then the same as `install` | One line, and the service |
 | `audit my-app` | `linux/audit.sh` | Shows what is missing for production | Nothing |
 | `status`, `logs`, `start`, `stop`, `restart` | `systemctl`, `journalctl` | What the names say | What the names say |
@@ -68,8 +71,19 @@ This is a complete `service.conf`, and what `install` makes of each line on Linu
 | `ARGUMENT=MyApp.dll` | What it gets. One line for each argument |
 | `ENV=ASPNETCORE_URLS=http://127.0.0.1:8080` | A variable that the program can read |
 | `ENV_FILE=./my-app.env` | More variables, from a file that only root can read: the place for passwords |
-| `WRITABLE_PATH=./data` | The only folder of yours that it can write to. It is created when it is missing |
-| `HEALTH_URL=http://127.0.0.1:8080/health` | `install` waits until this address answers, otherwise the old version comes back |
+| `WRITABLE_PATH=./data` | The only folder of yours that it can write to. It is created when it is missing. [Why your data belongs there](prepare-app.md#5-data-goes-into-one-folder) |
+| `HEALTH_URL=http://127.0.0.1:8080/health` | `install` waits until this address answers, otherwise the old version comes back. [How to make such an address](prepare-app.md#1-an-address-that-says-whether-it-works) |
+
+For a container, three lines are different:
+
+| You write | On the server |
+|---|---|
+| `IMAGE=ghcr.io/me/my-app:1.0.0` | The image that runs, with its version. `update` changes the number |
+| `PORT=127.0.0.1:8080:80` | Port 8080 of the server leads to port 80 in the container. `127.0.0.1`: only the server itself can reach it |
+| `VOLUME=my-app-data:/data` | The folder `/data` of the container is a Docker volume, and stays when the container is replaced |
+
+`ENV`, `ARGUMENT` and `COMMAND` end up in the systemd unit, the file in `/etc/systemd/system`, which every user of the server can read. That is why
+passwords have a file of their own.
 
 `sudo ./toolkit.sh show my-app` prints the result for your own file, and changes nothing. All keys: [service.conf](configuration.md).
 

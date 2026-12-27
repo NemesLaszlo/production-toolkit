@@ -4,21 +4,36 @@
 
 ## The short answer
 
-| You have | Take |
-|---|---|
-| One program on a server | `TYPE=program` |
-| One container | `TYPE=docker` |
-| A web application on a Windows server with IIS | [`TYPE=iis`](deploy/iis.md) |
-| Containers that belong together | `TYPE=compose` |
-| Something that runs at night | any program or container, with `SCHEDULE` |
-| Several servers, updates without a gap | a program, a container or a Compose project on each server, [behind a load balancer](production/several-servers.md) |
-| Many applications on many servers, and a team for them | the [Helm chart](kubernetes.md) on Kubernetes |
+| You have | Take | Step by step | With one command |
+|---|---|---|---|
+| One application, and no preference | Docker on one Linux server | [Deploy with Docker](by-hand/docker.md) | [Docker image](deploy/docker-image.md) |
+| A program that should run without Docker | A Linux service | [Deploy on Linux](by-hand/linux.md) | [Linux service](deploy/linux-service.md) |
+| An application and its database, both in containers | Docker Compose on one Linux server | [Deploy with Docker](by-hand/docker.md) | [Production with Docker](production/docker.md) |
+| A web application, and a Windows server with IIS | A site in IIS | [Deploy to IIS](by-hand/iis.md) | [Windows with IIS](deploy/iis.md) |
+| Any other program, and a Windows server | A Windows service or a task | [Deploy on Windows](by-hand/windows-service.md) | [Windows service](deploy/windows-service.md) |
+| Something that runs at night and then ends | A job, which a timer starts | | [Scheduled jobs](scheduled-jobs.md) |
+| An application that has to stay available during an update, or when a server fails | Two or more servers behind a load balancer, which spreads the requests | | [Several servers](production/several-servers.md) |
+| Many applications, and a team that looks after a cluster | Kubernetes | [Deploy to Kubernetes](by-hand/kubernetes.md) | [Kubernetes](deploy/kubernetes.md) |
 
 Stay with the simplest one that works. Kubernetes on a single server adds a system that needs care of its own, and
 nothing gets more reliable: when the server is down, everything is down.
 
-When you have decided, [Deploy your first app](first-app.md) has one page for each way, and the [production guides](production/README.md) lead from an empty server or cluster to an application
-that people can rely on.
+**Then:** [prepare your application](prepare-app.md), open the page in your row, and follow it from top to bottom. Step by step, you copy a ready file or
+run a small script for each step. With one command, you describe the application in one file, `service.conf`, and a script does all steps. For the
+first application, go step by step.
+
+### The same in service.conf
+
+With one command, the line `TYPE` in [`service.conf`](configuration.md) says what runs:
+
+| `TYPE` | What runs |
+|---|---|
+| `program` | One program: under systemd on Linux, under Task Scheduler or as a Windows service on Windows |
+| `docker` | One container |
+| `compose` | Several containers that belong together, from a Compose file |
+| `iis` | A web application in IIS, on Windows only |
+
+A line `SCHEDULE` turns a program or a container into a job. Kubernetes has no `service.conf`. There, the file is called `values.yaml`.
 
 ## When you do not need this toolkit
 

@@ -78,12 +78,13 @@ or for every container on the host in `/etc/docker/daemon.json`: `{ "log-driver"
 ## An image that fits
 
 [`docker/`](../docker/README.md) has a Dockerfile for .NET, Node.js, Python, Java and static sites, and `docker/check.sh` tells
-of any image whether it fits. These points matter:
+of any image whether it fits. How to do each of these in your code: [Prepare your application](prepare-app.md). These points matter:
 
 - **It handles SIGTERM.** Write `ENTRYPOINT ["my-app"]`, not `ENTRYPOINT my-app`: the second form puts a shell in between
   that does not pass the signal on, and every stop takes the full `STOP_TIMEOUT`. In a start script, call the
   application with `exec`. When the application starts child processes, add `DOCKER_OPTION=--init`.
-- **It has a `HEALTHCHECK`.** The installer waits for "healthy".
+- **It has a `HEALTHCHECK`,** a command in the image that asks [the address `/health`](prepare-app.md#1-an-address-that-says-whether-it-works) again
+  and again. The installer waits for "healthy". Docker only marks a container as "unhealthy", and does not start it again.
 - **It runs as a user**, not as root, and owns its data folder. For `TYPE=docker`, the installer prints a note
   when the image starts as root with all its rights, on Windows as `ContainerAdministrator`. More settings that keep
   a container small, and why: [Hardening](hardening.md#containers).

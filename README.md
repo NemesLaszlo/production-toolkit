@@ -13,18 +13,20 @@ trust, and work with coding agents. Scripts, a Helm chart, tested parts to copy,
 
 | You want to | Start here |
 |---|---|
+| Make an application ready for a server: health check, settings, logs, data, stop | [Prepare your application](docs/prepare-app.md) |
 | **Get an application onto a server or a cluster, today** | **[Deploy your first app](docs/first-app.md)** |
 | Begin something new, from the idea to production | [Start a new project](docs/new-project.md) |
 | Make it ready for real users | [Go live on Linux](docs/by-hand/go-live-linux.md) or [on Windows](docs/by-hand/go-live-windows.md) |
-| Add AI to an application: RAG, matching, document workflows | [AI in an application](docs/ai/README.md) |
+| Add AI to an application: answers from your own documents (RAG), matching, document workflows | [AI in an application](docs/ai/README.md) |
 | Let coding agents work in a repository | [Coding agents](docs/ai/coding-agents.md) |
 
 ## Two ways, the same result
 
 Your application starts with the server, comes back after a crash, runs with few rights, and an update that fails goes back to the old version.
 
-**Step by step.** You take a ready file or a small script for each step, and see what happens. On Linux, for example: copy
-[`my-app.service`](by-hand/linux/my-app.service), change two lines, start it. Later, [`update.sh`](by-hand/linux/update.sh) brings a new version. At the end,
+**Step by step.** You take a ready file or a small script for each step, and see what happens. On Linux, for example: create a
+user for the application, copy the systemd unit [`my-app.service`](by-hand/linux/my-app.service), change the lines for your program, and start it.
+Later, [`update.sh`](by-hand/linux/update.sh) brings a new version. At the end,
 [`production-check.sh`](by-hand/linux/production-check.sh) shows what is still missing for production.
 
 **With one command.** You describe the application in `service.conf`, and one command does all steps:
@@ -46,6 +48,10 @@ PORT=127.0.0.1:8080:80
 VOLUME=my-app-data:/data
 HEALTH_URL=http://127.0.0.1:8080/health
 ```
+
+`PORT` has three parts: who can reach it (`127.0.0.1`: only this server), the port on the server, and the port in the container. `VOLUME` keeps the
+folder `/data` of the container when the container is replaced. `HEALTH_URL` is the address that is asked whether the application works.
+[What each line becomes](docs/scripts.md#what-one-line-in-serviceconf-becomes)
 
 | Where it runs | Step by step | With one command |
 |---|---|---|
@@ -188,8 +194,8 @@ curl.exe http://127.0.0.1:18081/
 | [`examples/production`](examples/production) | An application with its database, set up for production, with backup and restore |
 | [`helm/examples`](helm/examples) | Values for Kubernetes: web application, storage, worker, job, staging and production |
 
-For your own application, follow [Deploy your first app](docs/first-app.md). You can add the toolkit to your
-project as a Git submodule, or keep it once on the server.
+For your own application, read [Prepare your application](docs/prepare-app.md) first, and then follow [Deploy your first app](docs/first-app.md). You
+can add the toolkit to your project as a Git submodule, or keep it once on the server.
 
 ## Documentation
 
@@ -198,7 +204,8 @@ project as a Git submodule, or keep it once on the server.
 | **[Which script does what](docs/scripts.md)** | Every file of the toolkit, when you need it, and what it changes |
 | **Deploy step by step** | [Linux service](docs/by-hand/linux.md) · [Docker](docs/by-hand/docker.md) · [Kubernetes](docs/by-hand/kubernetes.md) · HTTPS with [nginx](docs/by-hand/https.md) or [Apache](docs/by-hand/https-apache.md) · [IIS](docs/by-hand/iis.md) · [Windows](docs/by-hand/windows-service.md) · Go live on [Linux](docs/by-hand/go-live-linux.md) or [Windows](docs/by-hand/go-live-windows.md) |
 | **Deploy with one command, and `service.conf`** | [Linux service](docs/deploy/linux-service.md) · [Docker image](docs/deploy/docker-image.md) · [Kubernetes](docs/deploy/kubernetes.md) · [Windows with IIS](docs/deploy/iis.md) · [Windows service](docs/deploy/windows-service.md) |
-| **[Start a new project](docs/new-project.md)** | From the idea to production, with what to copy in each step |
+| **[Start a new project](docs/new-project.md)** | From the idea to production, in seven steps |
+| **[Prepare your application](docs/prepare-app.md)** | The six things that an application needs on a server, with examples for Node.js, Python, .NET and Java |
 | **[Production in depth](docs/production/README.md)** | [Linux](docs/production/linux.md) · [Windows Server](docs/production/windows.md) · [Docker](docs/production/docker.md) · [Several servers](docs/production/several-servers.md) · [In a company](docs/production/company.md) · [Kubernetes](docs/production/kubernetes.md), from an empty server to the first users |
 | **[AI in an application](docs/ai/README.md)** | [Services and models](docs/ai/configuration.md) · [Calling a model](docs/ai/model-calls.md) · [RAG with Azure AI Search](docs/ai/rag.md) · [Matching](docs/ai/matching.md) · [Document workflows](docs/ai/documents.md) · [Safety](docs/ai/safety.md) · [Quality](docs/ai/quality.md) · [Coding agents](docs/ai/coding-agents.md) |
 | [Hardening](docs/hardening.md) | Every security setting, where it is, and why |

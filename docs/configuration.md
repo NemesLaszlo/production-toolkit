@@ -37,10 +37,10 @@ ARGUMENT=Hello "World", 100% $HOME
 | `TYPE` | required | `program`, `docker`, `compose`, or on Windows `iis` |
 | `DESCRIPTION` | the name | Shown by `systemctl status` and Task Scheduler. It must not end with a backslash |
 | `ENV_FILE` | | A file with `NAME=value` lines for secrets. For `compose` it fills in the `${NAME}` in the Compose file. See [Security](security.md#secrets) |
-| `STOP_TIMEOUT` | `30` | Seconds the application gets to shut down before it is ended. Not for native services on Windows |
+| `STOP_TIMEOUT` | `30` | Seconds the application gets to [shut down](prepare-app.md#6-it-stops-when-it-is-told-to) before it is ended. Not for native services on Windows |
 | `RESTART_DELAY` | `5` | Seconds before it is started again after it ended. Not for `iis` |
 | `NO_RESTART_EXIT_CODE` | `78` | The exit code that means "my configuration is wrong, do not try again". Not for native services on Windows, and not for `iis` |
-| `HEALTH_URL` | | The installer waits until this address answers without an error |
+| `HEALTH_URL` | | The installer asks this address every second, and waits until it answers with a status code below 400. [How to make such an address](prepare-app.md#1-an-address-that-says-whether-it-works) |
 | `HEALTH_TIMEOUT` | `60` | Seconds it waits for the application to become ready |
 
 ## TYPE=program
@@ -51,7 +51,7 @@ ARGUMENT=Hello "World", 100% $HOME
 | `ARGUMENT` **+** | | One argument |
 | `WORKING_FOLDER` | the folder of `service.conf` | Where the program starts. `dotnet`, `node`, `python` and `java` look for their files there. Not for native services on Windows |
 | `ENV` **+** | | `NAME=value` |
-| `WRITABLE_PATH` **+** | | A folder that the service may write to. It is created, and must not contain the program |
+| `WRITABLE_PATH` **+** | | A folder that the service may write to. It is created, and must not contain the program. The application learns its place from a line such as `ENV=DATA_FOLDER=/opt/my-app/data`, which `new` writes when you name a data folder. [Why one folder](prepare-app.md#5-data-goes-into-one-folder) |
 | `ACCOUNT` | see below | The account the service runs as |
 | `HARDENING` | `yes` | Linux: the sandbox of systemd, [setting by setting](hardening.md#programs-on-linux). `no` switches it off |
 | `ALLOW_LOW_PORTS` | `no` | Linux: `yes` lets the program use ports below 1024 without root |
@@ -66,8 +66,8 @@ Without `ACCOUNT`, Linux creates a system account with the name of the service, 
 |---|---|---|
 | `IMAGE` | required | With a version. See [why not `latest`](operations.md#versions) |
 | `ARGUMENT` **+** | | One argument for the image |
-| `PORT` **+** | | `127.0.0.1:8080:80`. Without an address the port is open to the network, [past most firewalls](docker.md#ports) |
-| `VOLUME` **+** | | `volume-name:/path` or `./file:/path:ro`. A path on the host must exist |
+| `PORT` **+** | | `127.0.0.1:8080:80` has three parts: the address on which this server listens, the port on this server, and the port on which the application listens in the container. `127.0.0.1` means that only this server can reach it. Without the address, the port is open to the network, [past most firewalls](docker.md#ports) |
+| `VOLUME` **+** | | `my-app-data:/data` keeps the folder `/data` of the container in a Docker volume, so that it survives an update. `./settings.json:/app/settings.json:ro` shows a file or a folder of this server in the container. `ro` means that the container can only read it. It has to exist |
 | `ENV` **+** | | `NAME=value` |
 | `DOCKER_OPTION` **+** | | Any other option of `docker run`, option and value in one line: `--memory=1g` |
 | `HARDENING` | `yes` | Adds `no-new-privileges`. `no` for an image that needs `sudo` or setuid programs |
@@ -109,7 +109,7 @@ decides about restarts.
 ## See the result first
 
 ```bash
-./toolkit.sh show my-app      # the systemd units
+sudo ./toolkit.sh show my-app      # the systemd units
 ```
 
 ```powershell

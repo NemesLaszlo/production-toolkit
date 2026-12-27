@@ -38,6 +38,7 @@ The installer writes these into the systemd unit. `HARDENING=no` in `service.con
 | Setting in the unit | What it does, and why | When it is in the way |
 |---|---|---|
 | `User=<name>` | A system account of its own, without a login. The damage stays with this application | `ACCOUNT` names another one |
+| The folder of the application, `root:<name>` with the mode `750` | Only root and this account can open it, so other users and other applications cannot read the program and the files next to it. The unit is not in this folder, and everybody can read it, with the values of `ENV`, `ARGUMENT` and `COMMAND`: passwords belong into `ENV_FILE`. The folder belongs to root, because the owner of a file can always change it: the program must not be able to replace itself. The first installation closes the folder. An update leaves it as it is, and `audit` tells you when it is open | Another program needs files in there, such as nginx: put those into a folder of their own |
 | `UMask=0027` | New files cannot be read by other users | |
 | `NoNewPrivileges` | `sudo` and other setuid programs give no rights. This closes the usual way from a small account to root | Programs that call `sudo` |
 | `CapabilityBoundingSet=` (empty) | None of the special rights of root, not even for a process that becomes root | `ALLOW_LOW_PORTS=yes` keeps the one for ports below 1024 |
@@ -82,6 +83,8 @@ ps -o user=,args= -p "$(systemctl show -p MainPID --value my-app)"
 grep CapEff "/proc/$(systemctl show -p MainPID --value my-app)/status"
 ```
 
+And this one should say `root my-app 750`: `stat -c '%U %G %a' /opt/my-app`
+
 `ACCOUNT=root` keeps the sandbox but not the account and the empty list of capabilities. It is meant for jobs that must
 read the files of everybody, such as `examples/files-backup`.
 
@@ -92,9 +95,11 @@ choose it with care.
 
 | What | How it is set up, and why |
 |---|---|
-| `LOCAL SERVICE` for a task | Few rights on this computer, nobody on the network. **It is shared**: two applications with this account can read each other's data. In a domain, give each its own [group managed service account](windows.md#accounts) |
+| `LOCAL SERVICE` for a task with `service.conf` | Few rights on this computer, nobody on the network. **It is shared**: two applications with this account can read each other's files. Name an account of its own in `ACCOUNT` when more than one application runs on the server, [with a password or, in a domain, a managed one](windows.md#accounts) |
+| A local account for a task, step by step | [`new-account.ps1`](../by-hand/windows/new-account.ps1) creates it, with a random password that nobody sees, in no group, and with one more right: "Log on as a batch job" |
 | `NT SERVICE\<name>` for a native service | An account of its own, without a password that somebody could learn |
 | Only reading in the folder of the application | The installer grants reading there and writing in each `WRITABLE_PATH`, nothing else |
+| The folder of the application is closed for other users | Only administrators, Windows itself and the account of the service can open it. With `service.conf`, the first installation does this. For an installed service, `audit` prints the command |
 | `C:\Program Files\production-toolkit\<name>` | The settings, and the script that runs the program. Only administrators can change them, because whoever can decides what runs |
 | Folders that others can change are refused | A new folder below `C:\` lets every user write. Installing from there would give each of them the service |
 | Links are refused | The service can write to its data folder and could replace it by a link to another place. The installer does not follow it |
@@ -119,6 +124,7 @@ The container does not get these rights.
 | A pool of its own, with the identity `IIS AppPool\<name>` | An account that nothing else uses, without a password. The damage stays with this application |
 | Anonymous visitors count as this account | The default, `IUSR`, is shared by all sites of the server |
 | Reading in `SITE_FOLDER`, writing only in each `WRITABLE_PATH` | A page that somebody uploads cannot become a part of the application, because the data is not in the folder that IIS serves |
+| The folder is closed for other users | Other pools of this server have accounts of their own, and cannot read the program or the data. A site made only of files stays open |
 | `ENV` and `ENV_FILE` in the pool | They are in `applicationHost.config` and in the folder of the service, which only administrators can read. No password is in `web.config` |
 | TLS 1.2 and 1.3 for this name, whatever the rest of the server allows | Old versions can be broken |
 | `http://` leads to `https://`, with `Strict-Transport-Security` for five minutes | Short, so that a mistake with the certificate locks nobody out. When HTTPS has worked for some days, let your application send a longer one |

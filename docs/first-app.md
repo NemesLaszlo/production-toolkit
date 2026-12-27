@@ -3,12 +3,25 @@
 You have an application, and it should run on a server: start with it, come back after a crash, and survive an update that goes
 wrong. Two questions lead you to the right page. Then follow that page from top to bottom.
 
+**Before you begin:** is your application [prepared for a server](prepare-app.md)? The guides ask an address of it, `/health`, whether it works, and give
+it its settings from outside. That page explains both, with code to copy.
+
 ## 1 Where should it run, and how do you want to work?
 
 There are two ways, and both end with the same kind of service. **Step by step:** you take a ready file or a small script for each step, and
 see what happens. **With one command:** you describe the application in `service.conf`, and one command does all steps.
 
 ![Step by step, you take a ready file or a small script for each step. With one command, you describe the application in service.conf and the toolkit does all steps. Both ways end with the same kind of service](diagrams/two-ways.png)
+
+**You have no server yet?** Rent a small virtual server from a hosting company or a cloud, with Ubuntu or Debian as its system. You sign in to it with
+SSH, a protocol for an encrypted terminal on another computer. For that you need a pair of keys: `ssh-keygen -t ed25519` creates it on your
+computer. Give the public one, the file `id_ed25519.pub`, to the company when you order the server. The other file stays with you. Then:
+
+```text
+ssh you@203.0.113.10          # your user name on the server, and its address
+```
+
+When a guide says "on the server", type the command there. For HTTPS, you also need a name such as `app.example.com`. You can begin without it.
 
 | You have | Step by step | With one command |
 |---|---|---|
@@ -28,11 +41,11 @@ servers, `service.conf` saves work. [Which script does what](scripts.md) shows b
 | Step | What it is for |
 |---|---|
 | Copy the files into a folder with the version in its name, or build an image with a version | The old version stays, so you can go back |
-| Write the settings, and the passwords into a file of their own | Nobody else can read them |
+| Write the settings, and put the passwords into a separate file | Only the administrator and your application get the passwords. The settings can be read by others on the server |
 | Start it as a service | It comes back after a crash and after a restart of the server |
-| Look whether it answers | Running is not the same as working |
-| Put HTTPS in front | Until then, only the server itself reaches it |
-| Make a backup, and restore it once | A server can be lost |
+| Look whether it answers | A program can run and still show only errors, for example without its database. So each guide asks the [health check](prepare-app.md#1-an-address-that-says-whether-it-works), an address of your application |
+| Put HTTPS in front | A reverse proxy, which is a web server such as nginx, takes the requests from the internet, does the encryption, and passes them to your application. Until then, only the server itself reaches it |
+| Make a backup in another place, and restore it once | When the server is lost, a backup on the same server is lost too. Only a restore shows that the backup is complete |
 
 The rest of this page is about the way with one command.
 
@@ -66,7 +79,7 @@ On Windows it is `.\toolkit.ps1 new my-app`, in a PowerShell that was opened wit
 1. **It checks everything first.** Is the file correct, is the program there, can nobody else change it, can the image be
    downloaded? When something is wrong, it says what, and how to repair it. Nothing has changed.
 2. **It starts your application** with few rights: not as root or administrator, and able to write only where you allow it.
-3. **It waits until the application answers** at the address in `HEALTH_URL`.
+3. **It waits until the application answers** at the address in `HEALTH_URL`, with a status code below 400.
 4. **When it does not answer, it goes back.** The version from before runs again, and you see the last lines of the log.
 
 So you can always try. The worst result of an update that fails is a gap of some seconds or, at most, of the time in
@@ -78,6 +91,9 @@ So you can always try. The worst result of an update that fails is a gap of some
 | `Putting the previous version back` | The new version did not work. The old one runs | 1 |
 | `The service was removed again` | The first installation did not work. There was no old version | 1 |
 | `ERROR: ...`, and nothing else | A check failed. Nothing has changed | 2 |
+
+What exactly happens inside, and which files are written, is in [Linux](linux.md#what-the-installer-sets-up) and [Windows](windows.md). What counts as a
+version that works is in [Operations](operations.md#update).
 
 ## After the first day
 

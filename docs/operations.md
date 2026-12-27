@@ -26,7 +26,12 @@ The new version counts as working when
 - the `HEALTHCHECK` of the Docker image says "healthy" and `HEALTH_URL` answers, when both exist, or
 - without either: it ran for five seconds without a crash. That only finds the worst mistakes, so set a `HEALTH_URL`.
 
-Otherwise the previous version is put back and started, and the exit code is 1.
+Otherwise the previous version is put back and started, and the exit code is 1. It is 0 when the new version runs, and 2 when a check failed and
+nothing was changed.
+
+"Without an error" means a status code below 400. The address is asked once a second, for `HEALTH_TIMEOUT` seconds at most. A redirect is followed, so
+an address that leads to a sign-in page counts as an answer, also when the application behind it does not work. For IIS, the installer refuses such an
+address. [An address that says whether it works](prepare-app.md#1-an-address-that-says-whether-it-works) shows how to make a better one.
 
 From a pipeline, [`pipeline/deploy.sh`](../pipeline/deploy.sh) and [`deploy.ps1`](../pipeline/deploy.ps1) do both steps, and
 accept nothing but a version: they call the same script as `update`. The [Linux](production/linux.md#10-update-from-a-pipeline) and
@@ -70,7 +75,10 @@ anyway, since a running `.exe` cannot be overwritten.
 
 ## An application that fits
 
-A service is easy to run when the application plays along:
+A service is easy to run when the application plays along. [Prepare your application](prepare-app.md) explains each of these points with code for
+Node.js, Python, .NET and Java:
+
+![Four programs ask your application at /health. An update goes back to the old version when no answer comes, Docker marks the container as unhealthy, Kubernetes sends no users or starts a new copy, and the monitoring sends you a message](diagrams/health-check.png)
 
 | It should | Because |
 |---|---|
@@ -151,7 +159,9 @@ be able to check them years later.
 3. Stop the service on the old server, then copy its data. For a volume:
 
    ```bash
+   # On the old server: writes the files of the volume into data.tar.gz
    docker run --rm -v my-app-data:/from:ro -v "$PWD:/to" alpine tar -czf /to/data.tar.gz -C /from .
+   # Copy data.tar.gz to the new server, for example with scp. There, in the folder with this file: creates the volume and fills it
    docker run --rm -v my-app-data:/to -v "$PWD:/from:ro" alpine tar -xzf /from/data.tar.gz -C /to
    ```
 

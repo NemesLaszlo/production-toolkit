@@ -4,8 +4,15 @@ Apache in front of your application on Linux: a certificate, HTTPS, uploads and 
 already runs on the server, or when you know it better. Otherwise [nginx](https.md) is the simpler choice. It fits the guides for a
 [Linux service](linux.md) and for [Docker](docker.md). About 20 minutes.
 
+Apache is a web server. Here it works as a **reverse proxy**: it takes the requests from the internet, does the encryption, and passes each request to
+your application, which only this server can reach. So your application needs no certificate, and it is never open to the internet itself.
+
 **You need** an application that answers on `http://127.0.0.1:8080` of the server, and a name such as `app.example.com` that leads to this
-server. Ask whoever manages DNS. The toolkit is in `/opt/production-toolkit`, from the first step of those guides.
+server. In a company, ask whoever manages DNS, the directory that turns names into addresses. Otherwise, buy a domain, open its DNS settings at the
+company where you bought it, and create a record of the type `A` with your name and the IP address of the server. It can take some hours until everybody
+sees it. `getent hosts app.example.com` on the server then prints this address.
+
+The toolkit is in `/opt/production-toolkit`, from the first step of those guides. An application that you installed with a `service.conf` fits as well.
 
 The commands differ between the two families of Linux. Take the block for yours.
 
@@ -51,6 +58,9 @@ as soon as there is one virtual host for port 80, Apache gives it all requests. 
 
 ## 2 Get a certificate
 
+A certificate proves to a browser that this server may use the name. It has two parts: the certificate itself, which everybody may see, and a private
+key, which stays on the server.
+
 **From your company**, you get a certificate and a key. The file `fullchain.pem` has to hold the certificate first, and the ones of the
 issuer after it. Put them into a folder that only root can open:
 
@@ -58,6 +68,8 @@ issuer after it. Put them into a folder that only root can open:
 sudo install -d -m 700 /etc/ssl/my-app
 sudo install -m 600 fullchain.pem privkey.pem /etc/ssl/my-app/
 ```
+
+![certbot on your server asks Let's Encrypt for a certificate. Let's Encrypt looks in DNS where the name leads, asks a question at port 80 of this server, and sends the certificate. certbot writes fullchain.pem and privkey.pem into /etc/letsencrypt/live, and nginx or Apache shows the certificate to every browser. certbot looks twice a day, renews it in time, and lets the web server read the new one](../diagrams/certificate.png)
 
 **For a name on the internet**, Let's Encrypt gives you one without cost, and a timer renews it. The server has to be reachable on port 80.
 Install `certbot` and `python3-certbot-apache` with `apt-get`, or on Rocky and AlmaLinux with `dnf` after `sudo dnf install -y epel-release`.
@@ -113,7 +125,7 @@ about the "fully qualified domain name" does no harm.
 ## 4 Tell your application
 
 It has to trust the headers with the real address of a visitor. This is the same as with nginx: [step 4 there](https.md#4-tell-your-application)
-has the setting for each framework.
+has the setting for each framework, and says where to write a variable.
 
 ## 5 Look from outside
 
@@ -131,7 +143,8 @@ With Let's Encrypt, try the renewal once on the server: `sudo certbot renew --dr
 certbot. When there is none: `sudo systemctl enable --now certbot-renew.timer`. A certificate of your company does not renew
 itself: write its end into the calendar of the team. For the next one, repeat the two lines of step 2, and reload Apache.
 
-**The next page:** [Go live on Linux](go-live-linux.md).
+**The next page:** [Go live on Linux](go-live-linux.md). Did you install the application with a `service.conf`? Then go on with the backup instead:
+[for a program](../production/linux.md#8-backup-and-restore), or [for a container](../production/docker.md#6-backup).
 
 ## 6 Later: only HTTPS
 

@@ -17,13 +17,14 @@ const dist = path.join(site, 'dist');
 
 // Every page: [file, address, label in the navigation, note on the start page]
 const groups = [
-  { title: 'Start here', icon: 'flag', lead: 'What it does, and which way fits your application.', pages: [
+  { title: 'Start here', icon: 'flag', lead: 'What this toolkit does, and which guide fits your application.', pages: [
     ['README.md', 'overview', 'Overview', 'What you get, how it works'],
+    ['docs/new-project.md', 'new-project', 'Start a new project', 'Seven steps, from the idea on'],
+    ['docs/prepare-app.md', 'prepare-app', 'Prepare your application', 'Health check, settings, logs'],
+    ['docs/choosing.md', 'choosing', 'Which way to run it', 'Linux, Docker, IIS or Kubernetes'],
     ['docs/first-app.md', 'first-app', 'Deploy your first app', 'Where to start, in two minutes'],
     ['docs/scripts.md', 'scripts', 'Which script does what', 'Every file, and what it changes'],
-    ['docs/new-project.md', 'new-project', 'Start a new project', 'From the idea to production'],
-    ['docs/choosing.md', 'choosing', 'Which way to run it', 'Program, container or cluster'],
-    ['docs/configuration.md', 'configuration', 'service.conf', 'Every key of the one file'],
+    ['docs/configuration.md', 'configuration', 'service.conf', 'All settings of the way with one command'],
   ] },
   { title: 'Deploy step by step', icon: 'terminal', lead: 'A ready file or a small script for each step, until your application is ready for its users.', pages: [
     ['docs/by-hand/linux.md', 'by-hand/linux', 'Deploy on Linux', 'systemd, update, backup'],
@@ -37,15 +38,15 @@ const groups = [
     ['docs/by-hand/go-live-windows.md', 'by-hand/go-live-windows', 'Go live on Windows', 'Safe server, alerts, final check'],
   ] },
   { title: 'Deploy with one command', icon: 'rocket', lead: 'You describe the application in service.conf, and one command does all steps.', pages: [
-    ['docs/deploy/linux-service.md', 'deploy/linux-service', 'Linux service', 'Any program, with systemd'],
-    ['docs/deploy/docker-image.md', 'deploy/docker-image', 'Docker image', 'Build, check and run it'],
-    ['docs/deploy/kubernetes.md', 'deploy/kubernetes', 'Kubernetes', 'One command for a cluster'],
+    ['docs/deploy/linux-service.md', 'deploy/linux-service', 'Linux service', 'With toolkit.sh and service.conf'],
+    ['docs/deploy/docker-image.md', 'deploy/docker-image', 'Docker image', 'Build it, run it with service.conf'],
+    ['docs/deploy/kubernetes.md', 'deploy/kubernetes', 'Kubernetes', 'With deploy.sh and values.yaml'],
     ['docs/deploy/iis.md', 'deploy/iis', 'Windows with IIS', 'ASP.NET Core and static sites'],
     ['docs/deploy/windows-service.md', 'deploy/windows-service', 'Windows service', 'Any other program'],
   ] },
   { title: 'Production in depth', icon: 'server', lead: 'Further than one server: pipelines, databases, several servers, company networks.', pages: [
-    ['docs/production/README.md', 'production', 'Which guide?', 'What you have at the end'],
-    ['docs/production/linux.md', 'production/linux', 'Linux server', 'systemd, nginx or Apache'],
+    ['docs/production/README.md', 'production', 'Which guide?', 'For one server, several, or a cluster'],
+    ['docs/production/linux.md', 'production/linux', 'Linux server', 'One long guide, from an empty server'],
     ['docs/production/windows.md', 'production/windows', 'Windows Server', 'Task Scheduler, services, IIS'],
     ['docs/production/docker.md', 'production/docker', 'Docker', 'An application with its database'],
     ['docs/production/several-servers.md', 'production/several-servers', 'Several servers', 'Load balancer, updates without a gap'],
@@ -53,10 +54,10 @@ const groups = [
     ['docs/production/company.md', 'production/company', 'In a company', 'Firewall list, proxy, own certificates'],
   ] },
   { title: 'Platforms', icon: 'layers', lead: 'How each platform works inside, and the daily work with it.', pages: [
-    ['docs/linux.md', 'linux', 'Linux', 'systemd'],
+    ['docs/linux.md', 'linux', 'Linux', 'Commands, and what is installed'],
     ['docs/windows.md', 'windows', 'Windows', 'Tasks and services'],
-    ['docs/docker.md', 'docker', 'Docker and Compose', 'Volumes, ports, logs'],
-    ['docs/kubernetes.md', 'kubernetes', 'Kubernetes', 'The Helm chart'],
+    ['docs/docker.md', 'docker', 'Docker and Compose', 'Reference: volumes, ports, logs'],
+    ['docs/kubernetes.md', 'kubernetes', 'Kubernetes', 'Reference: the Helm chart'],
     ['docs/scheduled-jobs.md', 'scheduled-jobs', 'Scheduled jobs', 'Jobs that can be trusted'],
     ['docs/reverse-proxy.md', 'reverse-proxy', 'Reverse proxy', 'nginx, Apache, IIS, HAProxy'],
   ] },
@@ -176,6 +177,12 @@ function code(content, language) {
     .join('\n');
 }
 
+/** Code in a sentence or a table: a word such as service.conf stays in one piece, and a long path breaks after a / or a =, never inside of a name. */
+function inlineCode(content) {
+  const word = (text) => (text.length <= 28 ? `<span class="whole">${escape(text)}</span>` : escape(text).replace(/(\/+|\\+|=|,|_)(?=[^/\\])/g, '$1<wbr>'));
+  return `<code>${content.split(' ').map(word).join(' ')}</code>`;
+}
+
 function render(page) {
   const md = new MarkdownIt({ html: false, linkify: false });
   const nextId = slugger();
@@ -188,7 +195,8 @@ function render(page) {
   }
 
   md.renderer.rules.image = (tokens, index) => imageHtml(tokens[index], page);
-  md.renderer.rules.table_open = () => '<div class="table"><table role="table">\n';
+  md.renderer.rules.code_inline = (tokens, index) => inlineCode(tokens[index].content);
+  md.renderer.rules.table_open = (tokens, index) => `<div class="table${tokens[index].meta?.columns > 4 ? ' is-dense' : ''}"><table role="table">\n`;
   md.renderer.rules.table_close = () => '</table></div>\n';
   md.renderer.rules.fence = (tokens, index) => {
     const language = tokens[index].info.trim();
@@ -252,6 +260,7 @@ function render(page) {
         if (type === 'th_open') { names.push(plain(tokens[k + 1].children)); tokens[k].attrSet('role', 'columnheader'); }
         if (type === 'td_open') { tokens[k].attrSet('role', 'cell'); if (column && names[column]) tokens[k].attrSet('data-label', names[column]); column += 1; }
       }
+      token.meta = { columns: names.length };
     } else if (token.type === 'thead_open') {
       const end = tokens.findIndex((t, index) => index > i && t.type === 'thead_close');
       if (!tokens.slice(i, end).some((t) => t.type === 'inline' && t.content.trim())) {
@@ -328,7 +337,6 @@ ${index ? `<link rel="canonical" href="${ORIGIN}${url(address)}">` : '<meta name
     <a href="${url('first-app')}"${active(current?.group.title.startsWith('Deploy ') || current?.address === 'first-app')}>Deploy</a>
     <a href="${url('production')}"${active(current?.group.title === 'Production in depth')}>Production</a>
     <a href="${url('ai')}"${active(current?.group.title === 'AI features')}>AI features</a>
-    <a href="${url('changelog')}"${active(current?.address === 'changelog')}>What's new</a>
   </nav>
   <div class="top-end">
     <button type="button" class="round top-search" data-search aria-label="Search the documentation">${icon('search')}</button>
@@ -376,15 +384,16 @@ ${page.html}</div>
 
 function homePage() {
   const ways = [
+    ['prepare-app', 'Prepare your application', 'What it needs before a server: a health check, settings, logs'],
     ['by-hand/linux', 'Deploy on Linux', 'Any program, as a systemd service, step by step'],
     ['by-hand/docker', 'Deploy with Docker', 'Build an image, check it, run it on a server'],
     ['by-hand/kubernetes', 'Deploy to Kubernetes', 'Several copies and HTTPS, with ready files'],
     ['by-hand/iis', 'Deploy to IIS', 'ASP.NET Core or a static site, with HTTPS'],
     ['by-hand/windows-service', 'Deploy on Windows', 'Any other program, as a service'],
     ['by-hand/go-live-linux', 'Ready for real users', 'Safe server, alerts, a restored backup, a final check'],
-    ['ai', 'With AI features', 'RAG, matching, document workflows, safe calls to a model'],
-    ['ai/coding-agents', 'Built by coding agents', 'Loops, gates that no model can change, a person who signs'],
-    ['new-project', 'All of it, from zero', 'Eight steps from an idea to production'],
+    ['ai', 'With AI features', 'Answers from your own documents (RAG), matching, safe calls to a model'],
+    ['ai/coding-agents', 'Built by coding agents', 'An agent writes the code, automatic checks test it, a person approves it'],
+    ['new-project', 'All of it, from zero', 'Seven steps from an idea to an application that people use'],
   ];
   const description = 'From an idea to production: deploy on Linux, Windows, Docker or Kubernetes, add AI features that people can trust, and work with coding agents.';
   usedImages.add('docs/diagrams/overview.png');
@@ -392,7 +401,7 @@ function homePage() {
   return frame({
     title: NAME, description, address: '', current: null,
     main: `<h1>Any application, ready for production</h1>
-<p class="lead">Guides, scripts and tested parts to copy: Linux, Windows, Docker, Kubernetes, AI features and coding agents.</p>
+<p class="lead">You have an application that runs on your computer. These guides bring it onto a server or into a cluster, with HTTPS, backups and updates that can go back. Each step has a file or a script that you can copy. There are also parts for AI features and coding agents.</p>
 ${searchButton(' is-bar')}
 <h2 class="part">What do you want to do?</h2>
 <div class="ways">${ways.map(([address, title, text]) => `<a href="${url(address)}"><strong>${title}</strong><span>${text}</span></a>`).join('')}</div>
