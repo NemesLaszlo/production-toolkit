@@ -24,6 +24,9 @@ What users notice, newest first. There are no releases: `main` is what counts, a
 - The guides for [IIS](docs/by-hand/iis.md) and [Windows](docs/by-hand/windows-service.md) put the application on a second disk when there is one, in `D:\Apps`, and in IIS
   also the log of the site. A full disk then does not stop Windows. `C:\inetpub` stays where it is, because Microsoft does not support moving it.
 - Step by step on Windows, a program that runs as a scheduled task gets a local account of its own, with the new `new-account.ps1`. `LOCAL SERVICE`, which programs share, still works.
+- **Do you back up a database with the line of the guide for Linux?** The dump is in `/var/lib/my-app-backup` now, which only root can open. In the data folder, an
+  application that somebody has taken over could put a link in its place, and root would write to wherever it points. Copy `my-app-backup.service` again, add the new
+  [line for the dump](docs/by-hand/linux.md#7-a-backup-every-night), and delete `/var/lib/my-app/database.dump`.
 - Linux: `toolkit.sh status my-app` ends with the exit code 2 when only root can read the settings of the service, so that its health address was not asked. It ended with 0 before.
 - `new` with a data folder also writes `ENV=DATA_FOLDER=...`, so the application knows where the folder is.
 - Windows: a program that runs is not shown as stopped any more, when somebody looked at its state at the moment it started.

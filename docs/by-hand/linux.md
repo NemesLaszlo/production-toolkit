@@ -166,7 +166,7 @@ For the second one, on Ubuntu and Debian. `createuser` asks for a password that 
 a meaning in an address. `openssl rand -hex 24` makes a good one:
 
 ```text
-sudo apt-get install -y postgresql
+sudo apt-get update && sudo apt-get install -y postgresql
 sudo -u postgres createuser --pwprompt my_app              # the user of your application in the database
 sudo -u postgres createdb --owner=my_app my_database
 ```
@@ -369,7 +369,7 @@ same server, add this line to `/etc/systemd/system/my-app-backup.service`, above
 of `my_database`:
 
 ```text
-ExecStartPre=/bin/sh -c 'umask 077; runuser -u postgres -- pg_dump --format=custom my_database > /var/lib/my-app/database.dump'
+ExecStartPre=/bin/sh -c 'umask 077; runuser -u postgres -- pg_dump --format=custom my_database > /var/lib/my-app-backup/database.dump'
 ```
 
 Then run `sudo systemctl daemon-reload`, and start the backup once more. When the dump fails, the backup stops with an error, and nothing is saved that
@@ -379,13 +379,14 @@ night. A managed database of a cloud makes its own backups. Look for how long it
 
 - **`my-app-backup.timer`** starts the service every night at 03:00. With `Persistent=true`, a run that was missed because the server was off comes
   soon after the next start. `systemctl list-timers my-app-backup.timer` shows the next one.
-- **What is saved:** `/var/lib/my-app`, `/opt/my-app/my-app.env` and `/etc/systemd/system/my-app.service`. The program itself is not in it: keep the
-  files of each version, or build it again.
+- **What is saved:** `/var/lib/my-app`, `/opt/my-app/my-app.env`, `/etc/systemd/system/my-app.service`, and `/var/lib/my-app-backup` with the dump of
+  the database. The program itself is not in it: keep the files of each version, or build it again.
 - **What stays:** the last backup of each of the last 14 days, and one for each of the last 6 months
   (`restic forget --keep-daily 14 --keep-monthly 6 --prune`). restic saves only the parts of a file that are new, so many backups need little space.
 - **Each run also reads 5 % of the stored data back** (`restic check --read-data-subset=5%`), so that a damaged storage is noticed.
-- **The dump** is written by `pg_dump` as the user `postgres`, into a file that only root can read. This puts it back into the database, and replaces
-  what is in there:
+- **The dump** is written by `pg_dump` as the user `postgres`, into `/var/lib/my-app-backup`, a folder that only root can open. It
+  must not be the data folder: your application could put a link there, and root would write to wherever it points. This puts the dump back into the
+  database, and replaces what is in there:
 
 ```text
 sudo cat database.dump | sudo -u postgres pg_restore --clean --if-exists --dbname=my_database
@@ -412,7 +413,7 @@ sudo rm -f /etc/systemd/system/my-app.service /etc/systemd/system/my-app-backup.
 sudo systemctl daemon-reload
 ```
 
-When you are sure that nobody needs the rest: delete these two folders, `/etc/my-app-backup` and `/var/cache/my-app-backup`, then `sudo userdel my-app`.
+When you are sure that nobody needs the rest: delete these folders, `/etc/my-app-backup`, `/var/lib/my-app-backup` and `/var/cache/my-app-backup`, then `sudo userdel my-app`.
 
 ## When it does not start
 

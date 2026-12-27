@@ -165,11 +165,11 @@ mail to your customers. So change this file before the first start.
    sudo chown -R my-app:my-app /var/lib/my-app
    ```
 
-4. Is there a file `database.dump` in it? Create a user and an empty database with the same names as before, as in
+4. Is there a file `restored/var/lib/my-app-backup/database.dump`? Create a user and an empty database with the same names as before, as in
    [Your database](linux.md#your-database), and fill it:
 
    ```text
-   sudo cat restored/var/lib/my-app/database.dump | sudo -u postgres pg_restore --clean --if-exists --dbname=my_database
+   sudo cat restored/var/lib/my-app-backup/database.dump | sudo -u postgres pg_restore --clean --if-exists --dbname=my_database
    ```
 
 5. Go on with [step 5](linux.md#5-start-it), which starts it.

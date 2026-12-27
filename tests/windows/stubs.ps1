@@ -26,11 +26,10 @@ function New-ScheduledTaskTrigger { return 'trigger' }
 function New-ScheduledTaskSettingsSet { return 'settings' }
 function New-ScheduledTaskPrincipal($UserId, $LogonType) { return "$UserId $LogonType" }
 function Register-ScheduledTask($TaskName, $Action, $Principal) {
-    # The others, such as -User and -Password
-    $more = @{}
-    for ($i = 0; $i -lt $args.Count - 1; $i++) { if ("$($args[$i])" -match '\A-(\w+):?\z') { $more[$Matches[1]] = $args[$i + 1] } }
+    # With module logging, Windows writes the values of a command into the event log. Register-PasswordTask does not have this problem.
+    if ($args -match '\A-Password:?\z') { throw 'Register-ScheduledTask got a password' }
     Write-Stub "$TaskName.task" $Action.Arguments
-    Write-Stub "$TaskName.account" $(if ($more['User']) { "$($more['User']) $($more['Password'])" } else { $Principal })
+    Write-Stub "$TaskName.account" $Principal
 }
 # The file "refuse" stands for a Windows that does not take the task.
 function Register-PasswordTask($Task, $User, [securestring]$Password) {

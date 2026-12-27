@@ -92,13 +92,17 @@ audit_secrets() {
 }
 
 audit_program() {
-    local score
+    local score program
     if [ "$ACCOUNT" == root ]; then
         fix "It runs as root" "Remove ACCOUNT from service.conf: the installer then creates an account of its own"
     else
         ok "It runs as the account $ACCOUNT"
     fi
     audit_readers "$(program_folder)" "$CONFIG_DIR" "$ACCOUNT" "${CONF[ACCOUNT]:-}"
+    program=$(realpath "$PROGRAM")
+    [[ "$PROGRAM" == "$CONFIG_DIR"/* || "$program" == "$(program_folder)"/* || "$program" == /usr/* ]] || [ "$(open_for_all "$(dirname "$program")")" == no ] ||
+        look "Every user of this server can read $PROGRAM, which is not in $CONFIG_DIR" \
+            "Fine for a runtime such as Java or Node.js. When it is your own program, move it into this folder"
     if [ "${CONF[HARDENING]}" == no ]; then
         fix "The sandbox is off" "Remove HARDENING=no from service.conf. When something fails then: docs/hardening.md"
     else

@@ -562,7 +562,7 @@ says which pages need a sign-in. Without it, `/health` would need one too, and a
 you get the package for the newest .NET, which does not fit an older one:
 
 ```text
-dotnet add package Microsoft.AspNetCore.Authentication.Negotiate --version '10.0.*'
+dotnet add package Microsoft.AspNetCore.Authentication.Negotiate --version "10.0.*"
 ```
 
 Then add this to `Program.cs`. `/me` is only a page to try it, which shows who you are:

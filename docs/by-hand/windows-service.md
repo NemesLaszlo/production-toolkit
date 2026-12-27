@@ -40,7 +40,7 @@ that. Any other program ends in error 1053. So Task Scheduler runs it, which can
 computer, nothing changes. In the folder of your project:
 
 ```text
-dotnet add package Microsoft.Extensions.Hosting.WindowsServices --version '10.0.*'
+dotnet add package Microsoft.Extensions.Hosting.WindowsServices --version "10.0.*"
 ```
 
 `10.0` is the version of .NET that your application uses. Without `--version`, you get the package of the newest .NET. In `Program.cs`, the first line

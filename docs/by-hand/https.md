@@ -60,7 +60,7 @@ Then, before step 3:
 sudo certbot certonly --nginx -d app.example.com --deploy-hook "systemctl reload nginx"
 ```
 
-certbot asks for a mail address, which you can leave out with Enter, and whether you accept the terms of Let's Encrypt: answer `Y`. When it asks
+certbot asks for a mail address, which some versions let you leave out with Enter, and whether you accept the terms of Let's Encrypt: answer `Y`. When it asks
 whether it may give your address to somebody else, `N` is fine. **It worked when** it says `Successfully received certificate`, with the paths of the
 two files for step 3.
 

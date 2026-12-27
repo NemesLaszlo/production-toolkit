@@ -297,7 +297,8 @@ test_program_from_new_to_uninstall_by_name() {
     expect "ptk-first is running" "$TOOLKIT" status ptk-first
     sed -i /COMAND/d "$dir/service.conf"
     expect "Listening on port" "$TOOLKIT" logs ptk-first
-    expect "sudo chgrp root \"$dir\"" "$TOOLKIT" uninstall ptk-first
+    out=$("$TOOLKIT" uninstall ptk-first)
+    [[ "$out" == *"was removed"* && "$out" == *"sudo chgrp root \"$dir\""* ]] || die "$out"
     [ -f "$dir/data/visits.txt" ] || die "the data is gone"
     refuse 2 "ptk-first is not installed" "$TOOLKIT" restart ptk-first
     expect "  removed  ./releases/v1.1-rc.1" "$TOOLKIT" history ptk-first
@@ -397,6 +398,15 @@ test_program_folder_that_is_open_stays_open_until_somebody_closes_it() {
     out=$(install_app ptk-open)
     [[ "$out" != *Closing* ]] || die "an update has closed the folder: $out"
     foreign_can_read "$dir/releases/1.0.0/index.html" || die "an update has closed the folder without a word"
+    # A version that only root can open: the hint lets the account in, and nobody else.
+    chmod 750 "$dir/releases/1.0.0"
+    refuse 2 "The account ptk-open cannot open $dir/releases/1.0.0" "$TOOLKIT" check ptk-open
+    command=$("$TOOLKIT" check ptk-open 2>&1 | sed -n 's/^ *Run: sudo \(chgrp .*\) && sudo \(chmod .*\)/\1 \&\& \2/p' || true)
+    [ "$command" == "chgrp -R ptk-open \"$dir/releases/1.0.0\" && chmod -R g+rX \"$dir/releases/1.0.0\"" ] || die "the hint is: $command"
+    eval "$command"
+    "$TOOLKIT" check ptk-open > /dev/null || die "the hint does not help"
+    ! foreign_can_read "$dir/releases/1.0.0/index.html" || die "the hint opens the version for everybody"
+    chmod 755 "$dir/releases/1.0.0"
     # The service of a package, with another account
     printf '%s\n' '[Service]' "ExecStart=/bin/cat \"$dir/releases/1.0.0/index.html\"" > /usr/lib/systemd/system/ptk-reader.service
     mkdir -p /etc/systemd/system/ptk-reader.service.d
@@ -443,7 +453,10 @@ test_program_folder_that_the_installer_does_not_close() {
     chgrp "$(id -gn nobody)" "$dir"
     chmod 750 "$dir"
     out=$(audit 1 ptk-chosen)
-    [[ "$out" != *"FIX   Every user"* && "$out" == *"nly root and the account nobody can read the program"* ]] || die "$out"
+    [[ "$out" != *"FIX   Every user"* ]] || die "$out"
+    # On Debian, other accounts are in the group of nobody.
+    [[ "$out" == *"ok    Only root and the account nobody can read the program"* ||
+        "$out" == *"LOOK  Not only root and the account nobody can read the program, but also others in the group nogroup: "* ]] || die "$out"
     # No answer is no good answer.
     mkdir "$ROOT/ptk-bin"
     script "$ROOT/ptk-bin/setpriv" <<< 'exit 1'
@@ -486,7 +499,12 @@ test_program_folder_that_the_installer_does_not_close() {
     script "$ROOT/ptk-elsewhere/tool" <<< 'true'
     sed -i -e /WORKING_FOLDER/d -e "s|^COMMAND=.*|COMMAND=$ROOT/ptk-elsewhere/tool|" "$dir/service.conf"
     out=$(audit 1 ptk-far)
-    [[ "$out" == *"can read the program in $ROOT/ptk-elsewhere"* ]] || die "$out"
+    [[ "$out" == *"LOOK  Every user of this server can read $ROOT/ptk-elsewhere/tool, which is not in $dir"* ]] || die "$out"
+    # Java or Node.js from an archive is somewhere else, and what it runs is in this folder.
+    "$UNINSTALL" --name ptk-far > /dev/null
+    chgrp root "$dir"
+    expect "Closing $dir: only root" install_app ptk-far
+    ! foreign_can_read "$dir/service.conf" || die "everybody can read the program of a runtime"
 
     # A disk that does not let the rights be changed
     dir=$(job ptk-readonly)
@@ -984,10 +1002,10 @@ only_the_machine() {
 }
 
 test_by_hand_linux() {
-    trap 'set +e; systemctl disable --now my-app my-app-backup.timer; rm -rf /etc/systemd/system/my-app* /opt/my-app /etc/my-app-backup /var/lib/my-app /tmp/publish /tmp/restored /mnt/ptk-repository /usr/bin/restic /tmp/other-computer /etc/ssh/sshd_config.d/00-hardening.conf /etc/apt/apt.conf.d/20auto-upgrades; systemctl daemon-reload; systemctl stop "$ssh"; clean_visitors; userdel my-app' EXIT
+    trap 'set +e; systemctl disable --now my-app my-app-backup.timer; rm -rf /etc/systemd/system/my-app* /opt/my-app /etc/my-app-backup /var/lib/my-app /var/lib/my-app-backup /tmp/publish /tmp/restored /mnt/ptk-repository /usr/bin/restic /tmp/other-computer /etc/ssh/sshd_config.d/00-hardening.conf /etc/apt/apt.conf.d/20auto-upgrades; systemctl daemon-reload; systemctl stop "$ssh"; clean_visitors; userdel my-app' EXIT
     ssh=sshd # the trap needs it also after the end of this function
     [ ! -e /etc/debian_version ] || ssh=ssh
-    local version RAN=() out update=("$BY_HAND/linux/update.sh" my-app)
+    local version RAN=() out line update=("$BY_HAND/linux/update.sh" my-app)
     local address=http://127.0.0.1:8080/health
     # publish <version>: what a person has built and copied to the server
     publish() {
@@ -1106,6 +1124,18 @@ EOT
     systemctl start my-app-backup || die "the second run fails: $(log my-app-backup)"
     RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x restic restore latest --target /tmp/restored > /dev/null
     cmp /var/lib/my-app/marker /tmp/restored/var/lib/my-app/marker || die "the restored data is different"
+    # The line for a database, with a stand-in for PostgreSQL. A link of the application must not decide where root writes.
+    line=$(grep '^ExecStartPre=.*pg_dump' "$REPO/docs/by-hand/linux.md")
+    [[ "$line" == *"runuser -u postgres -- pg_dump --format=custom my_database"* ]] || die "the line for the database is: $line"
+    sed -i "0,/^ExecStart=/s||${line/runuser -u postgres -- pg_dump --format=custom my_database/echo a dump}\n&|" /etc/systemd/system/my-app-backup.service
+    ln -s /etc/ptk-victim /var/lib/my-app/database.dump
+    systemctl daemon-reload
+    systemctl start my-app-backup || die "the backup with a database fails: $(log my-app-backup)"
+    [ ! -e /etc/ptk-victim ] || die "root has written through a link of the application"
+    rm /var/lib/my-app/database.dump
+    [ "$(stat -c '%U %a' /var/lib/my-app-backup /var/lib/my-app-backup/database.dump | paste -sd' ')" == "root 700 root 600" ] || die "others can read the dump"
+    RESTIC_REPOSITORY=/mnt/ptk-repository RESTIC_PASSWORD=x restic restore latest --target /tmp/restored > /dev/null
+    expect "a dump" cat /tmp/restored/var/lib/my-app-backup/database.dump
     # The page after this one, with the application that runs now
     go_live() {
         local RAN=() out before

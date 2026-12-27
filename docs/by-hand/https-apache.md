@@ -79,7 +79,7 @@ sudo install -m 600 fullchain.pem privkey.pem /etc/ssl/my-app/
 
 **For a name on the internet**, Let's Encrypt gives you one without cost, and a timer renews it. The server has to be reachable on port 80. Install
 `certbot` and `python3-certbot-apache` with `apt-get`, or on Rocky and AlmaLinux with `dnf` after `sudo dnf install -y epel-release`. certbot asks for
-a mail address, which you can leave out with Enter, and whether you accept the terms of Let's Encrypt: answer `Y`. When it asks whether it may give
+a mail address, which some versions let you leave out with Enter, and whether you accept the terms of Let's Encrypt: answer `Y`. When it asks whether it may give
 your address to somebody else, `N` is fine. **It worked when** it says `Successfully received certificate`, with the paths of the two files for step
 3.
 

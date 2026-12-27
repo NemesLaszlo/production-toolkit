@@ -12,8 +12,11 @@ Type=oneshot
 EnvironmentFile=/etc/my-app-backup/restic.env
 Environment=RESTIC_CACHE_DIR=/var/cache/my-app-backup
 CacheDirectory=my-app-backup
+# /var/lib/my-app-backup, for the dump of a database. Only root can open it.
+StateDirectory=my-app-backup
+StateDirectoryMode=0700
 # What is saved. --host is the name in the list of backups
-ExecStart=/usr/bin/restic backup --host my-app /var/lib/my-app /opt/my-app/my-app.env /etc/systemd/system/my-app.service
+ExecStart=/usr/bin/restic backup --host my-app /var/lib/my-app /var/lib/my-app-backup /opt/my-app/my-app.env /etc/systemd/system/my-app.service
 # What stays: the last 14 days, and one for each of the last 6 months
 ExecStart=/usr/bin/restic forget --host my-app --keep-daily 14 --keep-monthly 6 --prune
 # Can it still be read? Another part of it every night

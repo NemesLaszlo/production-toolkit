@@ -75,13 +75,12 @@ account_can() {
     setpriv --reuid=65534 --regid=65534 --clear-groups test -x "$path"
 }
 
-# The real folder with the program of a service.conf. For "python3 server.py", that is the folder where it starts.
+# The real folder with the program of a service.conf. For "python3 server.py" and "/opt/jdk/bin/java -jar app.jar", that is the folder where it
+# starts.
 program_folder() {
     local folder
     folder=$(realpath "$(dirname "$PROGRAM")")
-    if [[ "$PROGRAM" != "$CONFIG_DIR"/* && "$folder/" != "$CONFIG_DIR"/* ]] && { [ -n "${CONF[WORKING_FOLDER]:-}" ] || [[ "$folder" == /usr/* ]]; }; then
-        folder=$(realpath "$WORKING_FOLDER")
-    fi
+    [[ "$PROGRAM" == "$CONFIG_DIR"/* || "$folder/" == "$CONFIG_DIR"/* ]] || folder=$(realpath "$WORKING_FOLDER")
     echo "$folder"
 }
 
@@ -190,17 +189,23 @@ is_own_account() {
 # refuse_closed <path> <yes|no, as for account_can>: the account cannot open the path. Finds the folder on the way that is closed, and says what helps
 # without opening it for everybody.
 refuse_closed() {
-    local folder closed="$1" group hints=()
+    local folder closed="$1" group more="" hints=()
     folder=$(realpath "$1")
     while [ "$folder" != / ]; do
         account_can "$folder" "$2" || closed="$folder"
         folder=$(dirname "$folder")
     done
-    if [[ "$closed" == "$CONFIG_DIR"/* ]]; then
+    if [[ "$closed" == "$CONFIG_DIR"/* ]] && { [ "$2" == yes ] || [ "$(open_for_all "$CONFIG_DIR")" == no ]; }; then
         # In a folder that is closed for others, this opens nothing for them.
         hints=("Run: sudo chmod o+rx \"$closed\"")
+    elif [[ "$closed" == "$CONFIG_DIR"/* ]] && id "$ACCOUNT" > /dev/null 2>&1; then
+        # Others can look into the folder, but not into this part of it, and that stays so.
+        [ ! -d "$closed" ] || more="-R "
+        hints=("Run: sudo chgrp $more$(id -gn "$ACCOUNT") \"$closed\" && sudo chmod ${more}g+rX \"$closed\"")
+        group=$(foreign_group "$closed" "$ACCOUNT")
+        [ -z "$group" ] || hints+=("The group $group cannot open it any more then")
     else
-        if [ "$closed" == "$CONFIG_DIR" ]; then
+        if [[ "$closed/" == "$CONFIG_DIR"/* ]]; then
             mapfile -t hints < <(why_open "$CONFIG_DIR" "$CONFIG_DIR" "$ACCOUNT" "${CONF[ACCOUNT]:-}")
             if [ "${#hints[@]}" -eq 0 ] && id "$ACCOUNT" > /dev/null 2>&1; then
                 hints=("Run: $(close_command "$CONFIG_DIR" "$ACCOUNT")")
