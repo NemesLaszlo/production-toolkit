@@ -7,8 +7,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-  # A new version of the language, such as Java 29, is a decision and not an update. In the tag of Maven, Java is only the last
-  # number, which cannot be ignored alone: look at it in the pull request.
+  # A new version of the language, such as Java 29, is a decision and not an update.
   - package-ecosystem: docker
     directories: [/docker/dotnet, /docker/node, /docker/python, /docker/java, /docker/static]
     schedule:
@@ -21,6 +20,9 @@ updates:
         update-types: [version-update:semver-minor]
       - dependency-name: nginx/nginx-unprivileged
         update-types: [version-update:semver-minor]
+      # Its tag also names a version of Java, which cannot be ignored alone: a build with Java 26 does not run in the image with 25.
+      # So a new Maven is chosen by hand.
+      - dependency-name: maven
     groups:
       images:
         patterns: ["*"]
